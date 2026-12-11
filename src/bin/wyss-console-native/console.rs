@@ -10,7 +10,7 @@ use gtk::prelude::*;
 use gtk::{gdk, glib};
 
 use crate::activity;
-use crate::host::Host;
+use crate::host::{self, Host};
 use crate::i18n::{tr, trf};
 use crate::icons::{self, Icon};
 use crate::keymap::{self, Action, Focus};
@@ -369,12 +369,19 @@ impl Ui {
         }
     }
 
-    fn source(&self) -> Option<(term::Source, Option<String>)> {
+    fn source(self: &Rc<Self>) -> Option<(term::Source, Option<String>)> {
         let Some(host) = &self.host else { return Some((term::Source::Local, None)) };
         match host.create(24, 80) {
             Ok(tid) => Some((term::Source::Host { host: host.clone(), tid: tid.clone(), attach: term::Attach::Fresh }, Some(tid))),
             Err(e) => {
                 eprintln!("wyss-console: term_create failed: {e}");
+                let code = match &e {
+                    host::HostError::Remote { code, .. } if code == "limit_reached" => "limit_reached",
+                    // The other sentences speak of agents; this is a plain terminal.
+                    host::HostError::Remote { .. } => "internal",
+                    _ => "host_unavailable",
+                };
+                self.banner(&native::failure_text(code), true);
                 None
             }
         }
