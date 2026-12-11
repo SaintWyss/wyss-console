@@ -15,9 +15,11 @@ ui-tests/seltest.sh "$R" "$B" "$R/capturas"
 ui-tests/splittest.sh "$R" "$B" "$R/capturas"
 ui-tests/hostlost.sh "$R" "$B" "$R/capturas"
 ui-tests/searchtest.sh "$R" "$B" "$R/capturas"
+ui-tests/launchtest.sh "$R" "$B" "$R/capturas"
+ui-tests/slottest.sh "$R" "$B" "$R/capturas"
 ui-tests/nest-down.sh "$R"
 ```
 
 Los scripts crean un HOME y un conjunto de directorios XDG por prueba. El caso de reconexión inicia el host hermano de la UI, verifica que la terminal sobrevive al cierre de la ventana y consulta el socket de esa prueba al reabrir. Los logs y capturas quedan en el directorio que imprime `nest-up.sh`.
 
-Cada script termina con `exit 1` y un `FAIL ...` si lo que mide no se cumple. `common.sh` prueba con copias 755 de los binarios de `$B` (la UI no ejecuta un `wyss-host` escribible por el grupo, y `target/` sale 775). `hostlost.sh` mata el host y exige el aviso de la ventana; `searchtest.sh` exige el contador «1 of 1» (y «No matches» como control).
+Cada script termina con `exit 1` y un `FAIL ...` si lo que mide no se cumple. `common.sh` prueba con copias 755 de los binarios de `$B` (la UI no ejecuta un `wyss-host` escribible por el grupo, y `target/` sale 775). `hostlost.sh` mata el host y exige el aviso de la ventana; `searchtest.sh` exige el contador «1 of 1» (y «No matches» como control); `launchtest.sh` guarda y borra un lanzamiento desde Workspace y mira el disco; `slottest.sh` mata el shell con la ventana cerrada y exige que al reabrir se libere su lugar en el host.
