@@ -71,6 +71,21 @@ with socket.socket(socket.AF_UNIX) as sock:
         print(len(answer) if isinstance(answer, list) else json.dumps(answer))
 PY
 }
+# Una línea "id estado" por terminal del host.
+terminals() {
+    python3 -I - "$XDG_RUNTIME_DIR/wyss-console/host.sock" <<'PY'
+import json, socket, struct, sys
+with socket.socket(socket.AF_UNIX) as sock:
+    sock.settimeout(3)
+    sock.connect(sys.argv[1])
+    body = json.dumps({"op": "term_list", "params": {}}).encode()
+    sock.sendall(struct.pack(">I", len(body)) + body)
+    with sock.makefile("rb") as reply:
+        size, = struct.unpack(">I", reply.read(4))
+        for row in json.loads(reply.read(size))["ok"]:
+            print(row["terminal"]["terminal_id"], row["terminal"]["state"])
+PY
+}
 start_host() {
     "${B%/*}/wyss-host" >"$fixture/host.log" 2>&1 &
     host_pid=$!

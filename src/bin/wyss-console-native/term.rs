@@ -52,9 +52,14 @@ pub fn on_host_lost(f: impl Fn() + 'static) {
     ON_HOST_LOST.with(|m| *m.borrow_mut() = Some(Box::new(f)));
 }
 
-/// A read that failed `failures` times in a row on the transport (not "busy", not a closed terminal).
-fn host_is_lost(error: &host::HostError, failures: u32) -> bool {
-    failures == HOST_LOST_AFTER && !matches!(error, host::HostError::Remote { .. })
+/// Silent reads in a row after one more failed read: an answer from the host (even "busy") starts the count over.
+fn next_silent(silent: u32, error: &host::HostError) -> u32 {
+    if matches!(error, host::HostError::Remote { .. }) { 0 } else { silent + 1 }
+}
+
+/// The transport failed `silent` reads in a row (a "busy" answer means the host is alive and resets the count).
+fn host_is_lost(error: &host::HostError, silent: u32) -> bool {
+    silent == HOST_LOST_AFTER && !matches!(error, host::HostError::Remote { .. })
 }
 
 /// The terminal shared between the reader thread (writes output) and the GTK thread (snapshots it,
@@ -190,11 +195,13 @@ fn retry_read_error(error: &host::HostError, failures: u32) -> Option<Duration> 
 /// or the host reports it unknown; transport errors are retried.
 fn host_reader(host: Host, tid: String, mut from: u64, shared: Arc<Shared>, id: u64, quiet: Arc<AtomicBool>, mut replay: bool) {
     let mut failures = 0u32;
+    let mut silent = 0u32;
     let (started, mut bytes, mut reads, mut feed_ns, mut resyncs) = (std::time::Instant::now(), 0usize, 0u32, 0u128, 0u32);
     loop {
         match host.read(&tid, from, LONG_POLL_MS) {
             Ok(r) => {
                 failures = 0;
+                silent = 0;
                 HOST_LOST.store(false, Ordering::Relaxed);
                 if r.truncated {
                     // The host's ring moved past what was read: draw its screen again and go on from there.
@@ -238,7 +245,8 @@ fn host_reader(host: Host, tid: String, mut from: u64, shared: Arc<Shared>, id: 
                 }
                 failures = failures.saturating_add(1);
                 let Some(delay) = retry_read_error(&e, failures) else { break };
-                if host_is_lost(&e, failures) && !HOST_LOST.swap(true, Ordering::Relaxed) {
+                silent = next_silent(silent, &e);
+                if host_is_lost(&e, silent) && !HOST_LOST.swap(true, Ordering::Relaxed) {
                     glib::MainContext::default().invoke(|| {
                         ON_HOST_LOST.with(|m| {
                             if let Some(f) = m.borrow().as_ref() {
@@ -1339,6 +1347,11 @@ mod tests {
         assert!(host_is_lost(&transport, HOST_LOST_AFTER));
         assert!(!host_is_lost(&transport, HOST_LOST_AFTER + 1), "one notice per outage per reader");
         assert!(!host_is_lost(&busy, HOST_LOST_AFTER), "a busy host is alive");
+        // Four silent reads, a busy answer, then silence again: the count starts over instead of skipping the fifth.
+        let silent = [&transport, &transport, &transport, &transport, &busy, &transport, &transport, &transport, &transport, &transport]
+            .into_iter()
+            .fold(0, next_silent);
+        assert!(host_is_lost(&transport, silent), "five silent reads after a busy answer are a lost host");
         assert!(!host_is_lost(&closed, HOST_LOST_AFTER));
     }
 

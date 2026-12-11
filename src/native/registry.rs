@@ -4,7 +4,7 @@
 //! it end and its terminal died with the window.
 use super::{catalogue::AgentId, store};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub const MAX_SESSIONS: usize = 200;
 pub const MAX_PROJECTS: usize = 100;
@@ -96,6 +96,18 @@ pub struct M9Open {
     pub extended_defaults: Vec<(String, AgentId)>,
 }
 
+/// Where an unreadable registry goes: never over a backup that is already there (`now` has one-second precision).
+fn unused_backup(dir: &Path, stamp: impl std::fmt::Display) -> PathBuf {
+    let first = dir.join(format!("registry.json.unreadable-{stamp}"));
+    let mut path = first.clone();
+    let mut n = 1;
+    while path.symlink_metadata().is_ok() {
+        path = dir.join(format!("registry.json.unreadable-{stamp}-{n}"));
+        n += 1;
+    }
+    path
+}
+
 impl Registry {
     /// Reads shared registry files that also contain extended providers. The returned shared
     /// registry contains only IDs from the shared provider list. The caller durably saves the
@@ -107,7 +119,7 @@ impl Registry {
             .and_then(|bytes| serde_json::from_slice::<Data>(&bytes).ok());
         // The next save replaces the file: what could not be read is kept beside it first.
         if read.is_none() && path.symlink_metadata().is_ok() {
-            std::fs::rename(&path, dir.join(format!("registry.json.unreadable-{}", store::now())))?;
+            std::fs::rename(&path, unused_backup(&dir, store::now()))?;
         }
         let mut data = read.unwrap_or_default();
         data.schema = 1;
@@ -316,6 +328,23 @@ mod tests {
             .collect();
         assert_eq!(kept.len(), 1);
         assert_eq!(std::fs::read_to_string(&kept[0]).unwrap(), "{\"sessions\": [truncated");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_backup_made_in_the_same_second_does_not_replace_the_one_before() {
+        let dir = std::fs::canonicalize(std::env::temp_dir())
+            .unwrap()
+            .join(format!("wyss-registry-{}", uuid::Uuid::new_v4().simple()));
+        store::private_dir(&dir).unwrap();
+        let mut names = Vec::new();
+        for n in 0..3 {
+            let path = unused_backup(&dir, 1762000000);
+            std::fs::write(&path, format!("copy {n}")).unwrap();
+            names.push(path.file_name().unwrap().to_string_lossy().into_owned());
+        }
+        assert_eq!(names, ["registry.json.unreadable-1762000000", "registry.json.unreadable-1762000000-1", "registry.json.unreadable-1762000000-2"]);
+        assert_eq!(std::fs::read_to_string(dir.join(&names[0])).unwrap(), "copy 0");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
