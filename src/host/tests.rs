@@ -112,6 +112,15 @@ fn parser_of(client: &Remote, id: &str) -> Value {
         .unwrap_or(Value::Null)
 }
 
+/// Settings → Sessions asks for this; without it the page says the host cannot be read.
+#[test]
+fn the_host_says_what_happens_to_its_terminals() {
+    let host = Host::start(Duration::from_secs(600));
+    let reply = host.client().call("host_persistence", Value::Null).unwrap();
+    let events = reply["events"].as_array().unwrap();
+    assert!(events.iter().any(|e| e["id"] == "window_close" && e["outcome"] == "survives"));
+}
+
 #[test]
 fn a_terminal_outlives_the_client_that_made_it_and_a_late_client_sees_what_was_printed() {
     let host = Host::start(Duration::from_secs(600));

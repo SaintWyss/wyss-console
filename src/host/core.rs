@@ -442,6 +442,19 @@ impl HostCore {
     /// One call: a closed list of operations. Anything else is `unknown_op`.
     pub fn call(self: &Arc<Self>, op: &str, value: Value) -> Result<Value, HostError> {
         match op {
+            // Placement is read from this process: the host is the one that holds the PTYs.
+            "host_persistence" => {
+                use super::persistence::{Facts, Placement, Sources, read_facts, to_json};
+                let facts = Sources::system().as_ref().map_or(
+                    Facts {
+                        linger: None,
+                        kill_user_processes: false,
+                        placement: Placement::Unknown,
+                    },
+                    read_facts,
+                );
+                to_value(to_json(&facts))
+            }
             "hello" => to_value(json!({
                 "protocol": super::protocol::PROTOCOL,
                 "version": env!("CARGO_PKG_VERSION"),
