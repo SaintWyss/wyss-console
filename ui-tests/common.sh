@@ -36,8 +36,13 @@ cleanup() {
 }
 trap cleanup EXIT
 run_window() {
-    local log=$1
+    local log=$1 i
     shift
+    # X tarda en borrar la ventana de la corrida anterior: si sigue listada, se la toma por la nueva.
+    for ((i = 0; i < 50; i++)); do
+        [[ -n $(timeout 3 xdotool search --onlyvisible --name 'Consola|Wyss' 2>/dev/null) ]] || break
+        sleep 0.1
+    done
     setsid dbus-run-session -- "$@" >"$fixture/$log" 2>&1 &
     app_pid=$!
     W=$(timeout 12 xdotool search --sync --onlyvisible --name 'Consola|Wyss' | head -1)
