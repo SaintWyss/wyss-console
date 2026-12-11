@@ -4,6 +4,15 @@
 R=$(cd -- "$R" && pwd)
 B=$(realpath -- "$B")
 test -x "$B"
+# La UI no ejecuta un wyss-host escribible por el grupo (src/screen/locate.rs), y target/ sale 775
+# con umask 002: se prueba con copias 755 de los binarios hermanos, una vez por corrida.
+if [[ ! -x "$R/bin/${B##*/}" ]]; then
+    mkdir -p -- "$R/bin"
+    for f in "${B%/*}"/wyss-{console,host,panel,screen}; do
+        [[ -f "$f" ]] && install -m 755 -- "$f" "$R/bin/"
+    done
+fi
+B="$R/bin/${B##*/}"
 read -r number < "$R/display"
 [[ "$number" =~ ^[0-9]+$ ]] || exit 2
 fixture=$(mktemp -d "$R/t.XXXXXX")
@@ -72,3 +81,13 @@ start_host() {
     cat "$fixture/host.log" >&2
     return 1
 }
+# Escribe `stty size` de la terminal enfocada en $fixture/$1 y lo imprime ("filas columnas").
+size_to() {
+    local f="$fixture/$1"
+    rm -f -- "$f"
+    timeout 10 xdotool type --delay 40 "stty size > $f.tmp && mv $f.tmp $f"
+    timeout 3 xdotool key Return
+    for ((i = 0; i < 50; i++)); do [[ -s "$f" ]] && break; sleep 0.1; done
+    cat -- "$f"
+}
+fail() { echo "FAIL $*" >&2; exit 1; }
