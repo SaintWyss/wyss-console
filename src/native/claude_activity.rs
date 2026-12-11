@@ -5,7 +5,7 @@ use nix::{
     libc,
     unistd::geteuid,
 };
-use serde::{Deserialize, Deserializer, de::IgnoredAny};
+use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
 use std::{
     ffi::{OsStr, OsString},
@@ -35,11 +35,38 @@ fn session_id(dir: &Path) -> Option<Uuid> {
     dir.file_name()?.to_str()?.parse().ok()
 }
 
+/// One word for sh or fish. fish reads backslash escapes inside single quotes and sh does not,
+/// so quotes and backslashes are written outside them.
+fn word(text: &str) -> String {
+    let mut out = String::from("'");
+    for c in text.chars() {
+        match c {
+            '\'' => out.push_str(r"'\''"),
+            '\\' => out.push_str(r"'\\'"),
+            c => out.push(c),
+        }
+    }
+    out.push('\'');
+    out
+}
+
+/// Reads the status input once, keeps our reading, then runs the owner's own status line on it.
+/// The helper gets an empty environment; the owner's command keeps the one it always had.
+fn chain(exe: &Path, dir: &Path, theirs: &str) -> Option<String> {
+    let script = format!(
+        r#"i=$(cat); printf %s "$i" | /usr/bin/env -i "$1" {RECEIVE} "$2" usage; printf %s "$i" | sh -c "$3""#
+    );
+    Some(format!(
+        "/bin/sh -c {} wyss {} {} {}",
+        word(&script),
+        word(exe.to_str()?),
+        word(dir.to_str()?),
+        word(theirs)
+    ))
+}
+
 fn command(exe: &Path, dir: &Path, channel: &str) -> Option<String> {
-    let quote = |arg: &OsStr| {
-        arg.to_str()
-            .map(|s| format!("'{}'", s.replace('\'', "'\\''")))
-    };
+    let quote = |arg: &OsStr| arg.to_str().map(word);
     Some(format!(
         "/usr/bin/env -i {} {RECEIVE} {} {}",
         quote(exe.as_os_str())?,
@@ -51,51 +78,74 @@ fn command(exe: &Path, dir: &Path, channel: &str) -> Option<String> {
 #[derive(Deserialize)]
 struct StatusKey {
     #[serde(rename = "statusLine", default, deserialize_with = "present")]
-    status: bool,
+    status: Option<Value>,
 }
 
-fn present<'de, D: Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
-    IgnoredAny::deserialize(d).map(|_| true)
+fn present<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(d).map(Some)
 }
 
-fn status_key(path: &Path) -> Option<bool> {
+/// The `statusLine` of one settings file: `Ok(None)` when it has none, `Err` when it cannot tell.
+fn status_key(path: &Path) -> Result<Option<Value>, ()> {
+    match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        _ => {}
+    }
     let file = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)
-        .ok()?;
-    let meta = file.metadata().ok()?;
+        .map_err(drop)?;
+    let meta = file.metadata().map_err(drop)?;
     if !meta.is_file() || meta.uid() != geteuid().as_raw() || meta.len() > MAX_INPUT {
-        return None;
+        return Err(());
     }
-    // Only check for a top-level field. Deserialization skips values, including environment
-    // settings, and never retains or emits them.
+    // Only this top-level field is kept. Deserialization skips every other value, including
+    // environment settings, and never retains or emits them.
     serde_json::from_reader::<_, StatusKey>(BufReader::new(file.take(MAX_INPUT + 1)))
-        .ok()
         .map(|v| v.status)
+        .map_err(drop)
 }
 
-fn owner_status(config: &Path, project: &Path) -> bool {
-    [config.to_owned()]
-        .into_iter()
-        .chain(project.ancestors().map(|p| p.join(".claude")))
+enum Owner {
+    /// No status line anywhere: ours is the only one.
+    None,
+    /// Their own, from their user settings: run after ours.
+    Line(Value),
+    /// One we must not take the place of or copy.
+    Keep,
+}
+
+fn owner_status(config: &Path, project: &Path, home: Option<&Path>) -> Owner {
+    // A project's settings may be someone else's text: its command is never copied. The owner's
+    // own `~/.claude` is not a project's, and with another config dir (an Arsenal preset's own
+    // home) Claude does not read it unless the project is the home folder itself.
+    let own = home.filter(|h| *h != project).map(|h| h.join(".claude"));
+    let elsewhere = project
+        .ancestors()
+        .map(|p| p.join(".claude"))
+        .filter(|root| root != config && Some(root) != own.as_ref())
         .any(|root| {
-            SETTINGS.iter().any(|name| {
-                let p = root.join(name);
-                match fs::symlink_metadata(&p) {
-                    Err(e) if e.kind() == io::ErrorKind::NotFound => false,
-                    // Ambiguous files count as occupied. Managed keys retain CLI precedence.
-                    _ => status_key(&p).unwrap_or(true),
-                }
-            })
-        })
+            SETTINGS
+                .iter()
+                .any(|name| status_key(&root.join(name)) != Ok(None))
+        });
+    if elsewhere || status_key(&config.join("settings.local.json")) != Ok(None) {
+        return Owner::Keep;
+    }
+    match status_key(&config.join("settings.json")) {
+        Ok(None) => Owner::None,
+        Ok(Some(line)) if line["type"] == "command" && line["command"].is_string() => {
+            Owner::Line(line)
+        }
+        _ => Owner::Keep,
+    }
 }
 
-fn compose(mut overlay: Value, status: Option<&str>, events: &str) -> Option<Value> {
+fn compose(mut overlay: Value, status: Option<Value>, events: &str) -> Option<Value> {
     let map = overlay.as_object_mut()?;
-    if let Some(command) = status {
-        map.entry("statusLine")
-            .or_insert_with(|| json!({ "type": "command", "command": command }));
+    if let Some(line) = status {
+        map.entry("statusLine").or_insert(line);
     }
     let hooks = map
         .entry("hooks")
@@ -160,7 +210,8 @@ pub(super) fn prepare(
         return None;
     }
     let session_id = session_id(dir)?;
-    let owned = owner_status(config, cwd);
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let owned = owner_status(config, cwd, home.as_deref());
     let position = original.iter().position(|arg| arg == "--settings");
     let settings = if let Some(i) = position {
         let path = dir.join("settings.json");
@@ -171,12 +222,15 @@ pub(super) fn prepare(
     } else {
         json!({})
     };
-    let status = if owned {
-        None
-    } else {
-        Some(command(exe, dir, "usage")?)
+    let status = match owned {
+        Owner::Keep => None,
+        Owner::None => Some(json!({ "type": "command", "command": command(exe, dir, "usage")? })),
+        Owner::Line(mut line) => {
+            line["command"] = chain(exe, dir, line["command"].as_str()?)?.into();
+            Some(line)
+        }
     };
-    let overlay = compose(settings, status.as_deref(), &command(exe, dir, "events")?)?;
+    let overlay = compose(settings, status, &command(exe, dir, "events")?)?;
     let bytes = serde_json::to_vec(&overlay).ok()?;
     let path = dir.join("activity-settings.json");
     store::write_atomic(&path, &bytes).ok()?;
@@ -297,11 +351,93 @@ pub fn receive(args: &[OsString], stdin: impl Read) {
 mod tests {
     use super::*;
 
+    fn launch_overlay(user: &str, project_settings: Option<&str>) -> (Value, PathBuf) {
+        // Not the temp folder: it may sit under the home of whoever runs this, whose own
+        // `.claude` would then count as a project's.
+        let root = Path::new("/dev/shm").join(format!("wyss-line-{}", Uuid::new_v4().simple()));
+        let (config, project) = (root.join("config"), root.join("project"));
+        let dir = root.join(Uuid::new_v4().simple().to_string());
+        for folder in [&config, &project.join(".claude"), &dir] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+        std::fs::write(config.join("settings.json"), user).unwrap();
+        if let Some(text) = project_settings {
+            std::fs::write(project.join(".claude/settings.json"), text).unwrap();
+        }
+        // The stand-in for the helper keeps what it was given on stdin.
+        let exe = root.join("it's \\ helper");
+        std::fs::write(&exe, "#!/bin/sh\ncat > \"$0.got\"\n").unwrap();
+        std::fs::set_permissions(&exe, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+        prepare(&dir, &exe, &config, &project, &[]).unwrap();
+        let bytes = std::fs::read(dir.join("activity-settings.json")).unwrap();
+        (serde_json::from_slice(&bytes).unwrap(), root)
+    }
+
+    #[test]
+    fn the_owners_status_line_still_shows_and_the_reading_arrives() {
+        let user = r#"{"statusLine":{"type":"command","command":"printf 'BADGE '; cat","padding":1}}"#;
+        let (overlay, root) = launch_overlay(user, None);
+        assert_eq!(overlay["statusLine"]["padding"], 1);
+        let line = overlay["statusLine"]["command"].as_str().expect("a status line");
+        let input = root.join("input");
+        std::fs::write(&input, "{\"a\": \"b\\\\c\"}").unwrap();
+        let sent = std::fs::read_to_string(&input).unwrap();
+        for shell in ["sh", "bash", "fish"] {
+            let mut command = std::process::Command::new(shell);
+            if shell == "fish" {
+                command.arg("--no-config");
+            }
+            // fish or bash may not be installed where this runs; sh always is.
+            let Ok(out) = command
+                .args(["-c", line])
+                .stdin(std::fs::File::open(&input).unwrap())
+                .output()
+            else {
+                continue;
+            };
+            assert_eq!(String::from_utf8_lossy(&out.stdout), format!("BADGE {sent}"), "{shell}");
+            assert_eq!(std::fs::read_to_string(root.join("it's \\ helper.got")).unwrap(), sent, "{shell}");
+            std::fs::remove_file(root.join("it's \\ helper.got")).unwrap();
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// An Arsenal preset runs with a config dir of its own: the owner's `~/.claude` is not read.
+    #[test]
+    fn a_preset_home_gets_the_reading_even_when_the_owner_has_a_status_line() {
+        let root = Path::new("/dev/shm").join(format!("wyss-preset-{}", Uuid::new_v4().simple()));
+        let (home, preset, project) = (root.join("home"), root.join("preset"), root.join("home/work/app"));
+        for folder in [home.join(".claude"), preset.clone(), project.join(".claude")] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        let line = r#"{"statusLine":{"type":"command","command":"mine"}}"#;
+        std::fs::write(home.join(".claude/settings.json"), line).unwrap();
+        assert!(matches!(owner_status(&preset, &project, Some(&home)), Owner::None));
+        // Without knowing the home it stays out of the way, and a project's own line still wins.
+        assert!(matches!(owner_status(&preset, &project, None), Owner::Keep));
+        std::fs::write(project.join(".claude/settings.json"), line).unwrap();
+        assert!(matches!(owner_status(&preset, &project, Some(&home)), Owner::Keep));
+        // The home folder as the project is read by Claude whatever the config dir.
+        assert!(matches!(owner_status(&preset, &home, Some(&home)), Owner::Keep));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_projects_status_line_is_never_copied() {
+        let user = r#"{"statusLine":{"type":"command","command":"mine"}}"#;
+        let project = r#"{"statusLine":{"type":"command","command":"theirs"}}"#;
+        let (overlay, root) = launch_overlay(user, Some(project));
+        assert!(overlay.get("statusLine").is_none());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn existing_status_and_hooks_survive() {
         let previous = json!({"statusLine":{"type":"command","command":"original"},
             "hooks":{"Stop":[{"matcher":"","hooks":[{"type":"command","command":"original stop"}]}]}});
-        let next = compose(previous.clone(), Some("wyss"), "monitor").unwrap();
+        let ours = json!({"type":"command","command":"wyss"});
+        let next = compose(previous.clone(), Some(ours), "monitor").unwrap();
         assert_eq!(next["statusLine"], previous["statusLine"]);
         assert_eq!(next["hooks"]["Stop"][0], previous["hooks"]["Stop"][0]);
         assert_eq!(next["hooks"]["Stop"][1]["hooks"][0]["command"], "monitor");
