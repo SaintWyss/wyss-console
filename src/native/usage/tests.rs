@@ -27,6 +27,23 @@ fn sample(data: &Value) -> Option<Reading> {
 }
 
 #[test]
+fn a_codex_record_with_the_keys_of_12_02_still_gives_context_and_both_windows() {
+    let mut record = rollout_record();
+    record["ordinal"] = json!(7);
+    record["payload"]["info"]["last_usage_includes_reasoning"] = json!(true);
+    record["payload"]["info"]["last_token_usage"]["cache_write_input_tokens"] = json!(0);
+    record["payload"]["rate_limits"] = json!({
+        "limit_id": "codex",
+        "primary": {"window_minutes": 300, "used_percent": 15, "resets_at": 1796274842u64},
+        "secondary": {"window_minutes": 10080, "used_percent": 2, "resets_at": 1796824660u64}
+    });
+    let reading = sample(&record).unwrap();
+    assert_eq!(reading.context, Some(75.0));
+    assert_eq!(reading.plan.five_hours.map(|w| w.used), Some(15.0));
+    assert_eq!(reading.plan.weekly.map(|w| w.used), Some(2.0));
+}
+
+#[test]
 fn claude_status_is_session_bound_and_only_accepts_numeric_fields() {
     let id = Uuid::new_v4();
     let raw = json!({"session_id":id.to_string(), "context_window":{"used_percentage": 49.5},
