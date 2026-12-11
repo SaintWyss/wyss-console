@@ -103,9 +103,13 @@ impl Registry {
     pub fn open_for_m9(dir: PathBuf) -> std::io::Result<M9Open> {
         store::private_dir(&dir)?;
         let path = dir.join("registry.json");
-        let mut data: Data = store::read_bounded(&path, MAX_FILE)
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
+        let read = store::read_bounded(&path, MAX_FILE)
+            .and_then(|bytes| serde_json::from_slice::<Data>(&bytes).ok());
+        // The next save replaces the file: what could not be read is kept beside it first.
+        if read.is_none() && path.symlink_metadata().is_ok() {
+            std::fs::rename(&path, dir.join(format!("registry.json.unreadable-{}", store::now())))?;
+        }
+        let mut data = read.unwrap_or_default();
         data.schema = 1;
         let mut lost = Vec::new();
         for session in &mut data.sessions {
@@ -295,6 +299,25 @@ mod tests {
     { "path": "/home/owner/other", "default_agent": null, "default_profile": null, "last_used": 0 }
   ]
 }"#;
+
+    #[test]
+    fn a_registry_that_cannot_be_read_is_kept_aside_not_overwritten() {
+        let dir = std::fs::canonicalize(std::env::temp_dir())
+            .unwrap()
+            .join(format!("wyss-registry-{}", uuid::Uuid::new_v4().simple()));
+        store::private_dir(&dir).unwrap();
+        std::fs::write(dir.join("registry.json"), "{\"sessions\": [truncated").unwrap();
+        let registry = Registry::open_for_m9(dir.clone()).unwrap().registry;
+        registry.save().unwrap();
+        let kept: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.to_string_lossy().contains("registry.json.unreadable-"))
+            .collect();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(std::fs::read_to_string(&kept[0]).unwrap(), "{\"sessions\": [truncated");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn schema_one_registry_preserves_saved_session_and_project_profiles() {
