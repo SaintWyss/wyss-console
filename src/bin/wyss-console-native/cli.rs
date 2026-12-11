@@ -72,12 +72,39 @@ fn quote(a: &str) -> String {
     if !a.is_empty() && a.chars().all(|c| c.is_ascii_alphanumeric() || "-_./=:,+@%".contains(c)) {
         return a.to_owned();
     }
-    format!("'{}'", a.replace('\'', r"'\''"))
+    // fish reads backslash escapes inside single quotes and sh does not: write each one outside them.
+    let mut out = String::from("'");
+    for c in a.chars() {
+        match c {
+            '\'' => out.push_str(r"'\''"),
+            '\\' => out.push_str(r"'\\'"),
+            c => out.push(c),
+        }
+    }
+    out.push('\'');
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The quoted word reaches the program unchanged in the shells it is typed into.
+    #[test]
+    fn a_quoted_argument_reads_the_same_in_sh_and_fish() {
+        for arg in [r"a\\b", r"\\server\share", r"end\", "it's", r"\'", "$HOME `id`", "two  words"] {
+            let line = format!("printf %s {}", quote(arg));
+            for shell in ["sh", "fish"] {
+                let mut command = std::process::Command::new(shell);
+                if shell == "fish" {
+                    command.arg("--no-config");
+                }
+                // fish may not be installed where this runs; sh always is.
+                let Ok(out) = command.args(["-c", &line]).output() else { continue };
+                assert_eq!(String::from_utf8_lossy(&out.stdout), arg, "{shell}: {line}");
+            }
+        }
+    }
 
     #[test]
     fn nothing_is_the_default_window() {
