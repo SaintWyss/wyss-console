@@ -1905,6 +1905,10 @@ pub fn build(
     if let Some(h) = &cfg.host {
         match h.hello().and_then(|_| h.list()) {
             Ok(list) => {
+                // A shell that ended with no window open still holds one of the host's slots.
+                for id in host::ended(&list) {
+                    let _ = h.close(id);
+                }
                 let alive: Vec<String> = list.iter().filter(|e| e.state == "running").map(|e| e.id.clone()).collect();
                 tags = native::tags(&list).into_iter().collect();
                 let saved = layout::state_path().and_then(|p| layout::load(&p));

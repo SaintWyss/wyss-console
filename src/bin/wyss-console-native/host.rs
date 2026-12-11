@@ -276,6 +276,11 @@ pub fn parse_status(v: &Value) -> Result<Status, HostError> {
     })
 }
 
+/// Ids of the listed terminals whose process is over.
+pub fn ended(list: &[ListEntry]) -> impl Iterator<Item = &str> {
+    list.iter().filter(|e| matches!(e.state.as_str(), "exited" | "failed")).map(|e| e.id.as_str())
+}
+
 pub fn parse_list(v: &Value) -> Result<Vec<ListEntry>, HostError> {
     let rows = v.as_array().ok_or_else(|| HostError::Protocol("list is not an array".into()))?;
     Ok(rows
@@ -352,6 +357,7 @@ pub(crate) mod tests {
 
         let l = parse_list(&json!([{"terminal": {"terminal_id": "a-1", "state": "running"}, "created_at": 1}, {"title": "no terminal"}, {"terminal": {"terminal_id": "b-2", "state": "exited"}}])).unwrap();
         assert_eq!(l.iter().map(|e| (e.id.as_str(), e.state.as_str())).collect::<Vec<_>>(), vec![("a-1", "running"), ("b-2", "exited")]);
+        assert_eq!(ended(&l).collect::<Vec<_>>(), vec!["b-2"]);
         assert!(l.iter().all(|e| e.native.is_none()));
         let agent = parse_list(&json!([{"terminal": {"terminal_id": "c-3", "state": "running"}, "native": {"session_id": "s1", "agent_name": "Codex", "project": "/home/o", "profile": "Strict", "through_shell": true}}])).unwrap();
         assert_eq!(agent[0].native.as_ref().map(|t| (t.agent_name.as_str(), t.profile.as_deref())), Some(("Codex", Some("Strict"))), "an agent's terminal carries its tag");
