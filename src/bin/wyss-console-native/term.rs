@@ -38,6 +38,23 @@ thread_local! {
     /// Widgets by id, reachable from the PTY thread through `MainContext::invoke`.
     static VIEWS: RefCell<HashMap<u64, glib::WeakRef<TermView>>> = RefCell::new(HashMap::new());
     static ON_EXIT: RefCell<HashMap<u64, Box<dyn Fn()>>> = RefCell::new(HashMap::new());
+    static ON_HOST_LOST: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) };
+}
+
+/// True from the moment one reader reports the host as lost until any read works again, so that
+/// sixteen terminals lose their host with one notice.
+static HOST_LOST: AtomicBool = AtomicBool::new(false);
+/// Consecutive transport failures (100, 200, 400, 800 ms of waiting in between) that mean the host is gone.
+const HOST_LOST_AFTER: u32 = 5;
+
+/// The window says what to do when the host stops answering (GTK thread; the last call wins).
+pub fn on_host_lost(f: impl Fn() + 'static) {
+    ON_HOST_LOST.with(|m| *m.borrow_mut() = Some(Box::new(f)));
+}
+
+/// A read that failed `failures` times in a row on the transport (not "busy", not a closed terminal).
+fn host_is_lost(error: &host::HostError, failures: u32) -> bool {
+    failures == HOST_LOST_AFTER && !matches!(error, host::HostError::Remote { .. })
 }
 
 /// The terminal shared between the reader thread (writes output) and the GTK thread (snapshots it,
@@ -178,6 +195,7 @@ fn host_reader(host: Host, tid: String, mut from: u64, shared: Arc<Shared>, id: 
         match host.read(&tid, from, LONG_POLL_MS) {
             Ok(r) => {
                 failures = 0;
+                HOST_LOST.store(false, Ordering::Relaxed);
                 if r.truncated {
                     // The host's ring moved past what was read: draw its screen again and go on from there.
                     if let Ok(Some(s)) = host.screen(&tid, attach_scrollback(shared.scrollback.load(Ordering::Relaxed))) {
@@ -220,6 +238,15 @@ fn host_reader(host: Host, tid: String, mut from: u64, shared: Arc<Shared>, id: 
                 }
                 failures = failures.saturating_add(1);
                 let Some(delay) = retry_read_error(&e, failures) else { break };
+                if host_is_lost(&e, failures) && !HOST_LOST.swap(true, Ordering::Relaxed) {
+                    glib::MainContext::default().invoke(|| {
+                        ON_HOST_LOST.with(|m| {
+                            if let Some(f) = m.borrow().as_ref() {
+                                f();
+                            }
+                        })
+                    });
+                }
                 if Arc::strong_count(&shared) == 1 {
                     break; // the terminal view is gone: nobody is left to read for
                 }
@@ -1301,6 +1328,18 @@ mod tests {
             assert_eq!(retry_read_error(&busy, failures), retry_read_error(&transport, failures));
             assert_eq!(retry_read_error(&closed, failures), None);
         }
+    }
+
+    #[test]
+    fn only_a_silent_transport_means_the_host_is_lost() {
+        let transport = host::HostError::Io(std::io::ErrorKind::BrokenPipe.into());
+        let busy = host::HostError::Remote { code: "busy".into(), reasons: vec![] };
+        let closed = host::HostError::Remote { code: "terminal_unknown".into(), reasons: vec![] };
+        assert!(!host_is_lost(&transport, HOST_LOST_AFTER - 1), "a blip is retried without a notice");
+        assert!(host_is_lost(&transport, HOST_LOST_AFTER));
+        assert!(!host_is_lost(&transport, HOST_LOST_AFTER + 1), "one notice per outage per reader");
+        assert!(!host_is_lost(&busy, HOST_LOST_AFTER), "a busy host is alive");
+        assert!(!host_is_lost(&closed, HOST_LOST_AFTER));
     }
 
     #[test]

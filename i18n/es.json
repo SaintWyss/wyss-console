@@ -697,6 +697,7 @@
     "This agent build cannot apply Arsenal presets. Start it without the preset.": "Esta versión del agente no puede aplicar presets de Arsenal. Inicialo sin el preset.",
     "The working directory cannot be used with a preset (it is missing or its name has special characters). Choose another folder in Workspace.": "El directorio de trabajo no se puede usar con un preset (no existe o su nombre tiene caracteres especiales). Elegí otra carpeta en Workspace.",
     "That terminal is no longer open.": "Esa terminal ya no está abierta.",
+    "The terminal host stopped answering and the terminals no longer update. Close Wyss Console and open it again.": "El host de terminales dejó de responder y las terminales ya no se actualizan. Cerrá Wyss Console y abrila de nuevo.",
     "The terminal host is from another version. Close Wyss Console and open it again.": "El host de terminales es de otra versión. Cerrá Wyss Console y abrila de nuevo.",
     "Something failed inside the terminal host. Nothing was started.": "Algo falló dentro del host de terminales. No se inició nada.",
     "The terminal host answered “{code}”. Nothing was started.": "El host de terminales respondió «{code}». No se inició nada.",

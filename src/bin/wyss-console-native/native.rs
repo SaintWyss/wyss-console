@@ -256,6 +256,7 @@ pub fn failure_text(code: &str) -> String {
         "unavailable" => tr(t!("The Console has no private folder to keep native sessions in, so it cannot start agents.")),
         "request_invalid" => tr(t!("The request was not valid.")),
         "host_unavailable" => tr(t!("The terminal host is not answering. Nothing was sent; nothing changed.")),
+        "host_lost" => tr(t!("The terminal host stopped answering and the terminals no longer update. Close Wyss Console and open it again.")),
         "host_outdated" => tr(t!("The terminal host is older than this window and cannot start with this option. Update it before using it; existing sessions are unchanged.")),
         _ => trf(t!("The terminal host answered “{code}”. Nothing was started."), &[("code", code)]),
     }

@@ -1616,6 +1616,14 @@ pub fn build(
     });
     UI.with(|u| *u.borrow_mut() = Some(ui.clone()));
     {
+        let weak = Rc::downgrade(&ui);
+        term::on_host_lost(move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.banner(&native::failure_text("host_lost"), true);
+            }
+        });
+    }
+    {
         let adj = ui.tab_scroll.hadjustment();
         let refresh = {
             let weak = Rc::downgrade(&ui);
