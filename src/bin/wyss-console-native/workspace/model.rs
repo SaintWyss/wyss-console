@@ -480,6 +480,11 @@ impl Draft {
         self.selection.is_none() && !self.needs_selection()
     }
 
+    /// A launch made from an Arsenal preset cannot write to the library: its switches stay off.
+    pub fn selection_locked(&self) -> bool {
+        self.read_only_selection
+    }
+
     fn needs_selection(&self) -> bool {
         !self.new_skills.is_empty()
             || self.items != self.initial_items

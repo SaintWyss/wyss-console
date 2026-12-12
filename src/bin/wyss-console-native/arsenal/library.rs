@@ -228,6 +228,7 @@ mod tests {
         let places = launch::Places::from_env().unwrap();
         assert!(places.folder.starts_with(&root));
         let draft = crate::workspace::model::Draft::from_preset(&places, &saved, &store).unwrap();
+        assert!(draft.selection_locked());
         let created = crate::workspace::model::save(&places, &draft).unwrap();
         assert_eq!(
             super::super::model::launches_for(&saved, std::slice::from_ref(&created)),

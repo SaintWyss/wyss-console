@@ -102,6 +102,13 @@ fn switch(label: &str, on: bool, change: impl Fn(bool) + 'static) -> gtk::Switch
     control
 }
 
+/// Presets of Arsenal are read only here: a switch that would write to the library stays off.
+fn lock(control: &gtk::Switch, draft: &Editing) {
+    if draft.borrow().selection_locked() {
+        control.set_sensitive(false);
+    }
+}
+
 fn toggle_row(
     parent: &gtk::Box,
     name: &str,
@@ -2288,8 +2295,10 @@ fn instructions(
                 }
             }
         });
+        lock(&control, draft);
         let target = if let Some(rule) = &rule {
             control.set_sensitive(draft.borrow().claude.instructions);
+            lock(&control, draft);
             rule_switches.push((control.downgrade(), rule.clone()));
             &rules
         } else {
@@ -2623,10 +2632,12 @@ fn skills(parent: &gtk::Box, draft: &Editing, data: Arc<model::Skills>, catalog:
                         } else {
                             String::new()
                         };
+                        lock(&control, &draft);
                         toggle_row(&children, name, &hint, "value", Some(&control));
                         available.push(control);
                     }
                     let category = category_switch(&tr(category.label), &available);
+                    lock(&category, &draft);
                     let badge = switch_count(&available, total);
                     header.append(&badge);
                     header.append(&category);
@@ -2663,6 +2674,7 @@ fn codex_mcp(
                 }
             }
         });
+        lock(&control, draft);
         toggle_row(&rows, name, "", "value", Some(&control));
         switches.push(control);
     }
@@ -2714,6 +2726,7 @@ fn mcp(parent: &gtk::Box, draft: &Editing, options: &wyss_console::native::launc
                 }
             }
         });
+        lock(&server, draft);
         toggle_row(&rows, name, "", "value", Some(&server));
         switches.push(server);
     }
@@ -2754,6 +2767,7 @@ fn mcp(parent: &gtk::Box, draft: &Editing, options: &wyss_console::native::launc
             let _ = control.activate_action("workspace-metrics.refresh", None);
         }
     });
+    lock(&control, draft);
     toggle_row(
         &connectors,
         &tr("Account connectors"),
@@ -2833,6 +2847,7 @@ fn plugins(
         } else {
             String::new()
         };
+        lock(&control, draft);
         toggle_row(&card, name, &hooks, "value", Some(&control));
         for text in [detail.description.as_str(), &plugin_parts(detail)] {
             if !text.is_empty() {
@@ -2943,6 +2958,7 @@ fn hooks(parent: &gtk::Box, draft: &Editing, entries: &[HookOption], fixed: &[Ho
                     }
                 }
             });
+            lock(&control, draft);
             toggle_row(&rows, script, &hook_matchers(hooks), "mono", Some(&control));
             children.push(control);
         }
