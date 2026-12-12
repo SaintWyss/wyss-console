@@ -38,6 +38,14 @@ fn find<'a>(guide: &'a Guide, tool: &str, name: &str) -> &'a GuideEntry {
 }
 
 #[test]
+fn agents_keep_only_plugin_and_payload_sets() {
+    assert_eq!(agent_set("plugin:claude_code:kit".into(), Some("plugin")), "plugin:claude_code:kit");
+    assert_eq!(agent_set("gsd:claude_code".into(), Some("gsd")), "gsd:claude_code");
+    assert_eq!(agent_set("repos:claude_code".into(), Some("repos")), "agents");
+    assert_eq!(agent_set("mine".into(), None), "agents");
+}
+
+#[test]
 fn classifies_each_skill_by_where_it_resolves() {
     let home = home();
     let skills = home.join(".claude/skills");
@@ -245,6 +253,7 @@ fn reads_plugins_agents_and_the_body_by_id_only() {
         (agent.kind, agent.description.as_str()),
         ("agent", "Plans.")
     );
+    assert_eq!(agent.set, "agents");
     let caveman = guide.sets.iter().find(|set| set.name == "caveman").unwrap();
     assert_eq!(caveman.description, "Talks short.");
 

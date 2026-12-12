@@ -1853,18 +1853,12 @@ pub fn build(
         }
     });
     arsenal_tab.connect_toggled({
-        let open_workspace = open_workspace.clone();
         let pages = pages.downgrade();
         move |tab| {
             if !tab.is_active() { return; }
             let started = std::time::Instant::now();
             let Some(pages) = pages.upgrade() else { return };
-            let open_workspace = open_workspace.clone();
-            let create = open_workspace.clone();
-            let page = crate::arsenal::build(
-                Rc::new(move |id| open_workspace(Some((id, "workspace-route.open")))),
-                Rc::new(move |id| create(Some((id, "workspace-route.create-from-preset")))),
-            );
+            let page = crate::arsenal::build();
             if let Some(previous) = pages.child_by_name("arsenal") { pages.remove(&previous); }
             pages.add_named(&page, Some("arsenal"));
             pages.set_visible_child(&page);

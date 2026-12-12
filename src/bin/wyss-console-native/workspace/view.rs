@@ -102,13 +102,6 @@ fn switch(label: &str, on: bool, change: impl Fn(bool) + 'static) -> gtk::Switch
     control
 }
 
-/// Presets of Arsenal are read only here: a switch that would write to the library stays off.
-fn lock(control: &gtk::Switch, draft: &Editing) {
-    if draft.borrow().selection_locked() {
-        control.set_sensitive(false);
-    }
-}
-
 fn toggle_row(
     parent: &gtk::Box,
     name: &str,
@@ -507,7 +500,6 @@ impl WriteState {
 enum Pending {
     Initial,
     Open(String),
-    Preset(String),
     Saved(Launch),
 }
 
@@ -670,7 +662,6 @@ impl Screen {
                     }
                 }
                 Some(Pending::Open(id)) => screen.open(&id),
-                Some(Pending::Preset(id)) => screen.create_from_preset(&id),
                 Some(Pending::Saved(launch))
                     if screen
                         .cache
@@ -765,12 +756,6 @@ impl Screen {
             }
             if let Some(prepared) = prepared {
                 screen.show_agent(screen.edit_id.get(), catalog, prepared);
-            }
-            if matches!(*screen.pending.borrow(), Some(Pending::Preset(_))) {
-                let pending = screen.pending.borrow_mut().take();
-                if let Some(Pending::Preset(id)) = pending {
-                    screen.create_from_preset(&id);
-                }
             }
         });
     }
@@ -917,64 +902,6 @@ impl Screen {
                 .await
                 .unwrap_or_else(|_| Err(t!("Launch configuration is unavailable").into()));
             screen.show_agent(edit_id, catalog, prepared);
-        });
-    }
-
-    fn create_from_preset(&self, id: &str) {
-        let (catalog, used) = {
-            let cache = self.cache.borrow();
-            let Some((cache, details)) = cache
-                .as_ref()
-                .and_then(|cache| Some((cache, cache.details.as_ref()?)))
-            else {
-                *self.pending.borrow_mut() = Some(Pending::Preset(id.to_owned()));
-                return;
-            };
-            let used = cache
-                .listing
-                .as_ref()
-                .ok()
-                .into_iter()
-                .flat_map(|listing| &listing.entries.launches)
-                .map(|launch| launch.id.clone())
-                .collect::<BTreeSet<_>>();
-            (details.catalog.clone(), used)
-        };
-        let Some((_, edit_id)) = self.start_edit() else {
-            return;
-        };
-        self.select(None);
-        let places = self.places.clone();
-        let id = id.to_owned();
-        self.prepare_agent(edit_id, catalog, move |catalog| {
-            let draft = {
-                let store = catalog
-                    .store
-                    .as_ref()
-                    .ok_or("Presets could not be read.")?
-                    .lock()
-                    .unwrap();
-                let selections = store
-                    .selections()
-                    .map_err(|_| "Presets could not be read.")?;
-                let selection = selections
-                    .iter()
-                    .find(|selection| selection.id == id)
-                    .ok_or("That preset is no longer available. Refresh and try again.")?;
-                let mut draft = Draft::from_preset(&places, selection, &store)?;
-                if used.contains(&launch::slug(&draft.name)) {
-                    let stem: String = selection.name.chars().take(30).collect();
-                    for next in 2..=used.len() + 1 {
-                        let name = format!("{stem} {next}");
-                        if !used.contains(&launch::slug(&name)) {
-                            draft.name = name;
-                            break;
-                        }
-                    }
-                }
-                draft
-            };
-            Ok(draft)
         });
     }
 
@@ -1151,16 +1078,6 @@ pub fn build(
         });
         routes.add_action(&action);
     }
-    let create = gio::SimpleAction::new("create-from-preset", Some(glib::VariantTy::STRING));
-    create.connect_activate({
-        let screen = screen.clone();
-        move |_, parameter| {
-            if let Some(id) = parameter.and_then(glib::Variant::str) {
-                screen.create_from_preset(id);
-            }
-        }
-    });
-    routes.add_action(&create);
     root.insert_action_group("workspace-route", Some(&routes));
     let screen_on_search = screen.clone();
     search.connect_search_changed(move |_| screen_on_search.refresh());
@@ -2295,10 +2212,8 @@ fn instructions(
                 }
             }
         });
-        lock(&control, draft);
         let target = if let Some(rule) = &rule {
             control.set_sensitive(draft.borrow().claude.instructions);
-            lock(&control, draft);
             rule_switches.push((control.downgrade(), rule.clone()));
             &rules
         } else {
@@ -2632,12 +2547,10 @@ fn skills(parent: &gtk::Box, draft: &Editing, data: Arc<model::Skills>, catalog:
                         } else {
                             String::new()
                         };
-                        lock(&control, &draft);
                         toggle_row(&children, name, &hint, "value", Some(&control));
                         available.push(control);
                     }
                     let category = category_switch(&tr(category.label), &available);
-                    lock(&category, &draft);
                     let badge = switch_count(&available, total);
                     header.append(&badge);
                     header.append(&category);
@@ -2674,7 +2587,6 @@ fn codex_mcp(
                 }
             }
         });
-        lock(&control, draft);
         toggle_row(&rows, name, "", "value", Some(&control));
         switches.push(control);
     }
@@ -2726,7 +2638,6 @@ fn mcp(parent: &gtk::Box, draft: &Editing, options: &wyss_console::native::launc
                 }
             }
         });
-        lock(&server, draft);
         toggle_row(&rows, name, "", "value", Some(&server));
         switches.push(server);
     }
@@ -2767,7 +2678,6 @@ fn mcp(parent: &gtk::Box, draft: &Editing, options: &wyss_console::native::launc
             let _ = control.activate_action("workspace-metrics.refresh", None);
         }
     });
-    lock(&control, draft);
     toggle_row(
         &connectors,
         &tr("Account connectors"),
@@ -2847,7 +2757,6 @@ fn plugins(
         } else {
             String::new()
         };
-        lock(&control, draft);
         toggle_row(&card, name, &hooks, "value", Some(&control));
         for text in [detail.description.as_str(), &plugin_parts(detail)] {
             if !text.is_empty() {
@@ -2958,7 +2867,6 @@ fn hooks(parent: &gtk::Box, draft: &Editing, entries: &[HookOption], fixed: &[Ho
                     }
                 }
             });
-            lock(&control, draft);
             toggle_row(&rows, script, &hook_matchers(hooks), "mono", Some(&control));
             children.push(control);
         }

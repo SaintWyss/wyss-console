@@ -32,20 +32,19 @@ pub mod vault;
 mod vault_tests;
 
 // What the rest of the desktop uses.
-pub use inventory::{Environment, Inventory, inventory};
-pub use model::{Bounds, ProviderId};
+pub use inventory::{Environment, Inventory, SourceKey, inventory};
+pub use model::{Bounds, ItemKind, ProviderId};
 pub use vault::{SecretToolStore, Vault};
 
 // What the tests of this module name through it.
 #[cfg(test)]
 #[allow(unused_imports)]
-pub use inventory::{InventoryError, Item, Outcome, SourceKey, SourceReport};
+pub use inventory::{InventoryError, Item, Outcome, SourceReport};
 #[cfg(test)]
 #[allow(unused_imports)]
 pub use model::{
-    ContentHash, Effective, InvalidBounds, ItemKind, NotWritable, PathTrust, Persisted,
-    ReadOnlyReason, Scope, SourceClass, SourceFailure, TooLarge, UnsupportedReason,
-    UntrustedReason, writability,
+    ContentHash, Effective, InvalidBounds, NotWritable, PathTrust, Persisted, ReadOnlyReason,
+    Scope, SourceClass, SourceFailure, TooLarge, UnsupportedReason, UntrustedReason, writability,
 };
 #[cfg(test)]
 #[allow(unused_imports)]

@@ -1,21 +1,24 @@
 use std::{
+    cell::RefCell,
     rc::Rc,
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
 use gtk::{gio, glib, prelude::*};
 use wyss_console::{
+    agentconfig::{Bounds, Environment, inventory},
     agentconfig::guide::{self, Guide, GuideBody, GuideEntry},
     arsenal::{
         self,
-        store::{Incoming, Selection},
+        data::{self, Arsenal, Item, OrderFile, THEMES},
+        order::{self, ClaudeRunner, Failure as OrderFailure},
+        store::Incoming,
         sync::{self, Status},
     },
-    launch::{self, Launch},
 };
+use std::{collections::{BTreeMap, BTreeSet}, path::PathBuf, sync::{Arc, atomic::AtomicBool}};
 
 use super::{
-    config,
     library::{self, Decided, Library},
     model::{self, SyncMark, TOOLS},
 };
@@ -25,16 +28,14 @@ use crate::{
     t,
 };
 
-type EditLaunch = Rc<dyn Fn(&str)>;
-
 struct Data {
-    entries: Option<(Guide, guide::Places)>,
-    selections: Result<Vec<Selection>, arsenal::store::Error>,
-    launches: Option<Vec<Launch>>,
     sync: Status,
     incoming: Vec<Incoming>,
     library: Option<Library>,
-    config: Vec<config::Row>,
+    arsenal: Arsenal,
+    guide: Option<(Guide, guide::Places)>,
+    order_directory: Option<PathBuf>,
+    has_order: bool,
 }
 
 impl Data {
@@ -48,14 +49,35 @@ impl Data {
             .ok()
             .and_then(|store| sync::incoming(store).ok())
             .unwrap_or_default();
+        let entries = guide::scan_process();
+        let environment = Environment::from_process(None);
+        let inventory = environment
+            .as_ref()
+            .and_then(|env| inventory(env, Bounds::default()).ok())
+            .unwrap_or(wyss_console::agentconfig::Inventory {
+                sources: Vec::new(), items: Vec::new(), truncated: false,
+            });
+        let (arsenal_data, order_directory, has_order) = if let Some((guide, _)) = &entries {
+            let empty = OrderFile { version: 1, items: BTreeMap::new() };
+            let off = order::scan_off();
+            let language = if i18n::lang() == Lang::Es { "es" } else { "en" };
+            let base = data::build(guide, &inventory, &guide.sets, &off, &empty, language);
+            let directory = arsenal::environment::directory();
+            let loaded = directory.as_ref().map(|dir| {
+                let installed = base.items.iter().map(|item| item.key.clone()).collect();
+                order::read(dir, &installed)
+            }).unwrap_or(empty);
+            let has = !loaded.items.is_empty();
+            (data::build(guide, &inventory, &guide.sets, &off, &loaded, language), directory, has)
+        } else {
+            (Arsenal { items: Vec::new(), themes: Vec::new() }, arsenal::environment::directory(), false)
+        };
         let data = Self {
             library,
-            config: config::Row::load(),
-            entries: guide::scan_process(),
-            selections: store.and_then(|store| store.selections()),
-            launches: launch::Places::from_env()
-                .and_then(|places| launch::list_for_editor(&places).ok())
-                .map(|list| list.launches),
+            guide: entries,
+            arsenal: arsenal_data,
+            order_directory,
+            has_order,
             sync: read_sync(),
             incoming,
         };
@@ -64,425 +86,268 @@ impl Data {
     }
 }
 
-#[derive(Clone)]
-struct Browser {
-    data: Rc<Data>,
-    right: glib::WeakRef<gtk::Box>,
-    root: glib::WeakRef<gtk::Box>,
-    busy: Rc<std::cell::Cell<bool>>,
-    selected: Rc<glib::WeakRef<gtk::Button>>,
-    edit: EditLaunch,
-    create: EditLaunch,
-    page: Rc<std::cell::Cell<u64>>,
-}
-
-impl Browser {
-    fn replace(&self) -> Option<gtk::Box> {
-        let right = self.right.upgrade()?;
-        self.page.set(self.page.get().wrapping_add(1));
-        clear(&right);
-        Some(right)
-    }
-
-    fn show_entries(&self, browse: Browse) {
-        let start = Instant::now();
-        let Some(right) = self.replace() else { return };
-        let Some((guide, _)) = &self.data.entries else {
-            right.append(&label(
-                &tr("The skills on disk could not be read."),
-                "notice",
-            ));
-            return;
-        };
-        if guide.truncated {
-            right.append(&label(
-                &tr("A folder holds more than is read: the lists are incomplete."),
-                "notice",
-            ));
-        }
-        let mut entries: Vec<_> = guide
-            .entries
-            .iter()
-            .enumerate()
-            .filter(|(_, item)| browse.includes(item))
-            .collect();
-        entries.sort_by_cached_key(|(_, item)| item.name.to_lowercase());
-        heading(&right, &browse.title(), entries.len());
-        let table = vertical(0);
-        for (index, item) in entries {
-            let control = gtk::Button::builder()
-                .child(&table_row(
-                    &item.name,
-                    model::first_sentence(description(item)),
-                ))
-                .build();
-            control.add_css_class("flat");
-            control.add_css_class("table-row");
-            let (browser, browse) = (self.clone(), browse.clone());
-            control.connect_clicked(move |_| browser.detail(index, browse.clone()));
-            table.append(&control);
-        }
-        right.append(&table);
-        timing("ars:list", start);
-    }
-
-    fn detail(&self, index: usize, browse: Browse) {
-        let start = Instant::now();
-        let Some(right) = self.replace() else { return };
-        let Some((guide, places)) = &self.data.entries else {
-            return;
-        };
-        let item = &guide.entries[index];
-        let head = horizontal(8);
-        let name = label(&item.name, "title");
-        name.set_hexpand(true);
-        head.append(&name);
-        let back = button(t!("Back"), "action");
-        let browser = self.clone();
-        back.connect_clicked(move |_| browser.show_entries(browse.clone()));
-        head.append(&back);
-        right.append(&head);
-        right.append(&label(description(item), "hint"));
-        if item.description_cut {
-            right.append(&label(
-                &tr("The description is longer: only its beginning is shown."),
-                "hint",
-            ));
-        }
-        let body = vertical(6);
-        body.append(&label(&tr("Reading…"), "hint"));
-        right.append(&body);
-        let location = gtk::Expander::new(Some(&tr("Location")));
-        let location_data = vertical(6);
-        location_data.append(&label(&item.origin, "source"));
-        if let Some(target) = &item.linked_to {
-            location_data.append(&label(target, "source"));
-        }
-        location.set_child(Some(&location_data));
-        right.append(&location);
-        let (id, places, page, expected) = (
-            item.id.clone(),
-            places.clone(),
-            self.page.clone(),
-            self.page.get(),
-        );
-        let (body, location_data) = (body.downgrade(), location_data.downgrade());
-        glib::spawn_future_local(async move {
-            let result = gio::spawn_blocking(move || guide::body_process(&places, &id))
-                .await
-                .ok()
-                .flatten();
-            if page.get() != expected {
-                return;
-            }
-            if let (Some(body), Some(location)) = (body.upgrade(), location_data.upgrade()) {
-                show_body(&body, &location, result);
-            }
-        });
-        timing("ars:detail", start);
-    }
-
-    fn refresh_presets(
-        &self,
-        provider: &'static str,
-        work: impl FnOnce() -> Result<(), arsenal::store::Error> + Send + 'static,
-        failure: &'static str,
-    ) {
-        if self.busy.replace(true) {
-            return;
-        }
-        let browser = self.clone();
-        let expected = self.page.get();
-        let content = self.root.upgrade().map(|right| {
-            right.set_sensitive(false);
-            right.downgrade()
-        });
-        glib::spawn_future_local(async move {
-            let result = gio::spawn_blocking(move || {
-                let error = work().is_err();
-                (Data::load(), error)
-            })
-            .await;
-            browser.busy.set(false);
-            if let Some(right) = content.and_then(|content| content.upgrade()) {
-                right.set_sensitive(true);
-            }
-            if let Some(root) = browser.root.upgrade() {
-                match result {
-                    Ok((data, failed)) => {
-                        let screen = render(
-                            &root,
-                            data,
-                            browser.edit.clone(),
-                            browser.create.clone(),
-                            Some(provider),
-                        );
-                        if failed {
-                            screen.prepend(&label(&tr(failure), "notice"));
-                        }
-                    }
-                    Err(_) if browser.page.get() == expected => {
-                        if let Some(right) = browser.right.upgrade() {
-                            right.prepend(&label(&tr(failure), "notice"));
-                        }
-                    }
-                    Err(_) => {}
-                }
-            }
-        });
-    }
-
-    fn presets(&self, provider: &'static str, tool_label: &str) {
-        let started = Instant::now();
-        let Some(right) = self.replace() else { return };
-        right.append(&label(
-            &format!("{} · {tool_label}", tr("Presets")),
-            "heading",
-        ));
-        let bar = horizontal(6);
-        let status = match &self.data.library {
-            Some(lib) => trf(
-                "Library: {imported} imported · {new} new on disk",
-                &[
-                    ("imported", &lib.imported.to_string()),
-                    ("new", &lib.eligible.len().to_string()),
-                ],
-            ),
-            None => tr("New capabilities could not be read."),
-        };
-        let caption = label(&status, "hint");
-        caption.set_hexpand(true);
-        bar.append(&caption);
-        let scan = button(t!("Scan again"), "action");
-        let browser = self.clone();
-        scan.connect_clicked(move |_| {
-            browser.refresh_presets(
-                provider,
-                || Ok(()),
-                t!("New capabilities could not be read."),
-            )
-        });
-        bar.append(&scan);
-        if let Some(lib) = self
-            .data
-            .library
-            .as_ref()
-            .filter(|lib| !lib.eligible.is_empty())
-        {
-            let control = gtk::Button::with_label(&trf(
-                "Import the {count} new capabilities",
-                &[("count", &lib.eligible.len().to_string())],
-            ));
-            let browser = self.clone();
-            control.connect_clicked(move |_| {
-                let Some(lib) = &browser.data.library else {
-                    return;
-                };
-                let ids = lib.eligible.clone();
-                browser.refresh_presets(
-                    provider,
-                    move || library::import(&ids),
-                    t!("It could not be saved."),
-                );
-            });
-            bar.append(&control);
-        }
-        right.append(&bar);
-        let Ok(selections) = &self.data.selections else {
-            right.append(&label(&tr("Presets could not be read."), "notice"));
-            return;
-        };
-        let mut found = false;
-        for selection in selections.iter().filter(|s| s.provider == provider) {
-            found = true;
-            let row = horizontal(8);
-            row.add_css_class("preset-row");
-            let copy = vertical(4);
-            copy.set_hexpand(true);
-            let duplicate = model::duplicate(selection, selections);
-            let name = if duplicate {
-                format!("{} · {}", selection.name, tr("Duplicate name"))
-            } else {
-                selection.name.clone()
-            };
-            copy.append(&label(&name, "title"));
-            copy.append(&label(
-                &trf(
-                    model::item_count_key(selection.items.len()),
-                    &[("count", &selection.items.len().to_string())],
-                ),
-                "hint",
-            ));
-            row.append(&copy);
-            let actions = horizontal(6);
-            actions.set_valign(gtk::Align::Start);
-            let uses = self
-                .data
-                .launches
-                .as_ref()
-                .map(|items| model::launches_for(selection, items));
-            match &uses {
-                Some(launches) if launches.is_empty() => {
-                    copy.append(&label(&tr("No launch uses this preset."), "hint"));
-                    let create = button(t!("Create launch with it"), "action");
-                    create.set_sensitive(!duplicate);
-                    if duplicate {
-                        create.set_tooltip_text(Some(&tr(
-                            "Remove duplicate preset names before creating a launch.",
-                        )));
-                    }
-                    let (open, id) = (self.create.clone(), selection.id.clone());
-                    create.connect_clicked(move |_| open(&id));
-                    actions.append(&create);
-                }
-                Some(launches) => {
-                    for launch in launches {
-                        let row = horizontal(8);
-                        row.append(&label(&launch.name, "hint"));
-                        let edit = button(t!("Edit"), "compact-action");
-                        edit.update_property(&[gtk::accessible::Property::Label(&trf(
-                            "Edit launch {name} in Workspace",
-                            &[("name", &launch.name)],
-                        ))]);
-                        let (open, id) = (self.edit.clone(), launch.id.clone());
-                        edit.connect_clicked(move |_| open(&id));
-                        row.append(&edit);
-                        copy.append(&row);
-                    }
-                }
-                None => copy.append(&label(&tr("Workspace could not be read."), "notice")),
-            }
-            let delete = button(t!("Delete"), "action");
-            delete.set_sensitive(uses.is_some());
-            let confirmation = match uses {
-                Some(used) if !used.is_empty() => trf(
-                    "Deleting this preset stops {launches} from starting. The deletion syncs to the other computer; its launches are not visible here.",
-                    &[(
-                        "launches",
-                        &used
-                            .iter()
-                            .map(|launch| launch.name.as_str())
-                            .collect::<Vec<_>>()
-                            .join(", "),
-                    )],
-                ),
-                _ => tr(
-                    "No launch on this computer uses this preset. Deleting it syncs to the other computer; its launches are not visible here.",
-                ),
-            };
-            let (browser, id) = (self.clone(), selection.id.clone());
-            delete.connect_clicked(move |button| {
-                let parent = button.root().and_downcast::<gtk::Window>();
-                let dialog = gtk::AlertDialog::builder()
-                    .message(tr("Confirm delete"))
-                    .detail(&confirmation)
-                    .buttons([tr("Cancel"), tr("Confirm delete")])
-                    .cancel_button(0)
-                    .default_button(0)
-                    .modal(true)
-                    .build();
-                let (browser, id) = (browser.clone(), id.clone());
-                dialog.choose(parent.as_ref(), gio::Cancellable::NONE, move |result| {
-                    if matches!(result, Ok(1)) {
-                        browser.refresh_presets(
-                            provider,
-                            move || library::delete(&id),
-                            t!("It could not be deleted."),
-                        );
-                    }
-                });
-            });
-            actions.append(&delete);
-            row.append(&actions);
-            right.append(&row);
-        }
-        if !found {
-            right.append(&label(&tr("No presets for this tool."), "hint"));
-        }
-        timing("ars:presets", started);
-    }
-
-    fn show_config(&self, title: &str, indices: &[usize]) {
-        let started = Instant::now();
-        let Some(right) = self.replace() else { return };
-        heading(&right, title, indices.len());
-        let table = vertical(0);
-        for index in indices {
-            let item = &self.data.config[*index];
-            let row = table_row(&item.name, &item.value);
-            row.add_css_class("table-row");
-            table.append(&row);
-        }
-        right.append(&table);
-        timing("ars:configuration", started);
-    }
-}
-
-fn heading(parent: &gtk::Box, title: &str, count: usize) {
-    let row = horizontal(8);
-    row.append(&label(title, "heading"));
-    row.append(&label(&count.to_string(), "hint"));
-    parent.append(&row);
-}
-
-fn table_row(name: &str, description: &str) -> gtk::Box {
-    let row = horizontal(12);
-    let name = single_line(name, "table-name");
-    name.set_width_chars(26);
-    name.set_max_width_chars(26);
-    row.append(&name);
-    let description = single_line(description, "hint");
-    description.set_hexpand(true);
-    row.append(&description);
-    row
-}
-
-#[derive(Clone)]
-enum Browse {
-    Search(String),
-    Group {
-        tool: &'static str,
-        set: String,
-        category: &'static str,
-    },
-}
-
-impl Browse {
-    fn title(&self) -> String {
-        match self {
-            Self::Search(_) => tr("Search"),
-            Self::Group { category, .. } => tr(category),
-        }
-    }
-
-    fn includes(&self, entry: &GuideEntry) -> bool {
-        match self {
-            Self::Search(query) => model::matches(entry, query),
-            Self::Group {
-                tool,
-                set,
-                category,
-            } => entry.tool == *tool && entry.set == *set && model::category(entry) == *category,
-        }
-    }
+fn tool_name(provider: &str) -> &str {
+    TOOLS.iter().find(|(id, ..)| *id == provider).map_or(provider, |(_, title, _)| title.rsplit(" · ").next().unwrap_or(title))
 }
 
 fn description(entry: &GuideEntry) -> &str {
-    if entry.unreadable.is_some() {
-        return i18n::translate(i18n::lang(), t!("Its text could not be read."));
+    if entry.unreadable.is_some() { return i18n::translate(i18n::lang(), t!("Its text could not be read.")); }
+    let text = if i18n::lang() == Lang::Es { entry.description_es.as_deref().unwrap_or(&entry.description) } else { &entry.description };
+    if text.is_empty() { i18n::translate(i18n::lang(), t!("Its file has no description.")) } else { text }
+}
+
+fn explain(body: &gtk::Box, data: &Data, entries: &[usize]) {
+    let Some((guide, places)) = &data.guide else { return };
+    let tools: Vec<&str> = entries.iter().map(|&index| tool_name(guide.entries[index].tool)).collect();
+    body.append(&label(&tools.join(" · "), "hint"));
+    let mut shown = BTreeSet::new();
+    for &index in entries {
+        let text = description(&guide.entries[index]);
+        if shown.insert(text.to_owned()) { body.append(&label(text, "")); }
     }
-    let text = if i18n::lang() == Lang::Es {
-        entry
-            .description_es
-            .as_deref()
-            .unwrap_or(&entry.description)
-    } else {
-        &entry.description
+    let item = &guide.entries[entries[0]];
+    let location = gtk::Expander::new(Some(&tr("Location")));
+    let location_data = vertical(4);
+    let mut origins = BTreeSet::new();
+    for &index in entries {
+        let entry = &guide.entries[index];
+        if origins.insert(entry.origin.clone()) { location_data.append(&label(&entry.origin, "source")); }
+        if let Some(target) = &entry.linked_to
+            && origins.insert(target.clone())
+        {
+            location_data.append(&label(target, "source"));
+        }
+    }
+    location.set_child(Some(&location_data));
+    body.append(&location);
+    let instructions = vertical(6);
+    instructions.append(&label(&tr("Reading…"), "hint"));
+    body.append(&instructions);
+    let (id, places) = (item.id.clone(), places.clone());
+    let (instructions, location_data) = (instructions.downgrade(), location_data.downgrade());
+    glib::spawn_future_local(async move {
+        let result = gio::spawn_blocking(move || guide::body_process(&places, &id)).await.ok().flatten();
+        if let (Some(body), Some(location)) = (instructions.upgrade(), location_data.upgrade()) { show_body(&body, &location, result); }
+    });
+}
+
+fn attach_popover(button: &gtk::Button, build_content: impl Fn() -> gtk::Box + 'static) {
+    let popover = gtk::Popover::new();
+    popover.set_parent(button);
+    let weak = popover.downgrade();
+    button.connect_clicked(move |_| {
+        if let Some(popover) = weak.upgrade() {
+            if popover.child().is_none() {
+                let content = build_content();
+                content.add_css_class("popover-content");
+                // Wrapping text has almost no minimum width of its own.
+                content.set_size_request(360, -1);
+                let scroll = gtk::ScrolledWindow::builder()
+                    .child(&content)
+                    .max_content_height(480)
+                    .propagate_natural_height(true)
+                    .hscrollbar_policy(gtk::PolicyType::Never)
+                    .build();
+                popover.set_child(Some(&scroll));
+            }
+            popover.popup();
+        }
+    });
+    let weak = popover.downgrade();
+    button.connect_destroy(move |_| {
+        if let Some(popover) = weak.upgrade() {
+            popover.unparent();
+        }
+    });
+}
+
+fn item_button(data: &Rc<Data>, index: usize, accent: usize, tools_present: usize) -> gtk::Button {
+    let item = &data.arsenal.items[index];
+    let card = vertical(8);
+    card.add_css_class("arsenal-card");
+    card.add_css_class(&format!("accent-{accent}"));
+    if !item.off.is_empty() { card.add_css_class("off"); }
+    let head = horizontal(8);
+    let initial = label(&item.name.chars().next().unwrap_or('?').to_uppercase().to_string(), "initial");
+    initial.set_size_request(38, 38);
+    head.append(&initial);
+    let name = single_line(&item.name, "card-name");
+    name.set_hexpand(true);
+    name.set_max_width_chars(1);
+    head.append(&name);
+    if item.kind != "skill" {
+        let kind = label(&tr(item_kind_label(&item.kind)), "kind-tag");
+        kind.set_wrap(false);
+        head.append(&kind);
+    }
+    if tools_present > 1 && item.tools.len() == 1 {
+        let tool = tool_name(item.tools.iter().next().map(String::as_str).unwrap_or_default());
+        let badge = label(&trf("Only {tool}", &[("tool", tool)]), "badge");
+        badge.set_wrap(false);
+        head.append(&badge);
+    }
+    card.append(&head);
+    // Where it is switched off is said in words, on the text line so the name stays whole.
+    let short = match item.off.iter().next() {
+        Some(tool) => format!(
+            "{} · {}",
+            trf("Off in {tool}", &[("tool", tool_name(tool))]),
+            short_description(item)
+        ),
+        None => short_description(item),
     };
-    if text.is_empty() {
-        i18n::translate(i18n::lang(), t!("Its file has no description."))
-    } else {
-        text
+    let summary = label(&short, "card-summary");
+    summary.set_lines(2);
+    summary.set_wrap(true);
+    summary.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+    summary.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    summary.set_max_width_chars(24);
+    summary.set_xalign(0.0);
+    card.append(&summary);
+    let button = gtk::Button::new();
+    button.set_size_request(220, 118);
+    button.set_child(Some(&card));
+    button.add_css_class("arsenal-item");
+    button.update_property(&[gtk::accessible::Property::Label(&format!("{}: {}", item.name, short))]);
+    let data = data.clone();
+    attach_popover(&button, move || {
+        let item = &data.arsenal.items[index];
+        let detail = vertical(8);
+        detail.append(&label(&item.name, "title"));
+        let guide_indices: Vec<usize> = data.guide.as_ref().map(|(guide, _)| guide.entries.iter().enumerate().filter(|(_, entry)| format!("{}/{}", entry.kind, entry.name) == item.key).map(|(index, _)| index).collect()).unwrap_or_default();
+        if !guide_indices.is_empty() { explain(&detail, &data, &guide_indices); }
+        else {
+            detail.append(&label(&short_description(item), ""));
+            detail.append(&label(&item.tools.iter().map(|tool| tool_name(tool)).collect::<Vec<_>>().join(" · "), "hint"));
+            for origin in &item.origins { detail.append(&label(origin, "source")); }
+        }
+        detail
+    });
+    button
+}
+
+fn item_kind_label(kind: &str) -> &'static str {
+    match kind { "mcp" => t!("MCP"), "agent" => t!("Agent"), "hook" => t!("Hook"), _ => t!("Skill") }
+}
+
+fn allowed(item: &Item, tool: Option<&str>) -> bool { tool.is_none_or(|tool| item.tools.contains(tool)) }
+
+fn short_description(item: &Item) -> String {
+    item.summary.clone().filter(|text| !text.is_empty()).unwrap_or_else(|| {
+        if item.description == "MCP server" { tr("MCP server") } else { item.description.clone() }
+    })
+}
+
+fn draw_cards(parent: &gtk::Box, data: &Rc<Data>, indices: &[usize], accent: usize, tools_present: usize) {
+    if indices.is_empty() { return; }
+    let mut packages: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    let mut singles = Vec::new();
+    for &index in indices {
+        if let Some(package) = &data.arsenal.items[index].package { packages.entry(package.clone()).or_default().push(index); }
+        else { singles.push(index); }
+    }
+    let grid = gtk::FlowBox::builder().max_children_per_line(4).min_children_per_line(1).selection_mode(gtk::SelectionMode::None).column_spacing(14).row_spacing(14).homogeneous(true).build();
+    for (name, members) in packages {
+        let item = &data.arsenal.items[members[0]];
+        let count = if members.len() == 1 && !item.uses.is_empty() { item.uses.len() } else { members.len() };
+        let card = vertical(8);
+        card.add_css_class("arsenal-card");
+        card.add_css_class("package-card");
+        card.add_css_class(&format!("accent-{accent}"));
+        let head = horizontal(8);
+        head.append(&label(&name.chars().next().unwrap_or('?').to_uppercase().to_string(), "initial"));
+        let title = single_line(&name, "card-name");
+        title.set_hexpand(true);
+        title.set_max_width_chars(1);
+        head.append(&title);
+        let uses = label(&trf("{count} uses ›", &[("count", &count.to_string())]), "use-badge");
+        uses.set_wrap(false);
+        uses.add_css_class(&format!("accent-{accent}"));
+        head.append(&uses);
+        card.append(&head);
+        let package_description = if members.len() > 1 {
+            members.iter().map(|&member| data.arsenal.items[member].name.as_str()).collect::<Vec<_>>().join(" · ")
+        } else {
+            item.description.clone()
+        };
+        let summary = label(&package_description, "card-summary");
+        summary.set_lines(2);
+        summary.set_wrap(true);
+        summary.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+        summary.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    summary.set_max_width_chars(24);
+        card.append(&summary);
+        let button = gtk::Button::new();
+        button.set_size_request(220, 118);
+        button.set_child(Some(&card));
+        button.add_css_class("arsenal-item");
+        button.update_property(&[gtk::accessible::Property::Label(&format!("{name}, {count} uses"))]);
+        let data = data.clone();
+        let package_name = name.clone();
+        let package_members = members.clone();
+        attach_popover(&button, move || {
+            let detail = vertical(5);
+            detail.append(&label(&package_name, "title"));
+            if package_members.len() == 1 && !data.arsenal.items[package_members[0]].uses.is_empty() {
+                for usage in &data.arsenal.items[package_members[0]].uses { detail.append(&label(usage, "")); }
+            } else {
+                for &member in &package_members { detail.append(&label(&data.arsenal.items[member].name, "")); }
+            }
+            detail
+        });
+        grid.insert(&button, -1);
+    }
+    for index in singles { grid.insert(&item_button(data, index, accent, tools_present), -1); }
+    parent.append(&grid);
+}
+
+fn fold(parent: &gtk::Box, title: &str, names: &str, class: &str) -> gtk::Box {
+    let head = horizontal(12);
+    head.append(&single_line(title, "fold-title"));
+    let detail = label(names, "hint");
+    detail.set_hexpand(true);
+    detail.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    head.append(&detail);
+    let control = gtk::Expander::builder().label_widget(&head).expanded(true).build();
+    control.add_css_class(class);
+    let content = vertical(8);
+    content.add_css_class("fold-content");
+    control.set_child(Some(&content));
+    parent.append(&control);
+    content
+}
+
+type Selection = Rc<RefCell<(Option<String>, Option<String>)>>;
+
+fn fill(content: &gtk::Box, data: &Rc<Data>, selection: &Selection) {
+    clear(content);
+    let Some((guide, _)) = &data.guide else { content.append(&label(&tr("The skills on disk could not be read."), "notice")); return; };
+    if guide.truncated { content.append(&label(&tr("A folder holds more than is read: the lists are incomplete."), "notice")); }
+    let (selected_theme, selected_tool) = selection.borrow().clone();
+    let tools_present = data.arsenal.items.iter().flat_map(|item| item.tools.iter()).collect::<BTreeSet<_>>().len();
+    for theme in data.arsenal.themes.iter().filter(|theme| selected_theme.as_deref().is_none_or(|selected| selected == theme.name)) {
+        let accent = THEMES.iter().position(|name| *name == theme.name).unwrap_or(THEMES.len());
+        let section = vertical(4);
+        section.add_css_class("theme-section");
+        section.add_css_class(&format!("accent-{accent}"));
+        let all: Vec<usize> = theme.bands.iter().flat_map(|band| band.items.iter().copied()).filter(|&index| allowed(&data.arsenal.items[index], selected_tool.as_deref())).collect();
+        let mut packages = BTreeMap::<String, Vec<usize>>::new();
+        for &index in &all { if let Some(name) = &data.arsenal.items[index].package { packages.entry(name.clone()).or_default().push(index); } }
+        if !packages.is_empty() {
+            let names = packages.keys().cloned().collect::<Vec<_>>().join(" · ");
+            let body = fold(&section, &tr("Packages"), &names, "packages");
+            let package_indices = packages.values().flatten().copied().collect::<Vec<_>>();
+            draw_cards(&body, data, &package_indices, accent, tools_present);
+        }
+        for band in &theme.bands {
+            let indices: Vec<_> = band.items.iter().copied().filter(|&index| data.arsenal.items[index].package.is_none() && allowed(&data.arsenal.items[index], selected_tool.as_deref())).collect();
+            if indices.is_empty() { continue; }
+            let title = band.task.as_deref().map(str::to_owned).unwrap_or_else(|| tr("Unsorted"));
+            let names = indices.iter().map(|&index| data.arsenal.items[index].name.as_str()).collect::<Vec<_>>().join(" · ");
+            let body = fold(&section, &title, &names, "task-band");
+            draw_cards(&body, data, &indices, accent, tools_present);
+        }
+        if section.first_child().is_some() { content.append(&section); }
     }
 }
 
@@ -554,211 +419,6 @@ fn show_body(parent: &gtk::Box, location: &gtk::Box, body: Option<GuideBody>) {
         }
         files.set_child(Some(&items));
         location.append(&files);
-    }
-}
-
-fn counted(title: &str, count: usize) -> gtk::Box {
-    let row = horizontal(4);
-    row.set_hexpand(true);
-    let title = single_line(title, "");
-    title.set_hexpand(true);
-    row.append(&title);
-    row.append(&label(&count.to_string(), "hint"));
-    row
-}
-
-fn branch(parent: &gtk::Box, title: &str, count: usize, open: bool) -> gtk::Box {
-    let control = gtk::Expander::builder()
-        .label_widget(&counted(title, count))
-        .expanded(open)
-        .build();
-    let children = vertical(0);
-    children.add_css_class("tree-children");
-    control.set_child(Some(&children));
-    parent.append(&control);
-    children
-}
-
-fn leaf(
-    parent: &gtk::Box,
-    title: &str,
-    count: usize,
-    browser: &Browser,
-    action: impl Fn(&Browser) + 'static,
-) -> gtk::Button {
-    let control = gtk::Button::builder().child(&counted(title, count)).build();
-    control.add_css_class("flat");
-    control.add_css_class("tree-leaf");
-    let browser = browser.clone();
-    control.connect_clicked(move |control| {
-        if let Some(previous) = browser.selected.upgrade() {
-            previous.remove_css_class("selected");
-        }
-        browser.selected.set(Some(control));
-        control.add_css_class("selected");
-        action(&browser);
-    });
-    parent.append(&control);
-    control
-}
-
-fn categories(
-    parent: &gtk::Box,
-    browser: &Browser,
-    counts: &std::collections::BTreeMap<&'static str, usize>,
-    tool: &'static str,
-    set: &str,
-) -> Option<(Browse, gtk::Button)> {
-    let mut first = None;
-    for category in model::CATEGORIES.into_iter().chain([t!("Other")]) {
-        let Some(count) = counts.get(category) else {
-            continue;
-        };
-        let browse = Browse::Group {
-            tool,
-            set: set.to_owned(),
-            category,
-        };
-        let target = browse.clone();
-        let button = leaf(parent, &tr(category), *count, browser, move |browser| {
-            browser.show_entries(target.clone());
-        });
-        first.get_or_insert((browse, button));
-    }
-    first
-}
-
-fn tree(parent: &gtk::Box, browser: &Browser, preset: Option<&str>) -> Browse {
-    let mut initial = None;
-    let mut preset_button = None;
-    for (provider, title, tool, config_provider) in TOOLS {
-        let guide = browser.data.entries.as_ref().map(|(guide, _)| guide);
-        let entries = || {
-            guide
-                .into_iter()
-                .flat_map(|guide| &guide.entries)
-                .filter(|item| item.tool == provider)
-        };
-        let presets = browser.data.selections.as_ref().map_or(0, |all| {
-            all.iter().filter(|item| item.provider == provider).count()
-        });
-        let config_items = browser
-            .data
-            .config
-            .iter()
-            .enumerate()
-            .filter(|(_, item)| item.provider == config_provider);
-        let mut events: Vec<(&str, Vec<usize>)> = Vec::new();
-        let mut global = Vec::new();
-        let mut mcp = Vec::new();
-        for (index, item) in config_items {
-            match (&item.event, item.kind.as_str()) {
-                (Some(event), _) => {
-                    if let Some((_, rows)) = events.iter_mut().find(|(name, _)| *name == event) {
-                        rows.push(index);
-                    } else {
-                        events.push((event, vec![index]));
-                    }
-                }
-                (_, "mcp_server") => mcp.push(index),
-                _ => global.push(index),
-            }
-        }
-        let hook_count = events.iter().map(|(_, rows)| rows.len()).sum::<usize>();
-        let personal = model::category_counts(entries(), provider, "mine");
-        let agents = model::category_counts(entries(), provider, "agents");
-        let mut sets: Vec<_> = guide
-            .into_iter()
-            .flat_map(|guide| &guide.sets)
-            .filter(|set| set.tool == provider)
-            .map(|set| (set, model::category_counts(entries(), provider, &set.key)))
-            .filter(|(_, counts)| !counts.is_empty())
-            .collect();
-        sets.sort_by_cached_key(|(set, _)| set.name.to_lowercase());
-        let skill_count = personal.values().sum::<usize>()
-            + sets
-                .iter()
-                .flat_map(|(_, counts)| counts.values())
-                .sum::<usize>();
-        let counts = model::ProviderCounts {
-            skills: skill_count,
-            agents: agents.values().sum(),
-            presets,
-            hooks: hook_count,
-            configuration: global.len(),
-            mcp: mcp.len(),
-        };
-        let open = preset.map_or(initial.is_none() && !personal.is_empty(), |value| {
-            value == provider
-        });
-        let kinds = branch(parent, title, counts.total(), open);
-        if guide.is_some() {
-            if counts.skills > 0 {
-                let groups = branch(&kinds, &tr("Skills"), counts.skills, open);
-                if !personal.is_empty() {
-                    let children = branch(&groups, &tr("Personal"), personal.values().sum(), open);
-                    let first = categories(&children, browser, &personal, provider, "mine");
-                    if initial.is_none() {
-                        initial = first;
-                    }
-                }
-                for (set, counts) in sets {
-                    let children = branch(&groups, &set.name, counts.values().sum(), false);
-                    categories(&children, browser, &counts, provider, &set.key);
-                }
-            }
-            if !agents.is_empty() {
-                let children = branch(&kinds, &tr("Agents"), counts.agents, false);
-                categories(&children, browser, &agents, provider, "agents");
-            }
-        }
-        if provider != "opencode" {
-            let button = leaf(
-                &kinds,
-                &tr("Presets"),
-                counts.presets,
-                browser,
-                move |browser| {
-                    browser.presets(provider, tool);
-                },
-            );
-            if preset == Some(provider) {
-                preset_button = Some(button);
-            }
-            let hooks = branch(&kinds, &tr("Hooks"), counts.hooks, false);
-            for (event, rows) in events {
-                let title = tr(config::event_title(event));
-                leaf(&hooks, &title, rows.len(), browser, {
-                    let title = title.clone();
-                    move |browser| browser.show_config(&title, &rows)
-                });
-            }
-        }
-        for (key, rows, count) in [
-            (t!("MCP servers"), mcp, counts.mcp),
-            (t!("Configuration"), global, counts.configuration),
-        ] {
-            if count != 0 || provider == "opencode" {
-                leaf(&kinds, &tr(key), count, browser, move |browser| {
-                    browser.show_config(&tr(key), &rows)
-                });
-            }
-        }
-    }
-    if let Some(button) = preset_button {
-        button.emit_clicked();
-    }
-    if let Some((browse, button)) = initial {
-        if preset.is_none() {
-            button.emit_clicked();
-        }
-        browse
-    } else {
-        let browse = Browse::Search(String::new());
-        if preset.is_none() {
-            browser.show_entries(browse.clone());
-        }
-        browse
     }
 }
 
@@ -939,8 +599,6 @@ fn received(
     root: &gtk::Box,
     incoming: &[Incoming],
     this_device: &str,
-    edit: &EditLaunch,
-    create: &EditLaunch,
 ) -> Option<gtk::Box> {
     if incoming.is_empty() {
         return None;
@@ -1013,14 +671,13 @@ fn received(
                 },
                 &[("name", &change.name), ("host", &change.host)],
             ))]);
-            let (root, edit, create) = (root.downgrade(), edit.clone(), create.clone());
+            let root = root.downgrade();
             let (offer, section) = (change.clone(), section.downgrade());
             action.connect_clicked(move |_| {
                 if let Some(section) = section.upgrade() {
                     section.set_sensitive(false);
                 }
-                let (root, edit, create, offer) =
-                    (root.clone(), edit.clone(), create.clone(), offer.clone());
+                let (root, offer) = (root.clone(), offer.clone());
                 glib::spawn_future_local(async move {
                     let result = gio::spawn_blocking(move || {
                         let decided = library::decide(&offer, accept);
@@ -1030,7 +687,7 @@ fn received(
                     let (Some(root), Ok((data, decided))) = (root.upgrade(), result) else {
                         return;
                     };
-                    let screen = render(&root, data, edit, create, None);
+                    let screen = render(&root, data);
                     let problem = match decided {
                         Decided::Done => None,
                         Decided::Kept => Some(t!(
@@ -1110,113 +767,299 @@ fn watch_sync(root: &gtk::Box, stripe: &gtk::Box, mut previous: Status) {
     });
 }
 
-fn render(
-    root: &gtk::Box,
-    data: Data,
-    edit: EditLaunch,
-    create: EditLaunch,
-    preset: Option<&str>,
-) -> gtk::Box {
+/// The library line: what is imported, what is new on disk, and the two actions on it.
+fn library_bar(root: &gtk::Box, library: Option<&Library>) -> gtk::Box {
+    let bar = horizontal(6);
+    bar.add_css_class("library-bar");
+    let status = match library {
+        Some(lib) => trf(
+            "Library: {imported} imported · {new} new on disk",
+            &[
+                ("imported", &lib.imported.to_string()),
+                ("new", &lib.eligible.len().to_string()),
+            ],
+        ),
+        None => tr("New capabilities could not be read."),
+    };
+    let caption = label(&status, "hint");
+    caption.set_hexpand(true);
+    bar.append(&caption);
+    let scan = button(t!("Scan again"), "action");
+    let (weak, line) = (root.downgrade(), bar.downgrade());
+    scan.connect_clicked(move |_| {
+        reload(
+            &weak,
+            &line,
+            || Ok(()),
+            t!("New capabilities could not be read."),
+        )
+    });
+    bar.append(&scan);
+    if let Some(lib) = library.filter(|lib| !lib.eligible.is_empty()) {
+        let control = gtk::Button::with_label(&trf(
+            "Import the {count} new capabilities",
+            &[("count", &lib.eligible.len().to_string())],
+        ));
+        let (weak, line) = (root.downgrade(), bar.downgrade());
+        let ids = lib.eligible.clone();
+        control.connect_clicked(move |_| {
+            let ids = ids.clone();
+            reload(
+                &weak,
+                &line,
+                move || library::import(&ids),
+                t!("It could not be saved."),
+            )
+        });
+        bar.append(&control);
+    }
+    bar
+}
+
+/// Runs one library action off the main thread and draws the Arsenal again with what it left.
+/// The line stays insensitive meanwhile, so the action cannot be started twice.
+fn reload(
+    root: &glib::WeakRef<gtk::Box>,
+    line: &glib::WeakRef<gtk::Box>,
+    work: impl FnOnce() -> Result<(), arsenal::store::Error> + Send + 'static,
+    failure: &'static str,
+) {
+    if let Some(line) = line.upgrade() {
+        line.set_sensitive(false);
+    }
+    let (root, line) = (root.clone(), line.clone());
+    glib::spawn_future_local(async move {
+        let result = gio::spawn_blocking(move || {
+            let failed = work().is_err();
+            (Data::load(), failed)
+        })
+        .await;
+        let Some(root) = root.upgrade() else { return };
+        match result {
+            Ok((data, failed)) => {
+                let screen = render(&root, data);
+                if failed {
+                    screen.prepend(&label(&tr(failure), "notice"));
+                }
+            }
+            Err(_) => {
+                if let Some(line) = line.upgrade() {
+                    line.set_sensitive(true);
+                }
+                root.prepend(&label(&tr(failure), "notice"));
+            }
+        }
+    });
+}
+
+fn find_claude() -> Option<PathBuf> {
+    std::env::var_os("PATH")?.to_string_lossy().split(':')
+        .map(PathBuf::from).map(|dir| dir.join("claude"))
+        .find(|path| path.is_file())
+}
+
+fn start_order(root: &gtk::Box, data: &Rc<Data>, status: &gtk::Box, button: &gtk::Button) {
+    let Some(directory) = data.order_directory.clone() else {
+        status.append(&label(&tr("Could not save the order."), "notice"));
+        return;
+    };
+    let Some(executable) = find_claude() else {
+        status.append(&label(&tr("Claude Code could not be started."), "notice"));
+        return;
+    };
+    button.set_sensitive(false);
+    let cancel = Arc::new(AtomicBool::new(false));
+    let cancel_handle = cancel.clone();
+    let cancel_button = gtk::Button::with_label(&tr("Cancel"));
+    cancel_button.connect_clicked(move |_| cancel_handle.store(true, std::sync::atomic::Ordering::Release));
+    status.append(&label(&tr("Ordering your arsenal…"), "hint"));
+    status.append(&cancel_button);
+    let arsenal = data.arsenal.clone();
+    let language = if i18n::lang() == Lang::Es { "es" } else { "en" };
+    let root = root.downgrade();
+    glib::spawn_future_local(async move {
+        let result = gio::spawn_blocking(move || order::run(&directory, &arsenal, language, &cancel, &ClaudeRunner { executable })).await;
+        let Some(root) = root.upgrade() else { return };
+        let (data, failure) = match result {
+            Ok(Ok(_)) => (Data::load(), None),
+            Ok(Err(error)) => (Data::load(), Some(error)),
+            Err(_) => (Data::load(), Some(OrderFailure::Process)),
+        };
+        let screen = render(&root, data);
+        if let Some(error) = failure {
+            let message = match error {
+                OrderFailure::Cancelled => t!("Ordering was cancelled."),
+                OrderFailure::Timeout => t!("Ordering took too long."),
+                OrderFailure::Process => t!("Claude Code could not be started."),
+                OrderFailure::Output => t!("Claude Code returned no valid order."),
+                OrderFailure::Storage => t!("Could not save the order."),
+            };
+            screen.prepend(&label(&tr(message), "notice"));
+        }
+    });
+}
+
+fn refresh(content: &glib::WeakRef<gtk::Box>, data: &Rc<Data>, selection: &Selection) {
+    if let Some(content) = content.upgrade() {
+        fill(&content, data, selection);
+    }
+}
+
+fn theme_header(data: &Rc<Data>, content: &gtk::Box, selection: &Selection) -> gtk::Box {
+    let heading = horizontal(12);
+    heading.add_css_class("arsenal-header");
+    heading.append(&label(&tr("Arsenal"), "arsenal-title"));
+    if data.has_order {
+        let chips = horizontal(6);
+        chips.set_hexpand(true);
+        chips.set_halign(gtk::Align::End);
+        let visible: Vec<_> = data.arsenal.themes.iter().collect();
+        let mut group: Option<gtk::ToggleButton> = None;
+        let add_chip = |parent: &gtk::Box, theme: &str, group: &mut Option<gtk::ToggleButton>| {
+            let name = theme.to_owned();
+            let index = THEMES.iter().position(|candidate| *candidate == theme).unwrap_or(THEMES.len());
+            let chip = gtk::ToggleButton::new();
+            let chip_content = horizontal(6);
+            chip_content.append(&label("●", "theme-dot"));
+            chip_content.append(&label(theme, "theme-name"));
+            chip.set_child(Some(&chip_content));
+            chip.set_group(group.as_ref());
+            *group = Some(chip.clone());
+            chip.add_css_class("theme-chip");
+            chip.add_css_class(&format!("accent-{index}"));
+            chip.set_active(selection.borrow().0.as_deref() == Some(theme));
+            let content = content.downgrade();
+            let data = data.clone();
+            let selection = selection.clone();
+            chip.connect_toggled(move |chip| {
+                if chip.is_active() {
+                    selection.borrow_mut().0 = Some(name.clone());
+                    refresh(&content, &data, &selection);
+                }
+            });
+            parent.append(&chip);
+        };
+        for theme in visible.iter().take(8) {
+            add_chip(&chips, &theme.name, &mut group);
+        }
+        if visible.len() > 8 {
+            let more = gtk::MenuButton::new();
+            more.set_label(&tr("More"));
+            more.add_css_class("theme-chip");
+            let options = vertical(4);
+            for theme in visible.iter().skip(8) {
+                let name = theme.name.clone();
+                let option = gtk::ToggleButton::with_label(&name);
+                option.set_group(group.as_ref());
+                group = Some(option.clone());
+                let content = content.downgrade();
+                let data = data.clone();
+                let selection = selection.clone();
+                option.connect_toggled(move |option| {
+                    if option.is_active() {
+                        selection.borrow_mut().0 = Some(name.clone());
+                        refresh(&content, &data, &selection);
+                    }
+                });
+                options.append(&option);
+            }
+            let popover = gtk::Popover::new();
+            popover.set_child(Some(&options));
+            more.set_popover(Some(&popover));
+            chips.append(&more);
+        }
+        heading.append(&chips);
+    }
+    heading
+}
+
+fn tool_selector(data: &Rc<Data>, content: &gtk::Box, selection: &Selection) -> Option<gtk::Box> {
+    let tools: BTreeSet<String> = data.arsenal.items.iter().flat_map(|item| item.tools.iter().cloned()).collect();
+    if tools.len() < 2 { return None; }
+    let row = horizontal(4);
+    row.add_css_class("tool-selector");
+    let all = gtk::ToggleButton::with_label(&tr("All"));
+    all.set_active(selection.borrow().1.is_none());
+    row.append(&all);
+    let mut group = Some(all.clone());
+    for tool in tools {
+        let button = gtk::ToggleButton::with_label(tool_name(&tool));
+        button.set_group(group.as_ref());
+        group = Some(button.clone());
+        button.set_active(selection.borrow().1.as_deref() == Some(tool.as_str()));
+        let content = content.downgrade();
+        let data = data.clone();
+        let selection = selection.clone();
+        let selected = tool.clone();
+        button.connect_toggled(move |button| {
+            if button.is_active() {
+                selection.borrow_mut().1 = Some(selected.clone());
+                refresh(&content, &data, &selection);
+            }
+        });
+        row.append(&button);
+    }
+    let content = content.downgrade();
+    let data = data.clone();
+    let selection = selection.clone();
+    all.connect_toggled(move |button| if button.is_active() {
+        selection.borrow_mut().1 = None;
+        refresh(&content, &data, &selection);
+    });
+    Some(row)
+}
+
+fn render(root: &gtk::Box, data: Data) -> gtk::Box {
     clear(root);
+    let data = Rc::new(data);
+    let first_theme = data.has_order.then(|| data.arsenal.themes.first().map(|theme| theme.name.clone())).flatten();
+    let selection = Rc::new(RefCell::new((first_theme, None)));
+    let content = vertical(4);
+    content.add_css_class("content");
+    let header = theme_header(&data, &content, &selection);
+    root.append(&header);
+    let actions = horizontal(8);
+    actions.add_css_class("arsenal-controls");
+    let order_button = button(if data.has_order { t!("Order again") } else { t!("Order my arsenal") }, "action");
+    let status = horizontal(8);
+    let root_weak = root.downgrade();
+    let data_for_order = data.clone();
+    let status_weak = status.downgrade();
+    let order_button_weak = order_button.downgrade();
+    order_button.connect_clicked(move |_| {
+        if let (Some(root), Some(status), Some(button)) = (root_weak.upgrade(), status_weak.upgrade(), order_button_weak.upgrade()) {
+            start_order(&root, &data_for_order, &status, &button);
+        }
+    });
+    if let Some(selector) = tool_selector(&data, &content, &selection) {
+        selector.set_hexpand(true);
+        actions.append(&selector);
+    } else {
+        let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        spacer.set_hexpand(true);
+        actions.append(&spacer);
+    }
+    order_button.set_halign(gtk::Align::End);
+    actions.append(&order_button);
+    if !data.has_order { actions.append(&label(&tr("Uses your agent."), "hint")); }
+    root.append(&actions);
     let stripe = vertical(0);
     if let Some(status) = synchronization(&data.sync) {
         stripe.append(&status);
     }
     root.append(&stripe);
-    if let Some(section) = received(root, &data.incoming, &data.sync.device, &edit, &create) {
+    if let Some(section) = received(root, &data.incoming, &data.sync.device) {
         root.append(&section);
     }
     watch_sync(root, &stripe, data.sync.clone());
-    let split = horizontal(0);
-    let side = vertical(8);
-    side.add_css_class("tree");
-    let header = horizontal(6);
-    let search = gtk::SearchEntry::new();
-    search.set_placeholder_text(Some(&tr("Search")));
-    search.update_property(&[gtk::accessible::Property::Label(&tr(
-        "Search skills and agents",
-    ))]);
-    header.append(&search);
-    let fold = gtk::ToggleButton::with_label("«");
-    fold.set_tooltip_text(Some(&tr("Hide the tree")));
-    header.append(&fold);
-    side.append(&header);
-    search.set_hexpand(true);
-    let nodes = vertical(0);
-    let tree_scroll = scroll(&nodes);
-    side.append(&tree_scroll);
-    let right = vertical(8);
-    right.add_css_class("content");
-    let browser = Browser {
-        data: Rc::new(data),
-        right: right.downgrade(),
-        root: root.downgrade(),
-        busy: Rc::default(),
-        selected: Rc::default(),
-        edit,
-        create,
-        page: Rc::default(),
-    };
-    let started = Instant::now();
-    let initial = tree(&nodes, &browser, preset);
-    timing("ars:tree", started);
-    search.connect_search_changed(move |search| {
-        let query = search.text().trim().to_owned();
-        browser.show_entries(if query.is_empty() {
-            initial.clone()
-        } else {
-            Browse::Search(query)
-        });
-    });
-    // A scrolled viewport keeps child requisitions (search and deep nodes) from
-    // changing the width allocated to the tree when the right pane changes.
-    let sidebar = gtk::ScrolledWindow::builder()
-        .child(&side)
-        .hscrollbar_policy(gtk::PolicyType::External)
-        .vscrollbar_policy(gtk::PolicyType::Never)
-        .min_content_width(280)
-        .vexpand(true)
-        .build();
-    let (search, tree_scroll, side_weak, sidebar_weak) = (
-        search.downgrade(),
-        tree_scroll.downgrade(),
-        side.downgrade(),
-        sidebar.downgrade(),
-    );
-    fold.connect_toggled(move |fold| {
-        let open = !fold.is_active();
-        if let Some(search) = search.upgrade() {
-            search.set_visible(open);
-        }
-        if let Some(tree) = tree_scroll.upgrade() {
-            tree.set_visible(open);
-        }
-        if let Some(side) = side_weak.upgrade() {
-            if open {
-                side.add_css_class("tree");
-            } else {
-                side.remove_css_class("tree");
-            }
-        }
-        if let Some(sidebar) = sidebar_weak.upgrade() {
-            sidebar.set_min_content_width(if open { 280 } else { 50 });
-        }
-        fold.set_label(if open { "«" } else { "»" });
-        fold.set_tooltip_text(Some(&if open {
-            tr("Hide the tree")
-        } else {
-            tr("Show the tree")
-        }));
-    });
-    split.append(&sidebar);
-    let main = scroll(&right);
-    main.set_hexpand(true);
-    split.append(&main);
-    root.append(&split);
-    right
+    root.append(&status);
+    fill(&content, &data, &selection);
+    root.append(&scroll(&content));
+    root.append(&library_bar(root, data.library.as_ref()));
+    content
 }
 
-pub fn build(edit: EditLaunch, create: EditLaunch) -> gtk::Box {
+pub fn build() -> gtk::Box {
     let root = vertical(0);
     root.add_css_class("arsenal");
     root.append(&label(&tr("Reading…"), "hint"));
@@ -1225,7 +1068,7 @@ pub fn build(edit: EditLaunch, create: EditLaunch) -> gtk::Box {
         match gio::spawn_blocking(Data::load).await {
             Ok(data) => {
                 if let Some(root) = weak.upgrade() {
-                    render(&root, data, edit, create, None);
+                    render(&root, data);
                 }
             }
             Err(_) => {

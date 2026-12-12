@@ -10,12 +10,12 @@ La UI se conecta a `$XDG_RUNTIME_DIR/wyss-console/host.sock`. Si el socket está
 
 - `host`, `terminal` y `screen` gestionan el IPC, el PTY y la reconstrucción de pantalla. `native` lanza las sesiones de Claude Code y Codex que abre "+ Launch" y guarda su registro.
 - `launch` prepara los lanzamientos de Workspace. El selector de directorios recientes usa el registro de sesiones del host.
-- `agentconfig`, `arsenal`, `distributors`, `credentials` y `settings` implementan inventario, edición, almacenamiento y preferencias.
+- `agentconfig`, `arsenal`, `distributors`, `credentials` y `settings` implementan inventario, edición, almacenamiento y preferencias. `arsenal::data` arma ítems, paquetes y bandas temáticas sin GTK; `arsenal::order` valida y persiste el orden local, y ejecuta la clasificación con una interfaz de corredor cancelable y sin herramientas. La vista nativa filtra tema y herramienta de manera independiente, carga el detalle de cada tarjeta al abrir su popover y mantiene la biblioteca debajo del contenido desplazable; las pruebas del módulo de orden usan un corredor falso y no ejecutan el CLI.
 - `src/bin/wyss-console-native` contiene la interfaz, las traducciones generadas y el enlace al motor de terminal.
 
 El instalador mantiene un directorio y una entrada de menú propios.
 
-Los presets de Claude Code activan mediante `skillOverrides` las skills elegidas que la
+«Preset» es el nombre interno de la configuración que Workspace guarda para un lanzamiento (`preset =` en su archivo); la interfaz no lo muestra como algo aparte. Los presets de Claude Code activan mediante `skillOverrides` las skills elegidas que la
 configuración efectiva tenía desactivadas. El mismo overlay desactiva las skills instaladas
 que quedaron afuera. Codex conserva el aviso para las skills elegidas que ya estaban desactivadas.
 

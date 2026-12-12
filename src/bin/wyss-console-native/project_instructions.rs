@@ -372,7 +372,7 @@ impl Review {
             .build();
         let preview_box = gtk::Box::new(gtk::Orientation::Vertical, 6);
         preview_box.append(&label(&tr(t!(
-            "Exact preset instructions for this session"
+            "Exact launch instructions for this session"
         ))));
         preview_box.append(&right);
         let panes = gtk::Paned::builder()

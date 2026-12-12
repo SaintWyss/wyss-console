@@ -52,6 +52,8 @@ pub struct GuideEntry {
     pub name: String,
     /// The whole description of its front matter (redacted, at most 4000 characters).
     pub description: String,
+    /// Optional front-matter hint describing supported invocations.
+    pub argument_hint: Option<String>,
     /// The key of the set it belongs to: `mine` for the owner's own, `agents` for agents.
     pub set: String,
     /// Where the tool finds it, with the home shown as `~`.
@@ -231,6 +233,27 @@ fn description_of(bytes: &[u8]) -> (String, bool) {
     (text, cut || open)
 }
 
+fn argument_hint(bytes: &[u8]) -> Option<String> {
+    let text = std::str::from_utf8(&bytes[..bytes.len().min(FRONT_MATTER_BYTES)]).ok()?;
+    let mut lines = text.lines();
+    if lines.next()?.trim() != "---" {
+        return None;
+    }
+    for line in lines {
+        if line.trim() == "---" {
+            break;
+        }
+        let Some((key, value)) = line.split_once(':') else {
+            continue;
+        };
+        if key.trim() == "argument-hint" {
+            let value = value.trim().trim_matches(['\'', '"']).trim();
+            return (!value.is_empty()).then(|| value.to_owned());
+        }
+    }
+    None
+}
+
 /// Every skill and agent of both tools, and the sets they come from.
 pub fn scan(env: &Environment) -> (Guide, Places) {
     let mut guide = Guide::default();
@@ -316,6 +339,14 @@ struct Scan<'a> {
     plugin_dirs: Vec<(PathBuf, String)>,
 }
 
+fn agent_set(classified: String, kind: Option<&str>) -> String {
+    if matches!(kind, Some("plugin" | "gsd")) {
+        classified
+    } else {
+        "agents".to_owned()
+    }
+}
+
 impl Scan<'_> {
     /// A folder's entries. One that is there but cannot be read (a link out of the roots, a
     /// folder the reader refuses) leaves the lists incomplete, and the Guide says so.
@@ -366,7 +397,7 @@ impl Scan<'_> {
             id = format!("{tool}/{kind}/{set}/{name}#{n}");
             n += 1;
         }
-        let ((description, description_cut), unreadable) = match &resolved {
+        let ((description, description_cut), argument_hint, unreadable) = match &resolved {
             Ok(path) => {
                 let file = if kind == "skill" {
                     path.join("SKILL.md")
@@ -374,14 +405,14 @@ impl Scan<'_> {
                     path.clone()
                 };
                 match self.reader.read(&file) {
-                    Some(bytes) => (description_of(&bytes), None),
+                    Some(bytes) => (description_of(&bytes), argument_hint(&bytes), None),
                     None if kind == "skill" && !file.exists() => {
-                        ((String::new(), false), Some("no_skill_file"))
+                        ((String::new(), false), None, Some("no_skill_file"))
                     }
-                    None => ((String::new(), false), Some("unreadable")),
+                    None => ((String::new(), false), None, Some("unreadable")),
                 }
             }
-            Err(reason) => ((String::new(), false), Some(*reason)),
+            Err(reason) => ((String::new(), false), None, Some(*reason)),
         };
         let description_es = match (&resolved, kind) {
             (Ok(path), "skill") => self
@@ -415,6 +446,7 @@ impl Scan<'_> {
             kind,
             name: name.to_owned(),
             description,
+            argument_hint,
             set,
             origin: self.reader.shown(origin),
             linked_to: match (&resolved, linked) {
@@ -699,10 +731,17 @@ impl Scan<'_> {
             };
             let origin = folder.join(&file);
             let resolved = self.reader.resolve(&origin);
+            let set = match &resolved {
+                Ok(path) => {
+                    let classified = self.classify(tool, name, path);
+                    agent_set(classified.clone(), self.sets.get(&classified).map(|set| set.kind))
+                }
+                Err(_) => "agents".to_owned(),
+            };
             self.push(
                 tool,
                 "agent",
-                "agents".to_owned(),
+                set,
                 name,
                 &origin,
                 resolved,

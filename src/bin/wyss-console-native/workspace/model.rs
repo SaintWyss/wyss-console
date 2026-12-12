@@ -267,7 +267,6 @@ pub struct Draft {
     pub items: Vec<Item>,
     pub new_skills: BTreeSet<String>,
     initial_items: Vec<Item>,
-    read_only_selection: bool,
     initial: Initial,
     baseline: Option<Box<Draft>>,
     pub claude: HomeSpec,
@@ -289,7 +288,6 @@ impl Draft {
             items: vec![],
             new_skills: BTreeSet::new(),
             initial_items: vec![],
-            read_only_selection: false,
             initial: Initial::default(),
             baseline: None,
             claude: HomeSpec::default(),
@@ -376,36 +374,6 @@ impl Draft {
         Ok(draft)
     }
 
-    pub fn from_preset(
-        places: &Places,
-        selection: &Selection,
-        store: &Store,
-    ) -> Result<Self, String> {
-        let source = Launch {
-            id: String::new(),
-            name: selection.name.clone(),
-            directory: places.home.to_string_lossy().into_owned(),
-            kind: Kind::Session {
-                agent: selection.provider.clone(),
-                permission: None,
-                before: Vec::new(),
-                preset: Some(selection.name.clone()),
-            },
-        };
-        let mut draft = Self::load(places, Some(&source), &selection.provider, Some(store))?;
-        if draft.selection.as_ref().map(|preset| &preset.id) != Some(&selection.id) {
-            return Err("That preset is no longer available. Refresh and try again.".into());
-        }
-        draft.id = None;
-        draft.new_skills.clear();
-        draft.items.clone_from(&draft.initial_items);
-        draft.read_only_selection = true;
-        if let Some(baseline) = &mut draft.baseline {
-            baseline.name.clear();
-        }
-        Ok(draft)
-    }
-
     pub fn include_new_skills(&mut self, store: Option<&Store>) {
         let (Some(selection), Some(store)) = (&self.selection, store) else {
             return;
@@ -480,11 +448,6 @@ impl Draft {
         self.selection.is_none() && !self.needs_selection()
     }
 
-    /// A launch made from an Arsenal preset cannot write to the library: its switches stay off.
-    pub fn selection_locked(&self) -> bool {
-        self.read_only_selection
-    }
-
     fn needs_selection(&self) -> bool {
         !self.new_skills.is_empty()
             || self.items != self.initial_items
@@ -546,11 +509,6 @@ impl launch::Known for Known<'_> {
 pub fn save(places: &Places, draft: &Draft) -> Result<Launch, String> {
     if draft.id.as_deref().is_some_and(launch::is_fixed) {
         return Err(launch::FIXED_REFUSAL.into());
-    }
-    if draft.read_only_selection && draft.needs_selection() {
-        return Err(
-            crate::t!("Changes that write to the Arsenal library are unavailable here.").into(),
-        );
     }
     let id = launch::slug(&draft.name);
     let replace = draft.id.as_deref() == Some(&id);
@@ -1040,18 +998,13 @@ mod tests {
         assert_eq!(read.permission, draft.permission);
         assert_eq!(read.project, draft.project);
         let selection = read.selection.as_ref().unwrap();
-        let mut from_preset = Draft::from_preset(&places, selection, &store).unwrap();
-        from_preset.name = "Another launch".into();
-        assert!(from_preset.dirty() && from_preset.can_save());
-        let copy = save(&places, &from_preset).unwrap();
+        let mut second = Draft::load(&places, Some(&saved), CODEX, Some(&store)).unwrap();
+        second.id = None;
+        second.name = "Another launch".into();
+        let copy = save(&places, &second).unwrap();
         assert_eq!(launch::get(&places, &copy.id).unwrap(), copy);
         assert!(
             matches!(copy.kind, Kind::Session { preset: Some(name), .. } if name == selection.name)
-        );
-        from_preset.project = Choice::Load;
-        assert_eq!(
-            save(&places, &from_preset).unwrap_err(),
-            "Changes that write to the Arsenal library are unavailable here."
         );
         assert_eq!(store.selections().unwrap(), std::slice::from_ref(selection));
         // `saved` shares its preset with `copy`: the first edit makes a copy of the preset ...

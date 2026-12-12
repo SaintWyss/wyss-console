@@ -1,51 +1,95 @@
-.arsenal {
-    background: @bg;
-    color: @text;
-}
-.arsenal .tree {
-    background: @bg;
-    border-right: 1px solid @line;
-    padding: 12px;
-}
-.arsenal .content { padding: 16px; }
-.arsenal .sync {
-    background: @surface;
-    border: 1px solid @line;
-    border-radius: 6px;
-    padding: 12px;
-}
-.arsenal .title { font-weight: bold; }
+.arsenal { background: @bg; color: @text; }
+.arsenal .sync { background: @surface; border: 1px solid @line; border-radius: 6px; padding: 12px; }
 .arsenal .hint { color: @muted; }
 .arsenal .source { font-family: monospace; }
-.arsenal .tree-children {
-    margin-left: 13px;
-    padding-left: 6px;
-    border-left: 1px solid @line;
-}
-.arsenal button.tree-leaf {
-    background: transparent;
-    border: 1px solid transparent;
-    color: @muted;
-    padding: 3px 7px;
-    min-height: 22px;
-}
-.arsenal button.tree-leaf:hover { color: @text; }
-.arsenal button.tree-leaf.selected {
-    background: @surface_control;
-    border-color: @line_strong;
-    border-radius: 5px;
-    color: @text;
-}
-.arsenal expander > title { min-height: 28px; padding: 1px 5px; }
-.arsenal .heading { font-size: 1.16em; font-weight: bold; }
-.arsenal .table-row {
-    background: transparent;
-    border: 0;
-    border-bottom: 1px solid @line;
-    border-radius: 0;
-    padding: 7px;
-}
-.arsenal button.table-row:hover { background: @surface_hover; }
-.arsenal .table-name { font-weight: bold; }
-.arsenal .preset-row { border-top: 1px solid @line; padding: 12px 0; }
+.arsenal .library-bar { border-top: 1px solid @line; padding: 8px 32px; }
 .arsenal .compact-action { padding: 1px 6px; min-height: 22px; }
+.arsenal .arsenal-header { margin: 16px 32px 8px; }
+.arsenal .arsenal-title { font-size: 1.45em; font-weight: bold; margin-right: 8px; }
+.arsenal .theme-chip { border-radius: 18px; padding: 5px 12px; color: @text; }
+.arsenal .theme-chip:checked { background: @accent; color: @text_on_accent; }
+.arsenal .theme-chip .theme-name { color: @text; }
+.arsenal .theme-chip:checked .theme-name { color: @text_on_accent; }
+.arsenal .theme-dot { font-size: 0.9em; }
+.arsenal .tool-selector { margin: 0; }
+.arsenal .tool-selector button { border-radius: 0; margin: 0; }
+.arsenal .tool-selector button:first-child { border-radius: 8px 0 0 8px; }
+.arsenal .tool-selector button:last-child { border-radius: 0 8px 8px 0; }
+.arsenal .tool-selector button:checked { background: @accent; color: @text_on_accent; }
+.arsenal .arsenal-controls { margin: 0 32px 8px; }
+.arsenal .content { padding: 8px 32px 16px; }
+.arsenal .theme-section { margin-bottom: 8px; }
+.arsenal expander-widget.packages > box > title,
+.arsenal expander-widget.task-band > box > title {
+    min-height: 42px;
+    border-bottom: 1px solid @line;
+    padding: 5px 0;
+}
+.arsenal .fold-title { font-weight: bold; }
+.arsenal .fold-content { padding: 8px 0 12px 0; }
+.arsenal .arsenal-item { background: transparent; border: 0; padding: 0; text-align: left; }
+.arsenal .arsenal-card {
+    background: @surface;
+    border: 1px solid @line;
+    border-radius: 12px;
+    padding: 12px;
+}
+.arsenal .arsenal-item:hover .arsenal-card { background: @surface_hover; }
+.arsenal .package-card { border: 3px double @accent; }
+.arsenal .accent-0 .package-card { border-color: @accent; }
+.arsenal .accent-1 .package-card { border-color: @ok; }
+.arsenal .accent-2 .package-card { border-color: @warn; }
+.arsenal .accent-3 .package-card { border-color: @error; }
+.arsenal .accent-4 .package-card { border-color: @accent_strong; }
+.arsenal .accent-5 .package-card { border-color: @line_strong; }
+.arsenal .accent-6 .package-card { border-color: @ok; }
+.arsenal .accent-7 .package-card { border-color: @warn; }
+.arsenal .accent-8 .package-card { border-color: @error; }
+.arsenal .accent-9 .package-card { border-color: @accent; }
+.arsenal .theme-chip.accent-0 .theme-dot { color: @accent; }
+.arsenal .theme-chip.accent-1 .theme-dot { color: @ok; }
+.arsenal .theme-chip.accent-2 .theme-dot { color: @warn; }
+.arsenal .theme-chip.accent-3 .theme-dot { color: @error; }
+.arsenal .theme-chip.accent-4 .theme-dot { color: @accent_strong; }
+.arsenal .theme-chip.accent-5 .theme-dot { color: @line_strong; }
+.arsenal .theme-chip.accent-6 .theme-dot { color: @ok; }
+.arsenal .theme-chip.accent-7 .theme-dot { color: @warn; }
+.arsenal .theme-chip.accent-8 .theme-dot { color: @error; }
+.arsenal .theme-chip.accent-9 .theme-dot { color: @accent; }
+.arsenal .initial {
+    background: @accent_soft;
+    border-radius: 9px;
+    color: @accent_strong;
+    font-weight: bold;
+    padding: 8px;
+}
+.arsenal .card-name { font-weight: bold; }
+.arsenal .card-summary { color: @muted; font-size: 0.9em; }
+.arsenal .badge, .arsenal .kind-tag {
+    border: 1px solid @line_strong;
+    border-radius: 12px;
+    color: @muted;
+    font-size: 0.78em;
+    padding: 2px 7px;
+}
+.arsenal .use-badge {
+    background: @accent;
+    border-radius: 12px;
+    color: @text_on_accent;
+    font-size: 0.8em;
+    font-weight: bold;
+    padding: 4px 9px;
+}
+.arsenal .use-badge.accent-0 { background: @accent; }
+.arsenal .use-badge.accent-1 { background: @ok; }
+.arsenal .use-badge.accent-2 { background: @warn; }
+.arsenal .use-badge.accent-3 { background: @error; }
+.arsenal .use-badge.accent-4 { background: @accent_strong; }
+.arsenal .use-badge.accent-5 { background: @line_strong; }
+.arsenal .use-badge.accent-6 { background: @ok; }
+.arsenal .use-badge.accent-7 { background: @warn; }
+.arsenal .use-badge.accent-8 { background: @error; }
+.arsenal .use-badge.accent-9 { background: @accent; }
+.arsenal .arsenal-card.off { opacity: 0.58; }
+.arsenal .popover-content { padding: 14px; }
+.arsenal .theme-chip:checked .theme-dot { color: @text_on_accent; }

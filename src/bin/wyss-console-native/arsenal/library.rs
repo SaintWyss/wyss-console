@@ -98,13 +98,6 @@ fn import_candidates(ids: &BTreeSet<String>, candidates: Vec<Candidate>) -> Resu
     result
 }
 
-pub fn delete(id: &str) -> Result<(), Error> {
-    let (mut store, _) = arsenal::open()?;
-    store.delete_selection(id)?;
-    publish(&mut store);
-    Ok(())
-}
-
 /// How a decision on a received change went.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decided {
@@ -143,10 +136,10 @@ fn publish(store: &mut Store) {
 mod tests {
     use super::*;
     use std::fs;
-    use wyss_console::{arsenal::store::SelectionInput, launch};
+    use wyss_console::arsenal::store::SelectionInput;
 
     #[test]
-    fn imports_creates_launch_and_deletes_preset_in_fixture_copy() {
+    fn imports_new_and_revised_skills_in_fixture_copy() {
         crate::personalization_round_trip(
             "arsenal-library",
             "arsenal::library::tests::round_trip_child",
@@ -191,7 +184,7 @@ mod tests {
         let scan = |store: &Store| Library::from_candidates(Some(store), candidates()).unwrap();
         let (mut seed, directory) = arsenal::open().unwrap();
         assert!(directory.starts_with(&root));
-        let saved = seed
+        seed
             .save_selection(&SelectionInput {
                 id: None,
                 name: "Fixture preset".into(),
@@ -225,25 +218,7 @@ mod tests {
         assert_eq!(scan(&store).imported, 1);
         assert!(scan(&store).eligible.is_empty());
 
-        let places = launch::Places::from_env().unwrap();
-        assert!(places.folder.starts_with(&root));
-        let draft = crate::workspace::model::Draft::from_preset(&places, &saved, &store).unwrap();
-        assert!(draft.selection_locked());
-        let created = crate::workspace::model::save(&places, &draft).unwrap();
-        assert_eq!(
-            super::super::model::launches_for(&saved, std::slice::from_ref(&created)),
-            [&created]
-        );
         drop(store);
-        delete(&saved.id).unwrap();
-        assert!(
-            arsenal::open_read_only()
-                .unwrap()
-                .selections()
-                .unwrap()
-                .is_empty()
-        );
-        assert_eq!(launch::get(&places, &created.id).unwrap(), created);
         assert_ne!(fs::read(original).unwrap(), fs::read(sqlite).unwrap());
     }
 }

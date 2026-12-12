@@ -3,8 +3,10 @@
 //! and starts nothing. Import, presets and selections never change a provider's files or a session.
 
 pub mod analysis;
+pub mod data;
 pub mod environment;
 pub mod library;
+pub mod order;
 pub mod project_instructions;
 pub mod role_instructions;
 pub mod suggestion;

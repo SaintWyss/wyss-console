@@ -241,14 +241,14 @@ pub fn failure_text(code: &str) -> String {
         "queue_edit_failed" => tr("Queue change unavailable. Check the item or reopen the panel."),
         "queue_send_failed" => tr("Queue paused. Send could not be confirmed."),
         "queue_unsafe" => tr("Queue paused. The session may need input."),
-        "arsenal_home_cwd_is_home" => tr(t!("A preset cannot run with your home folder (~) as the working directory: the agent would load your own ~/.claude again on top of the preset. Choose a project folder in Workspace → General → Working directory.")),
-        "arsenal_token_missing" => tr(t!("This preset needs your Claude Code sign-in, and it was not found in the system keyring. Sign in once with claude in a terminal and try again.")),
-        "arsenal_home_failed" => tr(t!("The preset’s own folder for the agent could not be prepared. Nothing was started.")),
-        "arsenal_home_unqualified" => tr(t!("This agent build cannot use a preset’s own folder. Start it without the preset.")),
+        "arsenal_home_cwd_is_home" => tr(t!("This launch cannot run with your home folder (~) as the working directory: the agent would load your own ~/.claude again on top of its settings. Choose a project folder in Workspace → General → Working directory.")),
+        "arsenal_token_missing" => tr(t!("This launch needs your Claude Code sign-in, and it was not found in the system keyring. Sign in once with claude in a terminal and try again.")),
+        "arsenal_home_failed" => tr(t!("The launch’s own folder for the agent could not be prepared. Nothing was started.")),
+        "arsenal_home_unqualified" => tr(t!("This agent build cannot use a launch’s own folder. Start it without the Arsenal settings.")),
         "arsenal_invalid" => tr(t!("The Arsenal selection is not well formed.")),
         "arsenal_project_instructions_unsupported" => tr(t!("This agent build cannot apply the reviewed project instructions.")),
-        "arsenal_unqualified" => tr(t!("This agent build cannot apply Arsenal presets. Start it without the preset.")),
-        "arsenal_project_glob" => tr(t!("The working directory cannot be used with a preset (it is missing or its name has special characters). Choose another folder in Workspace.")),
+        "arsenal_unqualified" => tr(t!("This agent build cannot apply Arsenal settings. Start it without them.")),
+        "arsenal_project_glob" => tr(t!("The working directory cannot be used with these launch settings (it is missing or its name has special characters). Choose another folder in Workspace.")),
         "unknown_terminal" => tr(t!("That terminal is no longer open.")),
         "unknown_op" => tr(t!("The terminal host is from another version. Close Wyss Console and open it again.")),
         "internal" => tr(t!("Something failed inside the terminal host. Nothing was started.")),
@@ -449,7 +449,7 @@ fn open_launch_with(
                 None => None,
                 Some(name) => {
                     let compiled = arsenal_for(name, agent.id(), &directory).map_err(|reason| {
-                        Refusal(trf(t!("The preset “{name}” cannot be applied: {reason} Nothing was started."), &[("name", name), ("reason", &reason)]))
+                        Refusal(trf(t!("The settings of “{name}” cannot be applied: {reason} Nothing was started."), &[("name", name), ("reason", &reason)]))
                     })?;
                     let Some(compiled) = compiled else { return Ok(Opened::Cancelled); };
                     Some(serde_json::to_value(compiled).map_err(|_| Refusal(failure_text("internal")))?)
