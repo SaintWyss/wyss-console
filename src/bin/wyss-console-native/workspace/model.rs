@@ -565,10 +565,18 @@ pub fn save(places: &Places, draft: &Draft) -> Result<Launch, String> {
         let (mut store, _) = arsenal::open().map_err(|e| format!("{e:?}"))?;
         let suffix = uuid::Uuid::new_v4().simple().to_string();
         let name = format!("Workspace-{id}-{}", &suffix[..12]);
+        // A preset Workspace made for this launch alone is updated where it stands, with its name
+        // (launches store the name). A shared or hand-made preset is never rewritten: a copy is made.
+        let listing = launch::list_for_editor(places).ok();
+        let in_place = current.filter(|selection| {
+            listing
+                .as_ref()
+                .is_some_and(|l| owned_by(selection, draft.id.as_deref(), &l.launches))
+        });
         let target = store
             .save_selection(&SelectionInput {
-                id: None,
-                name,
+                id: in_place.map(|selection| selection.id.clone()),
+                name: in_place.map_or(name, |selection| selection.name.clone()),
                 provider: draft.agent.clone(),
                 items: draft.items.clone(),
                 composites: current
@@ -641,6 +649,16 @@ pub fn save(places: &Places, draft: &Draft) -> Result<Launch, String> {
         .map_err(|e| format!("{e:?}"))?;
     }
     Ok(saved)
+}
+
+/// True when Workspace made `selection` and no launch other than `except` uses it.
+fn owned_by(selection: &Selection, except: Option<&str>, launches: &[Launch]) -> bool {
+    selection.name.starts_with("Workspace-")
+        && !launches.iter().any(|launch| {
+            Some(launch.id.as_str()) != except
+                && matches!(&launch.kind, Kind::Session { agent, preset: Some(name), .. }
+                    if *name == selection.name && *agent == selection.provider)
+        })
 }
 
 pub type Inventory = (Options, CodexOptions);
@@ -724,6 +742,35 @@ mod tests {
     fn edits_is_available_for_both_providers() {
         assert!(permissions(CLAUDE).any(|p| p == "edits"));
         assert!(permissions(CODEX).any(|p| p == "edits"));
+    }
+
+    #[test]
+    fn only_a_private_workspace_preset_is_updated_in_place() {
+        let selection = |name: &str| Selection {
+            id: "id".into(),
+            name: name.into(),
+            provider: CODEX.into(),
+            items: vec![],
+            composites: vec![],
+            created_at: 0,
+            updated_at: 0,
+        };
+        let launch = |id: &str, preset: &str, agent: &str| Launch {
+            id: id.into(),
+            name: id.into(),
+            directory: "/".into(),
+            kind: Kind::Session {
+                agent: agent.into(),
+                permission: None,
+                before: vec![],
+                preset: Some(preset.into()),
+            },
+        };
+        let mine = selection("Workspace-a-123");
+        assert!(owned_by(&mine, Some("a"), &[launch("a", "Workspace-a-123", CODEX)]));
+        assert!(!owned_by(&mine, Some("a"), &[launch("b", "Workspace-a-123", CODEX)]));
+        assert!(owned_by(&mine, Some("a"), &[launch("b", "Workspace-a-123", CLAUDE)]));
+        assert!(!owned_by(&selection("Estudio"), Some("a"), &[]));
     }
 
     #[test]
@@ -1002,6 +1049,24 @@ mod tests {
             "Changes that write to the Arsenal library are unavailable here."
         );
         assert_eq!(store.selections().unwrap(), std::slice::from_ref(selection));
+        // `saved` shares its preset with `copy`: the first edit makes a copy of the preset ...
+        let edit = |launch: &Launch, role: &str| {
+            let store = arsenal::open_read_only().unwrap();
+            let mut edited = Draft::load(&places, Some(launch), CODEX, Some(&store)).unwrap();
+            edited.project = Choice::Role { role: role.into() };
+            let saved = save(&places, &edited).unwrap();
+            (saved, arsenal::open_read_only().unwrap().selections().unwrap())
+        };
+        let (own, after_shared) = edit(&saved, "first");
+        assert_eq!(after_shared.len(), 2, "a shared preset is never rewritten");
+        // ... and once the launch has its own, the next edit updates it where it stands.
+        let own_preset = |launch: &Launch| match &launch.kind {
+            Kind::Session { preset: Some(name), .. } => name.clone(),
+            _ => unreachable!(),
+        };
+        let (again, after_own) = edit(&own, "second");
+        assert_eq!(after_own.len(), 2, "a private preset is updated, not copied");
+        assert_eq!(own_preset(&again), own_preset(&own));
         let variant = super::super::distros::DISTROS[0].fresh(true);
         let commands =
             launch::create_commands(&places, "Fixture commands", vec![variant.clone()]).unwrap();
