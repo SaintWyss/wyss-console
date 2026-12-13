@@ -1733,7 +1733,7 @@ pub fn build(
             show_screen("console")
         }
     });
-    let (settings_page, landing) = settings::build(&win, service, settings_snapshot, cfg.host.clone(), {
+    let (settings_page, landing, settings_sections) = settings::build(&win, service, settings_snapshot, cfg.host.clone(), {
         let ui = Rc::downgrade(&ui);
         move |preferences: Preferences| {
             let Some(ui) = ui.upgrade() else { return };
@@ -1801,28 +1801,7 @@ pub fn build(
         move |_| open_workspace(None)
     });
     let personal = crate::personalization::horizontal(0);
-    let rail = crate::personalization::vertical(2);
-    rail.add_css_class("personal-rail");
     let pages = gtk::Stack::builder().hexpand(true).vexpand(true).build();
-    let distributors_tab = gtk::ToggleButton::new();
-    let arsenal_tab = gtk::ToggleButton::new();
-    let credentials = gtk::ToggleButton::new();
-    credentials.set_group(Some(&distributors_tab));
-    arsenal_tab.set_group(Some(&distributors_tab));
-    let captions = [
-        crate::personalization::rail_item(&distributors_tab, "package-x-generic-symbolic", t!("Distributors")),
-        crate::personalization::rail_item(&arsenal_tab, "view-list-tree-symbolic", t!("Arsenal")),
-        crate::personalization::rail_item(&credentials, "dialog-password-symbolic", t!("Credentials")),
-    ];
-    arsenal_tab.connect_toggled(move |tab| {
-        for caption in &captions {
-            caption.set_visible(!tab.is_active());
-        }
-    });
-    rail.append(&distributors_tab);
-    rail.append(&arsenal_tab);
-    rail.append(&credentials);
-    personal.append(&rail);
     personal.append(&pages);
     screens.add_named(&personal, Some("personalization"));
     let run = {
@@ -1835,66 +1814,34 @@ pub fn build(
             }
         })
     };
-    distributors_tab.connect_toggled({
+    settings_sections.add("package-x-generic-symbolic", t!("Distributors"), {
         let window = win.downgrade();
-        let pages = pages.downgrade();
         let open_workspace = open_workspace.clone();
-        move |tab| {
-            if !tab.is_active() { return; }
+        move || {
             let started = std::time::Instant::now();
-            let (Some(window), Some(pages)) = (window.upgrade(), pages.upgrade()) else { return };
             let open_workspace = open_workspace.clone();
             let edit = Rc::new(move |id: &str| open_workspace(Some((id, "workspace-route.reload-and-open"))));
+            let Some(window) = window.upgrade() else { return gtk::Box::new(gtk::Orientation::Vertical, 0).upcast() };
             let page = crate::distributors::build(&window, run.clone(), edit);
-            if let Some(previous) = pages.child_by_name("distributors") { pages.remove(&previous); }
-            pages.add_named(&page, Some("distributors"));
-            pages.set_visible_child(&page);
             crate::personalization::timing("dist:open", started);
+            page.upcast()
         }
     });
-    arsenal_tab.connect_toggled({
-        let pages = pages.downgrade();
-        move |tab| {
-            if !tab.is_active() { return; }
-            let started = std::time::Instant::now();
-            let Some(pages) = pages.upgrade() else { return };
-            let page = crate::arsenal::build();
-            if let Some(previous) = pages.child_by_name("arsenal") { pages.remove(&previous); }
-            pages.add_named(&page, Some("arsenal"));
-            pages.set_visible_child(&page);
-            crate::personalization::timing("ars:open", started);
-        }
-    });
-    credentials.connect_toggled({
-        let pages = pages.downgrade();
-        move |tab| {
-            if !tab.is_active() {
-                return;
-            }
-            let Some(pages) = pages.upgrade() else { return };
-            if pages.child_by_name("credentials").is_none() {
-                pages.add_named(&crate::credentials::build(), Some("credentials"));
-            }
-            pages.set_visible_child_name("credentials");
-        }
-    });
+    settings_sections.add("dialog-password-symbolic", t!("Credentials"), || crate::credentials::build().upcast());
     personal_button.connect_clicked({
-        let personal = personal.downgrade();
+        let pages = pages.downgrade();
         let show_screen = show_screen.clone();
         move |_| {
             if let Some(ui) = UI.with(|ui| ui.borrow().clone()) { ui.hide_launches(); }
-            if let Some(personal) = personal.upgrade()
-                && !personal.is_mapped()
+            if let Some(pages) = pages.upgrade()
+                && !pages.is_mapped()
             {
-                let selected = if arsenal_tab.is_active() {
-                    &arsenal_tab
-                } else if credentials.is_active() {
-                    &credentials
-                } else {
-                    &distributors_tab
-                };
-                if selected.is_active() { selected.emit_by_name::<()>("toggled", &[]); }
-                else { selected.set_active(true); }
+                let started = std::time::Instant::now();
+                let page = crate::arsenal::build();
+                if let Some(previous) = pages.child_by_name("arsenal") { pages.remove(&previous); }
+                pages.add_named(&page, Some("arsenal"));
+                pages.set_visible_child(&page);
+                crate::personalization::timing("ars:open", started);
             }
             show_screen("personalization");
         }

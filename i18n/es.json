@@ -688,6 +688,9 @@
     "MCP": "MCP",
     "MCP server": "Servidor MCP",
     "More": "Más",
-    "Skill": "Skill"
+    "Skill": "Skill",
+    "Choose themes": "Elegir temas",
+    "Themes shown at the top · drag to reorder": "Temas que se ven arriba · arrastrá para ordenar",
+    "Alt+Up or Alt+Down to move": "Alt+↑ o Alt+↓ para mover"
   }
 }

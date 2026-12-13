@@ -7,6 +7,7 @@ pub mod data;
 pub mod environment;
 pub mod library;
 pub mod order;
+pub mod pinned;
 pub mod project_instructions;
 pub mod role_instructions;
 pub mod suggestion;

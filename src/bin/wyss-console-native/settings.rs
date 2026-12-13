@@ -602,7 +602,7 @@ pub(super) fn build(
     snapshot: Snapshot,
     host: Option<Host>,
     apply: impl Fn(Preferences) + 'static,
-) -> (gtk::Box, Landing) {
+) -> (gtk::Box, Landing, Sections) {
     let Snapshot { view, values, saved } = snapshot;
     let root = horizontal(0);
     let content = vertical(0);
@@ -617,8 +617,10 @@ pub(super) fn build(
     let pages = gtk::Stack::builder().vexpand(true).build();
     let [general, appearance, terminal, sessions, about] =
         CATEGORIES.each_ref().map(|category| category_panel(&pages, category));
-    root.append(&category_rail(&pages));
+    let rail = category_rail(&pages);
+    root.append(&rail);
     content.append(&pages);
+    let sections = Sections { rail, pages: pages.clone() };
     root.append(&content);
 
     let status = label("", "hint");
@@ -813,7 +815,39 @@ pub(super) fn build(
     root.connect_destroy(move |_| {
         let _ = &page;
     });
-    (root, values.landing)
+    (root, values.landing, sections)
+}
+
+/// Lets other screens add their own page to the Settings list, above About.
+pub(super) struct Sections {
+    rail: gtk::Box,
+    pages: gtk::Stack,
+}
+
+impl Sections {
+    /// `open` runs each time the section is chosen and returns the page to show.
+    pub(super) fn add(&self, icon: &str, title: &'static str, open: impl Fn() -> gtk::Widget + 'static) {
+        let button = gtk::ToggleButton::new();
+        rail_item(&button, icon, title);
+        if let Some(first) = self.rail.first_child().and_downcast::<gtk::ToggleButton>() {
+            button.set_group(Some(&first));
+        }
+        // Above About, the last entry.
+        let about = self.rail.last_child();
+        let before_about = about.as_ref().and_then(gtk::Widget::prev_sibling);
+        self.rail.insert_child_after(&button, before_about.as_ref());
+        button.connect_toggled({
+            let pages = self.pages.downgrade();
+            move |button| {
+                if !button.is_active() { return; }
+                let Some(pages) = pages.upgrade() else { return };
+                let page = open();
+                if let Some(previous) = pages.child_by_name(title) { pages.remove(&previous); }
+                pages.add_named(&page, Some(title));
+                pages.set_visible_child(&page);
+            }
+        });
+    }
 }
 
 fn build_lifecycle(panel: &gtk::Box, host: Option<Host>) {

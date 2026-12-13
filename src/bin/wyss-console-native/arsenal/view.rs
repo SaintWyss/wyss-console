@@ -12,6 +12,7 @@ use wyss_console::{
         self,
         data::{self, Arsenal, Item, OrderFile, THEMES},
         order::{self, ClaudeRunner, Failure as OrderFailure},
+        pinned,
         store::Incoming,
         sync::{self, Status},
     },
@@ -308,7 +309,7 @@ fn fold(parent: &gtk::Box, title: &str, names: &str, class: &str) -> gtk::Box {
     detail.set_hexpand(true);
     detail.set_ellipsize(gtk::pango::EllipsizeMode::End);
     head.append(&detail);
-    let control = gtk::Expander::builder().label_widget(&head).expanded(true).build();
+    let control = gtk::Expander::builder().label_widget(&head).expanded(false).build();
     control.add_css_class(class);
     let content = vertical(8);
     content.add_css_class("fold-content");
@@ -906,71 +907,238 @@ fn refresh(content: &glib::WeakRef<gtk::Box>, data: &Rc<Data>, selection: &Selec
 }
 
 fn theme_header(data: &Rc<Data>, content: &gtk::Box, selection: &Selection) -> gtk::Box {
-    let heading = horizontal(12);
+    let heading = horizontal(20);
     heading.add_css_class("arsenal-header");
-    heading.append(&label(&tr("Arsenal"), "arsenal-title"));
+    let title = label(&tr("Arsenal"), "arsenal-title");
+    title.set_wrap(false);
+    heading.append(&title);
     if data.has_order {
-        let chips = horizontal(6);
-        chips.set_hexpand(true);
-        chips.set_halign(gtk::Align::End);
-        let visible: Vec<_> = data.arsenal.themes.iter().collect();
-        let mut group: Option<gtk::ToggleButton> = None;
-        let add_chip = |parent: &gtk::Box, theme: &str, group: &mut Option<gtk::ToggleButton>| {
-            let name = theme.to_owned();
-            let index = THEMES.iter().position(|candidate| *candidate == theme).unwrap_or(THEMES.len());
-            let chip = gtk::ToggleButton::new();
-            let chip_content = horizontal(6);
-            chip_content.append(&label("●", "theme-dot"));
-            chip_content.append(&label(theme, "theme-name"));
-            chip.set_child(Some(&chip_content));
-            chip.set_group(group.as_ref());
-            *group = Some(chip.clone());
-            chip.add_css_class("theme-chip");
-            chip.add_css_class(&format!("accent-{index}"));
-            chip.set_active(selection.borrow().0.as_deref() == Some(theme));
-            let content = content.downgrade();
-            let data = data.clone();
-            let selection = selection.clone();
-            chip.connect_toggled(move |chip| {
-                if chip.is_active() {
-                    selection.borrow_mut().0 = Some(name.clone());
-                    refresh(&content, &data, &selection);
-                }
-            });
-            parent.append(&chip);
-        };
-        for theme in visible.iter().take(8) {
-            add_chip(&chips, &theme.name, &mut group);
-        }
-        if visible.len() > 8 {
-            let more = gtk::MenuButton::new();
-            more.set_label(&tr("More"));
-            more.add_css_class("theme-chip");
-            let options = vertical(4);
-            for theme in visible.iter().skip(8) {
-                let name = theme.name.clone();
-                let option = gtk::ToggleButton::with_label(&name);
-                option.set_group(group.as_ref());
-                group = Some(option.clone());
-                let content = content.downgrade();
-                let data = data.clone();
-                let selection = selection.clone();
-                option.connect_toggled(move |option| {
-                    if option.is_active() {
-                        selection.borrow_mut().0 = Some(name.clone());
-                        refresh(&content, &data, &selection);
-                    }
-                });
-                options.append(&option);
-            }
-            let popover = gtk::Popover::new();
-            popover.set_child(Some(&options));
-            more.set_popover(Some(&popover));
-            chips.append(&more);
-        }
-        heading.append(&chips);
+        let area = horizontal(8);
+        area.add_css_class("theme-tabs");
+        area.set_hexpand(true);
+        fill_tabs(&area, data, content, selection);
+        heading.append(&area);
     }
     heading
+}
+
+fn theme_count(theme: &data::Theme) -> usize {
+    theme.bands.iter().map(|band| band.items.len()).sum()
+}
+
+/// Pestañas de temas: las elegidas en su orden; las demás y las que no entran, en «More».
+fn fill_tabs(area: &gtk::Box, data: &Rc<Data>, content: &gtk::Box, selection: &Selection) {
+    clear(area);
+    let names: Vec<String> = data.arsenal.themes.iter().map(|theme| theme.name.clone()).collect();
+    let saved = data.order_directory.as_deref().and_then(pinned::read);
+    let arranged = pinned::arrange(&names, saved.as_deref());
+    let bar = horizontal(2);
+    let more = gtk::MenuButton::new();
+    more.set_label(&tr("More"));
+    more.add_css_class("theme-tab");
+    let options = vertical(2);
+    let popover = gtk::Popover::new();
+    let mut group: Option<gtk::ToggleButton> = None;
+    let mut tabs: Vec<(String, bool, gtk::ToggleButton, gtk::Button)> = Vec::new();
+    for (name, shown) in &arranged {
+        let count = data.arsenal.themes.iter().find(|theme| &theme.name == name).map_or(0, theme_count);
+        let tab = gtk::ToggleButton::new();
+        let tab_content = horizontal(6);
+        let tab_name = label(name, "theme-name");
+        tab_name.set_wrap(false);
+        tab_content.append(&tab_name);
+        let tab_count = label(&count.to_string(), "theme-count");
+        tab_count.set_wrap(false);
+        tab_content.append(&tab_count);
+        tab.set_child(Some(&tab_content));
+        tab.set_group(group.as_ref());
+        group = Some(tab.clone());
+        tab.add_css_class("theme-tab");
+        tab.set_active(selection.borrow().0.as_deref() == Some(name.as_str()));
+        let weak_content = content.downgrade();
+        let shared = data.clone();
+        let selected = selection.clone();
+        let chosen = name.clone();
+        tab.connect_toggled(move |tab| {
+            if tab.is_active() {
+                selected.borrow_mut().0 = Some(chosen.clone());
+                refresh(&weak_content, &shared, &selected);
+            }
+        });
+        bar.append(&tab);
+        let option = gtk::Button::with_label(name);
+        option.add_css_class("flat");
+        let target = tab.downgrade();
+        let menu = popover.downgrade();
+        option.connect_clicked(move |_| {
+            if let Some(menu) = menu.upgrade() { menu.popdown(); }
+            if let Some(tab) = target.upgrade() { tab.set_active(true); }
+        });
+        options.append(&option);
+        tabs.push((name.clone(), *shown, tab, option));
+    }
+    popover.set_child(Some(&options));
+    more.set_popover(Some(&popover));
+    bar.append(&more);
+    // External: la fila no fija el ancho mínimo de la ventana.
+    let scroller = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::External)
+        .vscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_height(true)
+        .hexpand(true)
+        .child(&bar)
+        .build();
+    area.append(&scroller);
+    area.append(&choose_themes(area, data, content, selection, &arranged));
+    let natural = |widget: &gtk::Widget| widget.measure(gtk::Orientation::Horizontal, -1).1;
+    // Anchos medidos en el primer cuadro (ya con estilo), con todo visible: un widget oculto mide 0.
+    let measured: RefCell<Option<(Vec<i32>, i32)>> = RefCell::new(None);
+    let selection = selection.clone();
+    let last: RefCell<Option<(i32, Option<String>)>> = RefCell::new(None);
+    scroller.add_tick_callback(move |scroller, _| {
+        let key = (scroller.width(), selection.borrow().0.clone());
+        if last.borrow().as_ref() == Some(&key) { return glib::ControlFlow::Continue; }
+        let mut measured = measured.borrow_mut();
+        let (widths, more_width) = measured.get_or_insert_with(|| (tabs.iter().map(|(_, _, tab, _)| natural(tab.upcast_ref())).collect(), natural(more.upcast_ref())));
+        // Candidatas: las elegidas, y la abierta aunque no esté elegida.
+        let candidates: Vec<usize> = (0..tabs.len()).filter(|&index| tabs[index].1 || key.1.as_deref() == Some(tabs[index].0.as_str())).collect();
+        let candidate_widths: Vec<i32> = candidates.iter().map(|&index| widths[index]).collect();
+        let open = candidates.iter().position(|&index| key.1.as_deref() == Some(tabs[index].0.as_str()));
+        let fits = fit_chips(&candidate_widths, *more_width, 2, key.0, open);
+        let mut show = vec![false; tabs.len()];
+        for (slot, &index) in candidates.iter().enumerate() { show[index] = fits[slot]; }
+        for ((_, _, tab, option), shown) in tabs.iter().zip(&show) {
+            tab.set_visible(*shown);
+            option.set_visible(!*shown);
+        }
+        more.set_visible(show.iter().any(|shown| !shown));
+        *last.borrow_mut() = Some(key);
+        glib::ControlFlow::Continue
+    });
+}
+
+/// «Choose themes»: tildar las que van en la fila y arrastrarlas (o Alt+↑/↓) para ordenarlas.
+/// Se guarda al cerrar la ventanita.
+fn choose_themes(area: &gtk::Box, data: &Rc<Data>, content: &gtk::Box, selection: &Selection, arranged: &[(String, bool)]) -> gtk::MenuButton {
+    let button = gtk::MenuButton::new();
+    // Con hijo propio (no set_label) el MenuButton no dibuja la flecha.
+    button.set_child(Some(&gtk::Label::new(Some(&tr("Choose themes")))));
+    button.add_css_class("choose-themes");
+    button.set_valign(gtk::Align::Center);
+    let state: Rc<RefCell<Vec<(String, bool)>>> = Rc::new(RefCell::new(arranged.to_vec()));
+    let list = gtk::ListBox::new();
+    list.set_selection_mode(gtk::SelectionMode::None);
+    list.add_css_class("theme-choices");
+    let box_ = vertical(4);
+    box_.append(&label(&tr("Themes shown at the top · drag to reorder"), "hint"));
+    box_.append(&list);
+    let popover = gtk::Popover::new();
+    popover.set_child(Some(&box_));
+    button.set_popover(Some(&popover));
+    fill_choices(&list, &state);
+    let area = area.downgrade();
+    let content = content.downgrade();
+    let data = data.clone();
+    let selection = selection.clone();
+    let before = arranged.to_vec();
+    popover.connect_closed(move |_| {
+        let now = state.borrow().clone();
+        if now == before { return; }
+        let chosen: Vec<String> = now.iter().filter(|(_, shown)| *shown).map(|(name, _)| name.clone()).collect();
+        if let Some(directory) = data.order_directory.as_deref()
+            && let Err(error) = pinned::write(directory, &chosen)
+        {
+            eprintln!("arsenal: no se guardaron los temas: {error}");
+        }
+        // Rehacer las pestañas después de que termine de cerrarse la ventanita.
+        let (area, content, data, selection) = (area.clone(), content.clone(), data.clone(), selection.clone());
+        glib::idle_add_local_once(move || {
+            if let (Some(area), Some(content)) = (area.upgrade(), content.upgrade()) {
+                fill_tabs(&area, &data, &content, &selection);
+            }
+        });
+    });
+    button
+}
+
+fn fill_choices(list: &gtk::ListBox, state: &Rc<RefCell<Vec<(String, bool)>>>) {
+    while let Some(row) = list.first_child() { list.remove(&row); }
+    let rows = state.borrow().clone();
+    for (index, (name, shown)) in rows.iter().enumerate() {
+        let line = horizontal(10);
+        let check = gtk::CheckButton::with_label(name);
+        check.set_active(*shown);
+        check.set_hexpand(true);
+        let toggled = state.clone();
+        check.connect_toggled(move |check| {
+            if let Some(entry) = toggled.borrow_mut().get_mut(index) { entry.1 = check.is_active(); }
+        });
+        line.append(&check);
+        let grip = label("⋮⋮", "grip");
+        grip.set_wrap(false);
+        line.append(&grip);
+        let row = gtk::ListBoxRow::new();
+        row.set_child(Some(&line));
+        row.update_property(&[gtk::accessible::Property::Description(&tr("Alt+Up or Alt+Down to move"))]);
+        let source = gtk::DragSource::new();
+        source.set_actions(gtk::gdk::DragAction::MOVE);
+        source.connect_prepare(move |_, _, _| Some(gtk::gdk::ContentProvider::for_value(&(index as u32).to_value())));
+        row.add_controller(source);
+        let target = gtk::DropTarget::new(u32::static_type(), gtk::gdk::DragAction::MOVE);
+        let (dropped_state, dropped_list) = (state.clone(), list.downgrade());
+        target.connect_drop(move |_, value, _, _| {
+            let Ok(from) = value.get::<u32>() else { return false };
+            move_choice(&dropped_state, from as usize, index);
+            if let Some(list) = dropped_list.upgrade() { fill_choices(&list, &dropped_state); }
+            true
+        });
+        row.add_controller(target);
+        let keys = gtk::EventControllerKey::new();
+        let (key_state, key_list) = (state.clone(), list.downgrade());
+        keys.connect_key_pressed(move |_, key, _, modifiers| {
+            if !modifiers.contains(gtk::gdk::ModifierType::ALT_MASK) { return glib::Propagation::Proceed; }
+            let to = match key {
+                gtk::gdk::Key::Up if index > 0 => index - 1,
+                gtk::gdk::Key::Down => index + 1,
+                _ => return glib::Propagation::Proceed,
+            };
+            if to >= key_state.borrow().len() { return glib::Propagation::Stop; }
+            move_choice(&key_state, index, to);
+            if let Some(list) = key_list.upgrade() {
+                fill_choices(&list, &key_state);
+                if let Some(row) = list.row_at_index(to as i32) { row.grab_focus(); }
+            }
+            glib::Propagation::Stop
+        });
+        row.add_controller(keys);
+        list.append(&row);
+    }
+}
+
+fn move_choice(state: &Rc<RefCell<Vec<(String, bool)>>>, from: usize, to: usize) {
+    let mut rows = state.borrow_mut();
+    if from >= rows.len() || to >= rows.len() || from == to { return; }
+    let entry = rows.remove(from);
+    rows.insert(to, entry);
+}
+
+/// Qué pestañas entran en `width`: la abierta siempre, después las primeras en orden; si falta lugar se reserva «More».
+fn fit_chips(widths: &[i32], more: i32, gap: i32, width: i32, selected: Option<usize>) -> Vec<bool> {
+    let total: i32 = widths.iter().map(|w| w + gap).sum::<i32>() - gap;
+    if total <= width { return vec![true; widths.len()]; }
+    let mut budget = width - more;
+    let mut show = vec![false; widths.len()];
+    if let Some(index) = selected {
+        show[index] = true;
+        budget -= widths[index] + gap;
+    }
+    for (index, w) in widths.iter().enumerate() {
+        if show[index] { continue; }
+        if w + gap > budget { break; }
+        show[index] = true;
+        budget -= w + gap;
+    }
+    show
 }
 
 fn tool_selector(data: &Rc<Data>, content: &gtk::Box, selection: &Selection) -> Option<gtk::Box> {
@@ -1083,4 +1251,22 @@ pub fn build() -> gtk::Box {
         }
     });
     root
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fit_chips;
+
+    #[test]
+    fn chips_fall_into_more_and_keep_the_selected_one() {
+        let widths = [50, 80, 90, 70];
+        // 50+80+90+70 + 3 espacios de 6 = 308.
+        assert_eq!(fit_chips(&widths, 60, 6, 308, None), vec![true; 4]);
+        // 202 - 60 de «More» = 142: entran 50+6 y 80+6.
+        assert_eq!(fit_chips(&widths, 60, 6, 202, None), vec![true, true, false, false]);
+        // El elegido (índice 3) va siempre, aunque quede fuera por orden.
+        assert_eq!(fit_chips(&widths, 60, 6, 202, Some(3)), vec![true, false, false, true]);
+        // Sin lugar para nada: solo el elegido.
+        assert_eq!(fit_chips(&widths, 60, 6, 50, Some(1)), vec![false, true, false, false]);
+    }
 }

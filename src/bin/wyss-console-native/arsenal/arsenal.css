@@ -6,11 +6,17 @@
 .arsenal .compact-action { padding: 1px 6px; min-height: 22px; }
 .arsenal .arsenal-header { margin: 16px 32px 8px; }
 .arsenal .arsenal-title { font-size: 1.45em; font-weight: bold; margin-right: 8px; }
-.arsenal .theme-chip { border-radius: 18px; padding: 5px 12px; color: @text; }
-.arsenal .theme-chip:checked { background: @accent; color: @text_on_accent; }
-.arsenal .theme-chip .theme-name { color: @text; }
-.arsenal .theme-chip:checked .theme-name { color: @text_on_accent; }
-.arsenal .theme-dot { font-size: 0.9em; }
+.arsenal .theme-tabs { border-bottom: 1px solid @line; }
+.arsenal .theme-tab { background: none; box-shadow: none; border: none; border-radius: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; padding: 6px 10px; color: @muted; font-weight: 600; min-height: 0; }
+.arsenal .theme-tab:hover { color: @text; background: none; }
+.arsenal .theme-tab:checked { color: @text; border-bottom-color: @accent; background: none; }
+.arsenal .theme-tab > button { background: none; box-shadow: none; border: none; color: @muted; font-weight: 600; padding: 0; min-height: 0; }
+.arsenal .theme-tab .theme-name { color: inherit; }
+.arsenal .theme-count { color: @muted; font-weight: normal; font-size: 0.85em; }
+.arsenal .choose-themes > button { border: 1px solid @line; border-radius: 6px; padding: 3px 10px; min-height: 0; font-size: 0.9em; color: @muted; background: none; margin-bottom: 4px; }
+.arsenal .theme-choices, popover .theme-choices { background: none; }
+popover .theme-choices row { padding: 2px 4px; border-radius: 6px; }
+popover .theme-choices .grip { color: @muted; }
 .arsenal .tool-selector { margin: 0; }
 .arsenal .tool-selector button { border-radius: 0; margin: 0; }
 .arsenal .tool-selector button:first-child { border-radius: 8px 0 0 8px; }
@@ -46,16 +52,6 @@
 .arsenal .accent-7 .package-card { border-color: @warn; }
 .arsenal .accent-8 .package-card { border-color: @error; }
 .arsenal .accent-9 .package-card { border-color: @accent; }
-.arsenal .theme-chip.accent-0 .theme-dot { color: @accent; }
-.arsenal .theme-chip.accent-1 .theme-dot { color: @ok; }
-.arsenal .theme-chip.accent-2 .theme-dot { color: @warn; }
-.arsenal .theme-chip.accent-3 .theme-dot { color: @error; }
-.arsenal .theme-chip.accent-4 .theme-dot { color: @accent_strong; }
-.arsenal .theme-chip.accent-5 .theme-dot { color: @line_strong; }
-.arsenal .theme-chip.accent-6 .theme-dot { color: @ok; }
-.arsenal .theme-chip.accent-7 .theme-dot { color: @warn; }
-.arsenal .theme-chip.accent-8 .theme-dot { color: @error; }
-.arsenal .theme-chip.accent-9 .theme-dot { color: @accent; }
 .arsenal .initial {
     background: @accent_soft;
     border-radius: 9px;
@@ -92,4 +88,3 @@
 .arsenal .use-badge.accent-9 { background: @accent; }
 .arsenal .arsenal-card.off { opacity: 0.58; }
 .arsenal .popover-content { padding: 14px; }
-.arsenal .theme-chip:checked .theme-dot { color: @text_on_accent; }
