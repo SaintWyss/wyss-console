@@ -3,21 +3,10 @@
 .arsenal.sync-page { padding: 24px 32px; }
 .arsenal .hint { color: @muted; }
 .arsenal .source { font-family: monospace; }
-.arsenal .library-bar { border-top: 1px solid @line; padding: 8px 32px; }
+.arsenal .library-bar { margin-right: 6px; }
 .arsenal .compact-action { padding: 1px 6px; min-height: 22px; }
-.arsenal .arsenal-header { margin: 16px 32px 8px; }
-.arsenal .arsenal-title { font-size: 1.45em; font-weight: bold; margin-right: 8px; }
-.arsenal .theme-tabs { border-bottom: 1px solid @line; }
-.arsenal .theme-tab { background: none; box-shadow: none; border: none; border-radius: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; padding: 6px 10px; color: @muted; font-weight: 600; min-height: 0; }
-.arsenal .theme-tab:hover { color: @text; background: none; }
-.arsenal .theme-tab:checked { color: @text; border-bottom-color: @accent; background: none; }
-.arsenal .theme-tab > button { background: none; box-shadow: none; border: none; color: @muted; font-weight: 600; padding: 0; min-height: 0; }
-.arsenal .theme-tab .theme-name { color: inherit; }
-.arsenal .theme-count { color: @muted; font-weight: normal; font-size: 0.85em; }
-.arsenal .choose-themes > button { border: 1px solid @line; border-radius: 6px; padding: 3px 10px; min-height: 0; font-size: 0.9em; color: @muted; background: none; margin-bottom: 4px; }
-.arsenal .theme-choices, popover .theme-choices { background: none; }
-popover .theme-choices row { padding: 2px 4px; border-radius: 6px; }
-popover .theme-choices .grip { color: @muted; }
+.arsenal .arsenal-header { margin: 8px 8px 8px 32px; min-height: 36px; }
+.arsenal .arsenal-title { font-size: 1.1em; font-weight: 600; }
 .arsenal .tool-selector { margin: 0; }
 .arsenal .tool-selector button { border-radius: 0; margin: 0; }
 .arsenal .tool-selector button:first-child { border-radius: 8px 0 0 8px; }
@@ -25,67 +14,47 @@ popover .theme-choices .grip { color: @muted; }
 .arsenal .tool-selector button:checked { background: @accent; color: @text_on_accent; }
 .arsenal .arsenal-controls { margin: 0 32px 8px; }
 .arsenal .content { padding: 8px 32px 16px; }
-.arsenal .theme-section { margin-bottom: 8px; }
-.arsenal expander-widget.packages > box > title,
-.arsenal expander-widget.task-band > box > title {
-    min-height: 42px;
-    border-bottom: 1px solid @line;
-    padding: 5px 0;
-}
-.arsenal .fold-title { font-weight: bold; }
-.arsenal .fold-content { padding: 8px 0 12px 0; }
-.arsenal .arsenal-item { background: transparent; border: 0; padding: 0; text-align: left; }
-.arsenal .arsenal-card {
-    background: @surface;
-    border: 1px solid @line;
-    border-radius: 12px;
-    padding: 12px;
-}
-.arsenal .arsenal-item:hover .arsenal-card { background: @surface_hover; }
-.arsenal .package-card { border: 3px double @accent; }
-.arsenal .accent-0 .package-card { border-color: @accent; }
-.arsenal .accent-1 .package-card { border-color: @ok; }
-.arsenal .accent-2 .package-card { border-color: @warn; }
-.arsenal .accent-3 .package-card { border-color: @error; }
-.arsenal .accent-4 .package-card { border-color: @accent_strong; }
-.arsenal .accent-5 .package-card { border-color: @line_strong; }
-.arsenal .accent-6 .package-card { border-color: @ok; }
-.arsenal .accent-7 .package-card { border-color: @warn; }
-.arsenal .accent-8 .package-card { border-color: @error; }
-.arsenal .accent-9 .package-card { border-color: @accent; }
-.arsenal .initial {
-    background: @accent_soft;
-    border-radius: 9px;
-    color: @accent_strong;
-    font-weight: bold;
-    padding: 8px;
-}
-.arsenal .card-name { font-weight: bold; }
-.arsenal .card-summary { color: @muted; font-size: 0.9em; }
-.arsenal .badge, .arsenal .kind-tag {
-    border: 1px solid @line_strong;
-    border-radius: 12px;
-    color: @muted;
-    font-size: 0.78em;
-    padding: 2px 7px;
-}
-.arsenal .use-badge {
-    background: @accent;
-    border-radius: 12px;
-    color: @text_on_accent;
-    font-size: 0.8em;
-    font-weight: bold;
-    padding: 4px 9px;
-}
-.arsenal .use-badge.accent-0 { background: @accent; }
-.arsenal .use-badge.accent-1 { background: @ok; }
-.arsenal .use-badge.accent-2 { background: @warn; }
-.arsenal .use-badge.accent-3 { background: @error; }
-.arsenal .use-badge.accent-4 { background: @accent_strong; }
-.arsenal .use-badge.accent-5 { background: @line_strong; }
-.arsenal .use-badge.accent-6 { background: @ok; }
-.arsenal .use-badge.accent-7 { background: @warn; }
-.arsenal .use-badge.accent-8 { background: @error; }
-.arsenal .use-badge.accent-9 { background: @accent; }
-.arsenal .arsenal-card.off { opacity: 0.58; }
-.arsenal .popover-content { padding: 14px; }
+.arsenal .arsenal-row.off { opacity: 0.58; }
+.arsenal .sidebar-rail { background: none; box-shadow: none; border: none; border-radius: 6px; color: @muted; min-width: 40px; min-height: 40px; padding: 0; margin: 2px; }
+.arsenal .sidebar-rail:hover, .arsenal .sidebar-rail:focus-visible { color: @text; background: @surface_hover; }
+.arsenal .theme-list { padding: 0 6px 6px 6px; }
+.arsenal expander-widget.theme-fold > box > title:hover { background: @surface_hover; }
+.arsenal .fold-content { padding: 2px 0 8px 0; }
+/* Arsenal list and card: hairlines, light weights, the accent used sparingly. */
+.arsenal .sidebar { background: @surface; border: 1px solid alpha(@text, 0.09); border-radius: 14px; box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55); }
+.arsenal .sidebar-title { color: @muted; font-weight: 600; font-size: 0.95em; }
+.arsenal expander-widget.theme-fold > box > title { min-height: 34px; padding: 0 10px; border-radius: 8px; }
+.arsenal expander-widget.theme-fold + expander-widget.theme-fold { border-top: 1px solid alpha(@text, 0.06); }
+.arsenal .fold-title { font-weight: 600; font-size: 1.05em; }
+.arsenal .arsenal-row { background: none; box-shadow: none; border: 1px solid transparent; border-radius: 8px; padding: 6px 10px 6px 30px; }
+.arsenal .arsenal-row:hover { background: alpha(@text, 0.05); }
+.arsenal .arsenal-row.current { background: alpha(@accent, 0.10); border-color: alpha(@accent, 0.32); }
+.arsenal .row-name { font-weight: 600; font-size: 1.02em; }
+.arsenal .row-line { color: @muted; font-size: 0.92em; }
+.arsenal .detail { padding: 8px 8px 40px 0; }
+.arsenal .detail-name { font-size: 2.2em; font-weight: 700; letter-spacing: -0.015em; }
+.arsenal .detail-line { color: @muted; font-size: 1.2em; }
+.arsenal .detail-text { font-size: 1.12em; }
+.arsenal .detail-head { color: @text; font-weight: 600; font-size: 1.2em; margin-top: 28px; }
+.arsenal .chip { border: 1px solid alpha(@text, 0.16); border-radius: 999px; color: @muted; font-size: 0.9em; padding: 3px 12px; }
+.arsenal .chip:first-child { background: alpha(@accent, 0.12); border-color: alpha(@accent, 0.38); color: @accent; }
+.arsenal .detail-empty { color: @muted; font-size: 1.15em; }
+.arsenal .detail expander-widget > box > title { color: @muted; margin-top: 18px; }
+.arsenal .sheet-table { margin-top: 6px; background: alpha(@text, 0.045); border: 1px solid alpha(@text, 0.1); border-radius: 12px; }
+.arsenal .sheet-column { color: @text; font-weight: 700; font-size: 0.95em; padding: 10px 16px; background: alpha(@text, 0.08); border-bottom: 1px solid alpha(@text, 0.16); }
+.arsenal .sheet-cell { font-size: 1.05em; padding: 9px 16px; border-bottom: 1px solid alpha(@text, 0.07); }
+.arsenal .sheet-first { font-weight: 500; }
+.arsenal .sheet-group { color: @accent; font-weight: 600; padding: 16px 16px 4px 16px; border-bottom: 1px solid alpha(@text, 0.07); }
+.arsenal .sheet-next { border-left: 1px solid alpha(@text, 0.08); }
+.arsenal .sheet-first { color: @muted; }
+.arsenal .sheet-table > label:last-child { border-bottom: none; }
+.arsenal .tool-selector button.arsenal-mode, .arsenal .tool-selector button.arsenal-mode:hover { margin-left: 12px; border-radius: 999px; padding: 4px 20px; min-height: 30px; }
+.arsenal .tool-selector button.arsenal-mode:checked { background: @accent; color: @text_on_accent; }
+.arsenal .cases .case-title { color: @text; font-weight: 600; }
+.arsenal .cases checkbutton.sheet-cell { padding: 9px 16px; }
+.arsenal .list-divider { margin: 18px 10px 6px 10px; }
+.arsenal .cases .case-fold > title { min-height: 40px; }
+.arsenal .cases .case-fold .fold-title { font-size: 1.15em; }
+.arsenal .cases .case-fold > box > .sheet-table, .arsenal .cases .case-fold .sheet-table { margin: 4px 0 14px 0; }
+.arsenal .cases .case-alt { background: alpha(@text, 0.035); }
+.arsenal .cases .case-start { border-top: 2px solid alpha(@text, 0.2); }

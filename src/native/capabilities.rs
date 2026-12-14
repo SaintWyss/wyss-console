@@ -345,7 +345,7 @@ impl CliHelp {
         self.0.get(option).map(String::as_str)
     }
 
-    fn supports_claude_role_file(&self) -> bool {
+    pub(crate) fn supports_claude_role_file(&self) -> bool {
         self.has("--append-system-prompt-file")
             || self.declaration("--bare").is_some_and(|text| text.contains("--append-system-prompt[-file]"))
     }
@@ -354,7 +354,7 @@ impl CliHelp {
         self.0.contains_key(option)
     }
 
-    fn option(&self, spellings: &[&'static str], value: Option<&str>) -> Option<&'static str> {
+    pub(crate) fn option(&self, spellings: &[&'static str], value: Option<&str>) -> Option<&'static str> {
         spellings.iter().copied().find(|flag| {
             self.0.get(*flag).is_some_and(|declaration| {
                 value.is_none_or(|value| {

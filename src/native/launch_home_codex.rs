@@ -248,6 +248,11 @@ pub struct CodexOwner {
 }
 
 impl CodexOwner {
+    /// Whether the owner's `config.toml` sets `developer_instructions` itself.
+    pub fn sets_developer_instructions(&self) -> bool {
+        config_sets_developer_instructions(&self.dir.join("config.toml"))
+    }
+
     pub fn from_home(home: &Path) -> Self {
         Self {
             dir: home.join(".codex"),
@@ -2055,4 +2060,40 @@ trusted_hash = \"OWNER\"
     }
 
 
+}
+
+/// Whether the Codex configuration file at `path` sets `developer_instructions`. A file that
+/// exists but cannot be read within bounds, is a link, or is someone else's counts as setting it:
+/// a launch never replaces what it could not read.
+pub fn config_sets_developer_instructions(path: &Path) -> bool {
+    if matches!(path.symlink_metadata(), Err(error) if error.kind() == io::ErrorKind::NotFound) {
+        return false;
+    }
+    crate::native::store::read_bounded(path, 1024 * 1024)
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .and_then(|text| text.parse::<toml::Table>().ok())
+        .is_none_or(|table| table.contains_key("developer_instructions"))
+}
+
+#[cfg(test)]
+mod developer_instructions_tests {
+    use super::config_sets_developer_instructions as sets;
+
+    #[test]
+    fn only_a_readable_config_without_the_key_lets_a_launch_set_it() {
+        let dir = std::env::temp_dir().join(format!("codex-config-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        assert!(!sets(&path), "no file");
+        std::fs::write(&path, "model = \"x\"\n[profiles.a]\ndeveloper_instructions = \"in a table\"\n").unwrap();
+        assert!(!sets(&path), "only the top level counts");
+        std::fs::write(&path, "developer_instructions = \"mine\"\n").unwrap();
+        assert!(sets(&path));
+        std::fs::write(&path, "not = = toml").unwrap();
+        assert!(sets(&path), "unreadable counts as set");
+        std::fs::remove_file(&path).unwrap();
+        nix::unistd::mkfifo(&path, nix::sys::stat::Mode::S_IRWXU).unwrap();
+        assert!(sets(&path), "a pipe is not read and counts as set");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

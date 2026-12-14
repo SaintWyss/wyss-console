@@ -83,6 +83,32 @@ fn every_shell_family_passes_words_as_words_and_runs_the_agent() {
 }
 
 #[test]
+fn a_multiline_instruction_word_with_backticks_arrives_whole() {
+    // The owner's choices go to Codex as one `-c` word: several lines, quotes, `$` and backticks.
+    let (dir, _agent) = fake_agent();
+    let choices = "# Choices\n\n- `x`: $(touch wyss-injected) 'a' \"b\"\n";
+    let super::service::Added::CodexConfig(word) =
+        super::service::added_instructions(super::catalogue::AgentId::Codex, None, Some(choices), false, true)
+    else {
+        panic!("codex takes the choices")
+    };
+    let text = word.as_str();
+    let mut tried = 0;
+    for shell in ["/usr/bin/sh", "/usr/bin/bash", "/usr/bin/zsh", "/usr/bin/fish"] {
+        let Some(out) = run(shell, &dir, &["fake-agent", "-c", text]) else { continue };
+        tried += 1;
+        assert!(out.starts_with(&format!("argc=2\n[-c]\n[{text}]\n")), "{shell}: {out:?}");
+        // What arrived parses as the configuration Codex reads, back to the same text.
+        let arrived = out.split("[-c]\n[").nth(1).and_then(|rest| rest.rsplit_once("]\npid=")).map(|(word, _)| word).unwrap();
+        let table: toml::Table = arrived.parse().unwrap();
+        assert_eq!(table["developer_instructions"].as_str(), Some(choices), "{shell}");
+        assert!(!dir.join("wyss-injected").exists(), "{shell}");
+    }
+    assert!(tried >= 2, "at least two shells are installed to try");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn the_agent_replaces_the_shell_so_the_terminals_process_is_the_agent() {
     // `exec` leaves one process: the pid the agent prints is the pid the shell had.
     let dir = fs::canonicalize(std::env::temp_dir())

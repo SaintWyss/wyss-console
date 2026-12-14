@@ -7,12 +7,13 @@ use std::{
 use gtk::{gio, glib, prelude::*};
 use wyss_console::{
     agentconfig::{Bounds, Environment, inventory},
-    agentconfig::guide::{self, Guide, GuideBody, GuideEntry},
+    agentconfig::guide::{self, Guide, GuideEntry},
     arsenal::{
         self,
-        data::{self, Arsenal, Item, OrderFile, THEMES},
+        data::{self, Arsenal, Item, OrderFile},
+        sheet::{self, Sheet},
+        cases::{self, Case, Chosen},
         order::{self, ClaudeRunner, Failure as OrderFailure},
-        pinned,
         store::Incoming,
         sync::{self, Status},
     },
@@ -37,6 +38,9 @@ struct Shown {
     incoming: Vec<Incoming>,
     has_order: bool,
     spanish: bool,
+    sheets: BTreeMap<String, Sheet>,
+    cases: Vec<Case>,
+    chosen: BTreeMap<String, Chosen>,
 }
 
 thread_local! {
@@ -51,6 +55,9 @@ struct Data {
     guide: Option<(Guide, guide::Places)>,
     order_directory: Option<PathBuf>,
     has_order: bool,
+    sheets: BTreeMap<String, Sheet>,
+    cases: Vec<Case>,
+    chosen: RefCell<BTreeMap<String, Chosen>>,
 }
 
 impl Data {
@@ -91,7 +98,13 @@ impl Data {
         } else {
             (Arsenal { items: Vec::new(), themes: Vec::new() }, arsenal::environment::directory(), false)
         };
+        let sheets = order_directory.as_deref().map(sheet::read).unwrap_or_default();
+        let use_cases = order_directory.as_deref().map(cases::read).unwrap_or_default();
+        let chosen = RefCell::new(order_directory.as_deref().map(cases::chosen).unwrap_or_default());
         let data = Self {
+            sheets,
+            cases: use_cases,
+            chosen,
             device: read_sync().device,
             library,
             guide: entries,
@@ -111,6 +124,9 @@ impl Data {
             incoming: self.incoming.clone(),
             has_order: self.has_order,
             spanish: i18n::lang() == Lang::Es,
+            sheets: self.sheets.clone(),
+            cases: self.cases.clone(),
+            chosen: self.chosen.borrow().clone(),
         }
     }
 }
@@ -126,15 +142,13 @@ fn description(entry: &GuideEntry) -> &str {
 }
 
 fn explain(body: &gtk::Box, data: &Data, entries: &[usize]) {
-    let Some((guide, places)) = &data.guide else { return };
-    let tools: Vec<&str> = entries.iter().map(|&index| tool_name(guide.entries[index].tool)).collect();
-    body.append(&label(&tools.join(" · "), "hint"));
+    let Some((guide, _)) = &data.guide else { return };
     let mut shown = BTreeSet::new();
     for &index in entries {
         let text = description(&guide.entries[index]);
-        if shown.insert(text.to_owned()) { body.append(&label(text, "")); }
+        let text = plain(text);
+        if shown.insert(text.clone()) { body.append(&label(&text, "detail-text")); }
     }
-    let item = &guide.entries[entries[0]];
     let location = gtk::Expander::new(Some(&tr("Location")));
     let location_data = vertical(4);
     let mut origins = BTreeSet::new();
@@ -149,110 +163,6 @@ fn explain(body: &gtk::Box, data: &Data, entries: &[usize]) {
     }
     location.set_child(Some(&location_data));
     body.append(&location);
-    let instructions = vertical(6);
-    instructions.append(&label(&tr("Reading…"), "hint"));
-    body.append(&instructions);
-    let (id, places) = (item.id.clone(), places.clone());
-    let (instructions, location_data) = (instructions.downgrade(), location_data.downgrade());
-    glib::spawn_future_local(async move {
-        let result = gio::spawn_blocking(move || guide::body_process(&places, &id)).await.ok().flatten();
-        if let (Some(body), Some(location)) = (instructions.upgrade(), location_data.upgrade()) { show_body(&body, &location, result); }
-    });
-}
-
-fn attach_popover(button: &gtk::Button, build_content: impl Fn() -> gtk::Box + 'static) {
-    let popover = gtk::Popover::new();
-    popover.set_parent(button);
-    let weak = popover.downgrade();
-    button.connect_clicked(move |_| {
-        if let Some(popover) = weak.upgrade() {
-            if popover.child().is_none() {
-                let content = build_content();
-                content.add_css_class("popover-content");
-                // Wrapping text has almost no minimum width of its own.
-                content.set_size_request(360, -1);
-                let scroll = gtk::ScrolledWindow::builder()
-                    .child(&content)
-                    .max_content_height(480)
-                    .propagate_natural_height(true)
-                    .hscrollbar_policy(gtk::PolicyType::Never)
-                    .build();
-                popover.set_child(Some(&scroll));
-            }
-            popover.popup();
-        }
-    });
-    let weak = popover.downgrade();
-    button.connect_destroy(move |_| {
-        if let Some(popover) = weak.upgrade() {
-            popover.unparent();
-        }
-    });
-}
-
-fn item_button(data: &Rc<Data>, index: usize, accent: usize, tools_present: usize) -> gtk::Button {
-    let item = &data.arsenal.items[index];
-    let card = vertical(8);
-    card.add_css_class("arsenal-card");
-    card.add_css_class(&format!("accent-{accent}"));
-    if !item.off.is_empty() { card.add_css_class("off"); }
-    let head = horizontal(8);
-    let initial = label(&item.name.chars().next().unwrap_or('?').to_uppercase().to_string(), "initial");
-    initial.set_size_request(38, 38);
-    head.append(&initial);
-    let name = single_line(&item.name, "card-name");
-    name.set_hexpand(true);
-    name.set_max_width_chars(1);
-    head.append(&name);
-    if item.kind != "skill" {
-        let kind = label(&tr(item_kind_label(&item.kind)), "kind-tag");
-        kind.set_wrap(false);
-        head.append(&kind);
-    }
-    if tools_present > 1 && item.tools.len() == 1 {
-        let tool = tool_name(item.tools.iter().next().map(String::as_str).unwrap_or_default());
-        let badge = label(&trf("Only {tool}", &[("tool", tool)]), "badge");
-        badge.set_wrap(false);
-        head.append(&badge);
-    }
-    card.append(&head);
-    // Where it is switched off is said in words, on the text line so the name stays whole.
-    let short = match item.off.iter().next() {
-        Some(tool) => format!(
-            "{} · {}",
-            trf("Off in {tool}", &[("tool", tool_name(tool))]),
-            short_description(item)
-        ),
-        None => short_description(item),
-    };
-    let summary = label(&short, "card-summary");
-    summary.set_lines(2);
-    summary.set_wrap(true);
-    summary.set_wrap_mode(gtk::pango::WrapMode::WordChar);
-    summary.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    summary.set_max_width_chars(24);
-    summary.set_xalign(0.0);
-    card.append(&summary);
-    let button = gtk::Button::new();
-    button.set_size_request(220, 118);
-    button.set_child(Some(&card));
-    button.add_css_class("arsenal-item");
-    button.update_property(&[gtk::accessible::Property::Label(&format!("{}: {}", item.name, short))]);
-    let data = data.clone();
-    attach_popover(&button, move || {
-        let item = &data.arsenal.items[index];
-        let detail = vertical(8);
-        detail.append(&label(&item.name, "title"));
-        let guide_indices: Vec<usize> = data.guide.as_ref().map(|(guide, _)| guide.entries.iter().enumerate().filter(|(_, entry)| format!("{}/{}", entry.kind, entry.name) == item.key).map(|(index, _)| index).collect()).unwrap_or_default();
-        if !guide_indices.is_empty() { explain(&detail, &data, &guide_indices); }
-        else {
-            detail.append(&label(&short_description(item), ""));
-            detail.append(&label(&item.tools.iter().map(|tool| tool_name(tool)).collect::<Vec<_>>().join(" · "), "hint"));
-            for origin in &item.origins { detail.append(&label(origin, "source")); }
-        }
-        detail
-    });
-    button
 }
 
 fn item_kind_label(kind: &str) -> &'static str {
@@ -261,194 +171,454 @@ fn item_kind_label(kind: &str) -> &'static str {
 
 fn allowed(item: &Item, tool: Option<&str>) -> bool { tool.is_none_or(|tool| item.tools.contains(tool)) }
 
+/// What an entry does, without the part that tells the agent when to load it ("Use when…").
+/// That part is for the agent and still shows in the instructions below.
+fn plain(text: &str) -> String {
+    const CUES: [&str; 10] = ["Use when", "Use this skill", "Use it when", "Use for", "Trigger", "Triggers on", "Úsalo cuando", "Usalo cuando", "Usar cuando", "Úsala cuando"];
+    let cut = CUES.iter().filter_map(|cue| text.find(cue)).filter(|&at| at > 0).min().unwrap_or(text.len());
+    let kept = text[..cut].trim().trim_end_matches([',', ';', '—', '-', ':']).trim();
+    if kept.is_empty() { text.trim().to_owned() } else { kept.to_owned() }
+}
+
 fn short_description(item: &Item) -> String {
     item.summary.clone().filter(|text| !text.is_empty()).unwrap_or_else(|| {
-        if item.description == "MCP server" { tr("MCP server") } else { item.description.clone() }
+        if item.description == "MCP server" { tr("MCP server") } else { plain(&item.description) }
     })
 }
 
-fn draw_cards(parent: &gtk::Box, data: &Rc<Data>, indices: &[usize], accent: usize, tools_present: usize) {
-    if indices.is_empty() { return; }
-    let mut packages: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-    let mut singles = Vec::new();
-    for &index in indices {
-        if let Some(package) = &data.arsenal.items[index].package { packages.entry(package.clone()).or_default().push(index); }
-        else { singles.push(index); }
-    }
-    let grid = gtk::FlowBox::builder().max_children_per_line(4).min_children_per_line(1).selection_mode(gtk::SelectionMode::None).column_spacing(14).row_spacing(14).homogeneous(true).build();
-    for (name, members) in packages {
-        let item = &data.arsenal.items[members[0]];
-        let count = if members.len() == 1 && !item.uses.is_empty() { item.uses.len() } else { members.len() };
-        let card = vertical(8);
-        card.add_css_class("arsenal-card");
-        card.add_css_class("package-card");
-        card.add_css_class(&format!("accent-{accent}"));
-        let head = horizontal(8);
-        head.append(&label(&name.chars().next().unwrap_or('?').to_uppercase().to_string(), "initial"));
-        let title = single_line(&name, "card-name");
-        title.set_hexpand(true);
-        title.set_max_width_chars(1);
-        head.append(&title);
-        let uses = label(&trf("{count} uses ›", &[("count", &count.to_string())]), "use-badge");
-        uses.set_wrap(false);
-        uses.add_css_class(&format!("accent-{accent}"));
-        head.append(&uses);
-        card.append(&head);
-        let package_description = if members.len() > 1 {
-            members.iter().map(|&member| data.arsenal.items[member].name.as_str()).collect::<Vec<_>>().join(" · ")
-        } else {
-            item.description.clone()
-        };
-        let summary = label(&package_description, "card-summary");
-        summary.set_lines(2);
-        summary.set_wrap(true);
-        summary.set_wrap_mode(gtk::pango::WrapMode::WordChar);
-        summary.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    summary.set_max_width_chars(24);
-        card.append(&summary);
-        let button = gtk::Button::new();
-        button.set_size_request(220, 118);
-        button.set_child(Some(&card));
-        button.add_css_class("arsenal-item");
-        button.update_property(&[gtk::accessible::Property::Label(&format!("{name}, {count} uses"))]);
-        let data = data.clone();
-        let package_name = name.clone();
-        let package_members = members.clone();
-        attach_popover(&button, move || {
-            let detail = vertical(5);
-            detail.append(&label(&package_name, "title"));
-            if package_members.len() == 1 && !data.arsenal.items[package_members[0]].uses.is_empty() {
-                for usage in &data.arsenal.items[package_members[0]].uses { detail.append(&label(usage, "")); }
-            } else {
-                for &member in &package_members { detail.append(&label(&data.arsenal.items[member].name, "")); }
+/// One line of the list: an entry, or a whole package as one.
+struct Row {
+    key: String,
+    name: String,
+    line: String,
+    package: bool,
+    members: Vec<usize>,
+}
+
+/// Themes with their rows. A package goes once, in the theme where most of its entries are.
+fn rows(data: &Data, tool: Option<&str>) -> Vec<(String, Vec<Row>)> {
+    let items = &data.arsenal.items;
+    let mut votes: BTreeMap<&str, BTreeMap<&str, usize>> = BTreeMap::new();
+    let mut members: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for theme in &data.arsenal.themes {
+        for &index in theme.bands.iter().flat_map(|band| band.items.iter()) {
+            if let Some(package) = &items[index].package {
+                *votes.entry(package).or_default().entry(&theme.name).or_default() += 1;
+                if allowed(&items[index], tool) { members.entry(package).or_default().push(index); }
             }
-            detail
-        });
-        grid.insert(&button, -1);
+        }
     }
-    for index in singles { grid.insert(&item_button(data, index, accent, tools_present), -1); }
+    let home = |package: &str| votes.get(package).and_then(|count| count.iter().max_by_key(|(_, n)| **n)).map(|(theme, _)| *theme);
+    // A sheet names the entry's group; without one, the order's theme does.
+    let mut groups: Vec<(String, Vec<Row>)> = Vec::new();
+    let mut place = |theme: &str, mut row: Row| {
+        let sheet = sheet_of(data, &row);
+        if let Some(sheet) = sheet { row.line = sheet.title.clone(); }
+        // Hooks, servers and agents set the agent up: they keep an area of their own, by kind.
+        let group = match apart(&row.key) {
+            Some(kind) => tr(kind),
+            None => sheet.map_or_else(|| theme_label(theme), |sheet| sheet.group.clone()),
+        };
+        match groups.iter_mut().find(|(name, _)| *name == group) {
+            Some((_, list)) => list.push(row),
+            None => groups.push((group, vec![row])),
+        }
+    };
+    for theme in &data.arsenal.themes {
+        for index in theme.bands.iter().flat_map(|band| band.items.iter().copied()).filter(|&index| items[index].package.is_none() && allowed(&items[index], tool)) {
+            place(&theme.name, Row { key: items[index].key.clone(), name: items[index].name.clone(), line: short_description(&items[index]), package: false, members: vec![index] });
+        }
+        for (package, inside) in &members {
+            if home(package) != Some(theme.name.as_str()) { continue; }
+            let count = if inside.len() == 1 && !items[inside[0]].uses.is_empty() { items[inside[0]].uses.len() } else { inside.len() };
+            place(&theme.name, Row { key: format!("package/{package}"), name: (*package).to_owned(), line: trf("Package · {count} inside", &[("count", &count.to_string())]), package: true, members: inside.clone() });
+        }
+    }
+    for (_, list) in &mut groups { list.sort_by_key(|row| row.name.to_lowercase()); }
+    // Alphabetical, with the entries no order placed yet after, and what sets the agent up last.
+    let unsorted = theme_label("Unsorted");
+    groups.sort_by_key(|(name, list)| (list.first().and_then(|row| apart(&row.key)).is_some(), *name == unsorted, name.to_lowercase()));
+    groups
+}
+
+/// The area of an entry that sets the agent up rather than being a skill: `None` for a skill.
+fn apart(key: &str) -> Option<&'static str> {
+    match key.split_once('/').map_or(key, |(kind, _)| kind) {
+        "skill" | "package" => None,
+        "hook" => Some(t!("Hooks")),
+        "mcp" => Some(t!("MCP servers")),
+        "agent" => Some(t!("Agents")),
+        _ => Some(t!("Other")),
+    }
+}
+
+/// A theme's name in the interface language. The order file keeps the English key.
+fn theme_label(name: &str) -> String {
+    let key = match name {
+        "Security" => t!("Security"),
+        "Study" => t!("Study"),
+        "Decision" => t!("Decision"),
+        "AI" => t!("AI"),
+        "System" => t!("System"),
+        "Automation" => t!("Automation"),
+        "Content" => t!("Content"),
+        "Unsorted" => t!("Unsorted"),
+        _ => return name.to_owned(),
+    };
+    tr(key)
+}
+
+fn chip(text: &str) -> gtk::Label {
+    let chip = label(text, "chip");
+    chip.set_wrap(false);
+    chip
+}
+
+/// A row's sheet: its own, or for a package its first entry's, the one the package is named for.
+fn sheet_of<'a>(data: &'a Data, row: &Row) -> Option<&'a Sheet> {
+    data.sheets.get(&row.key).or_else(|| data.sheets.get(&data.arsenal.items[row.members[0]].key))
+}
+
+/// Sheet text as Pango markup: everything escaped, then `code` and **bold** marked.
+fn markup(text: &str) -> String {
+    let mut out = String::new();
+    let (mut code, mut bold) = (false, false);
+    let mut rest = text;
+    while let Some(at) = rest.find(['`', '*']) {
+        let (marker, len) = if rest[at..].starts_with("**") { ("b", 2) } else if rest[at..].starts_with('`') { ("tt", 1) } else { out.push_str(&glib::markup_escape_text(&rest[..=at])); rest = &rest[at + 1..]; continue };
+        out.push_str(&glib::markup_escape_text(&rest[..at]));
+        let open = if marker == "b" { &mut bold } else { &mut code };
+        out.push_str(if *open { if marker == "b" { "</b>" } else { "</tt>" } } else if marker == "b" { "<b>" } else { "<tt>" });
+        *open = !*open;
+        rest = &rest[at + len..];
+    }
+    out.push_str(&glib::markup_escape_text(rest));
+    if code { out.push_str("</tt>"); }
+    if bold { out.push_str("</b>"); }
+    out
+}
+
+fn rich(text: &str, class: &str) -> gtk::Label {
+    let line = label("", class);
+    line.set_markup(&markup(text));
+    line
+}
+
+/// One section of a sheet: its heading, then its paragraph, list, steps or table.
+fn show_section(parent: &gtk::Box, section: &sheet::Section) {
+    parent.append(&label(&section.heading, "detail-head"));
+    if let Some(text) = &section.text { parent.append(&rich(text, "detail-text")); }
+    for item in &section.items { parent.append(&rich(&format!("•  {item}"), "detail-text")); }
+    for (number, step) in section.steps.iter().enumerate() { parent.append(&rich(&format!("{}.  {step}", number + 1), "detail-text")); }
+    if section.rows.is_empty() { return; }
+    let grid = gtk::Grid::new();
+    grid.add_css_class("sheet-table");
+    grid.set_overflow(gtk::Overflow::Hidden);
+    let width = section.rows[0].len() as i32;
+    let mut line = 0;
+    if !section.columns.is_empty() {
+        for (column, name) in section.columns.iter().enumerate() {
+            let head = label(name, "sheet-column");
+            if column > 0 { head.add_css_class("sheet-next"); }
+            grid.attach(&head, column as i32, line, 1, 1);
+        }
+        line += 1;
+    }
+    for row in &section.rows {
+        if row[1..].iter().all(String::is_empty) && width > 1 {
+            grid.attach(&rich(&row[0], "sheet-group"), 0, line, width, 1);
+        } else {
+            for (column, cell) in row.iter().enumerate() {
+                let text = rich(cell, "sheet-cell");
+                text.add_css_class(if column == 0 { "sheet-first" } else { "sheet-next" });
+                text.set_hexpand(column as i32 == width - 1);
+                grid.attach(&text, column as i32, line, 1, 1);
+            }
+        }
+        line += 1;
+    }
     parent.append(&grid);
 }
 
-fn fold(parent: &gtk::Box, title: &str, names: &str, class: &str) -> gtk::Box {
-    let head = horizontal(12);
-    head.append(&single_line(title, "fold-title"));
-    let detail = label(names, "hint");
-    detail.set_hexpand(true);
-    detail.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    head.append(&detail);
-    let control = gtk::Expander::builder().label_widget(&head).expanded(false).build();
-    control.add_css_class(class);
-    let content = vertical(8);
-    content.add_css_class("fold-content");
-    control.set_child(Some(&content));
-    parent.append(&control);
-    content
+/// The Arsenal: each use case with the entries that can do it, how each is called and what it
+/// hands back, and which one to use. A choice is saved at once; the next launch follows it.
+fn use_cases(data: &Rc<Data>, selection: &Selection) -> gtk::ScrolledWindow {
+    let page = vertical(8);
+    page.add_css_class("detail");
+    page.add_css_class("cases");
+    if data.cases.is_empty() {
+        let empty = label(&tr("No use cases yet."), "detail-empty");
+        empty.set_vexpand(true);
+        page.append(&empty);
+    }
+    let groups: BTreeSet<&str> = data.cases.iter().map(|case| case.group.as_str()).collect();
+    for group in groups {
+        // Each group starts folded: the whole list open is too long to read.
+        let head = horizontal(8);
+        head.append(&single_line(group, "fold-title"));
+        let count = data.cases.iter().filter(|case| case.group == group).count();
+        head.append(&single_line(&count.to_string(), "hint"));
+        let key = format!("arsenal/{group}");
+        let fold = gtk::Expander::builder().label_widget(&head).expanded(selection.borrow().open.contains(&key)).build();
+        fold.add_css_class("theme-fold");
+        fold.add_css_class("case-fold");
+        let selected = selection.clone();
+        fold.connect_expanded_notify(move |fold| {
+            let mut view = selected.borrow_mut();
+            if fold.is_expanded() { view.open.insert(key.clone()); } else { view.open.remove(&key); }
+        });
+        let grid = gtk::Grid::new();
+        grid.add_css_class("sheet-table");
+        grid.set_overflow(gtk::Overflow::Hidden);
+        for (column, name) in [tr("Use case"), tr("Tool"), tr("Command"), tr("Delivers"), tr("Use")].iter().enumerate() {
+            let head = label(name, "sheet-column");
+            if column > 0 { head.add_css_class("sheet-next"); }
+            grid.attach(&head, column as i32, 0, 1, 1);
+        }
+        let mut line = 1;
+        // Each case reads as one block: its rows share a shade, alternating, and a firmer line
+        // opens it.
+        for (number, case) in data.cases.iter().filter(|case| case.group == group).enumerate() {
+            let shade = |cell: &gtk::Widget, first: bool| {
+                if number % 2 == 1 { cell.add_css_class("case-alt"); }
+                if first && number > 0 { cell.add_css_class("case-start"); }
+            };
+            let title = label(&case.title, "sheet-cell");
+            title.add_css_class("sheet-first");
+            title.add_css_class("case-title");
+            title.set_valign(gtk::Align::Fill);
+            shade(title.upcast_ref(), true);
+            grid.attach(&title, 0, line, 1, case.options.len() as i32);
+            let used = cases::used(case, &data.chosen.borrow()).map(|choice| choice.key.clone());
+            let mut radios: Option<gtk::CheckButton> = None;
+            for (index, option) in case.options.iter().enumerate() {
+                let name = option.key.split_once('/').map_or(option.key.as_str(), |(_, name)| name);
+                let cells = [label(name, "sheet-cell"), rich(&format!("`{}`", option.command), "sheet-cell"), label(&option.delivers, "sheet-cell")];
+                for (column, cell) in cells.iter().enumerate() {
+                    cell.add_css_class("sheet-next");
+                    shade(cell.upcast_ref(), index == 0);
+                    cell.set_hexpand(column == 2);
+                    grid.attach(cell, column as i32 + 1, line + index as i32, 1, 1);
+                }
+                let pick = gtk::CheckButton::new();
+                pick.add_css_class("sheet-cell");
+                pick.add_css_class("sheet-next");
+                shade(pick.upcast_ref(), index == 0);
+                pick.set_group(radios.as_ref());
+                pick.set_active(used.as_deref() == Some(option.key.as_str()));
+                pick.set_sensitive(case.options.len() > 1);
+                pick.set_tooltip_text(Some(&trf("Use {name} for this", &[("name", name)])));
+                if radios.is_none() { radios = Some(pick.clone()); }
+                let (data, case, key) = (data.clone(), case.clone(), option.key.clone());
+                pick.connect_toggled(move |pick| {
+                    if !pick.is_active() { return; }
+                    let Some(directory) = data.order_directory.as_deref() else { return };
+                    if cases::choose(directory, &case, Some(&key)).is_ok() {
+                        data.chosen.borrow_mut().insert(case.id.clone(), Chosen { key: key.clone(), title: case.title.clone() });
+                    }
+                });
+                grid.attach(&pick, 4, line + index as i32, 1, 1);
+            }
+            line += case.options.len() as i32;
+        }
+        fold.set_child(Some(&grid));
+        page.append(&fold);
+    }
+    gtk::ScrolledWindow::builder().child(&page).hscrollbar_policy(gtk::PolicyType::Never).vscrollbar_policy(gtk::PolicyType::External).hexpand(true).vexpand(true).build()
 }
 
-type Selection = Rc<RefCell<(Option<String>, Option<String>)>>;
+/// The card of one row. Every entry follows the same order: what it is, where it runs, what it
+/// does, how it is called.
+fn detail(parent: &gtk::Box, data: &Data, theme: &str, row: &Row) {
+    clear(parent);
+    let items = &data.arsenal.items;
+    let first = &items[row.members[0]];
+    parent.append(&label(&row.name, "detail-name"));
+    // Without a summary the line would repeat the description below.
+    if row.package || first.summary.is_some() || sheet_of(data, row).is_some() { parent.append(&label(&row.line, "detail-line")); }
+    let chips = horizontal(6);
+    chips.append(&chip(theme));
+    let tools: BTreeSet<&str> = row.members.iter().flat_map(|&index| items[index].tools.iter()).map(|tool| tool_name(tool)).collect();
+    chips.append(&chip(&tools.into_iter().collect::<Vec<_>>().join(", ")));
+    chips.append(&chip(&tr(if row.package { t!("Package") } else { item_kind_label(&first.kind) })));
+    for tool in &first.off { chips.append(&chip(&trf("Off in {tool}", &[("tool", tool_name(tool))]))); }
+    if let Some(sheet) = sheet_of(data, row) {
+        parent.append(&chips);
+        for section in &sheet.sections { show_section(parent, section); }
+        return;
+    }
+    chips.append(&chip(&tr("No sheet yet")));
+    parent.append(&chips);
+    if row.package {
+        parent.append(&label(&tr("Commands"), "detail-head"));
+        let names: Vec<&str> = if row.members.len() == 1 && !first.uses.is_empty() { first.uses.iter().map(String::as_str).collect() } else { row.members.iter().map(|&index| items[index].name.as_str()).collect() };
+        for name in names { parent.append(&label(name, "source")); }
+        return;
+    }
+    parent.append(&label(&tr("What it does"), "detail-head"));
+    let guide_indices: Vec<usize> = data.guide.as_ref().map(|(guide, _)| guide.entries.iter().enumerate().filter(|(_, entry)| format!("{}/{}", entry.kind, entry.name) == first.key).map(|(index, _)| index).collect()).unwrap_or_default();
+    if guide_indices.is_empty() {
+        parent.append(&label(&short_description(first), ""));
+        for origin in &first.origins { parent.append(&label(origin, "source")); }
+    } else {
+        explain(parent, data, &guide_indices);
+    }
+}
+
+#[derive(Default)]
+struct View {
+    /// The Arsenal: the use cases and the entry chosen for each, instead of the library.
+    arsenal: bool,
+    item: Option<String>,
+    tool: Option<String>,
+    open: BTreeSet<String>,
+}
+
+type Selection = Rc<RefCell<View>>;
 
 fn fill(content: &gtk::Box, data: &Rc<Data>, selection: &Selection) {
     clear(content);
     let Some((guide, _)) = &data.guide else { content.append(&label(&tr("The skills on disk could not be read."), "notice")); return; };
     if guide.truncated { content.append(&label(&tr("A folder holds more than is read: the lists are incomplete."), "notice")); }
-    let (selected_theme, selected_tool) = selection.borrow().clone();
-    let tools_present = data.arsenal.items.iter().flat_map(|item| item.tools.iter()).collect::<BTreeSet<_>>().len();
-    for theme in data.arsenal.themes.iter().filter(|theme| selected_theme.as_deref().is_none_or(|selected| selected == theme.name)) {
-        let accent = THEMES.iter().position(|name| *name == theme.name).unwrap_or(THEMES.len());
-        let section = vertical(4);
-        section.add_css_class("theme-section");
-        section.add_css_class(&format!("accent-{accent}"));
-        let all: Vec<usize> = theme.bands.iter().flat_map(|band| band.items.iter().copied()).filter(|&index| allowed(&data.arsenal.items[index], selected_tool.as_deref())).collect();
-        let mut packages = BTreeMap::<String, Vec<usize>>::new();
-        for &index in &all { if let Some(name) = &data.arsenal.items[index].package { packages.entry(name.clone()).or_default().push(index); } }
-        if !packages.is_empty() {
-            let names = packages.keys().cloned().collect::<Vec<_>>().join(" · ");
-            let body = fold(&section, &tr("Packages"), &names, "packages");
-            let package_indices = packages.values().flatten().copied().collect::<Vec<_>>();
-            draw_cards(&body, data, &package_indices, accent, tools_present);
-        }
-        for band in &theme.bands {
-            let indices: Vec<_> = band.items.iter().copied().filter(|&index| data.arsenal.items[index].package.is_none() && allowed(&data.arsenal.items[index], selected_tool.as_deref())).collect();
-            if indices.is_empty() { continue; }
-            let title = band.task.as_deref().map(str::to_owned).unwrap_or_else(|| tr("Unsorted"));
-            let names = indices.iter().map(|&index| data.arsenal.items[index].name.as_str()).collect::<Vec<_>>().join(" · ");
-            let body = fold(&section, &title, &names, "task-band");
-            draw_cards(&body, data, &indices, accent, tools_present);
-        }
-        if section.first_child().is_some() { content.append(&section); }
+    if selection.borrow().arsenal {
+        content.append(&use_cases(data, selection));
+        return;
     }
+    let tool = selection.borrow().tool.clone();
+    let themes = Rc::new(rows(data, tool.as_deref()));
+    let list = vertical(0);
+    list.add_css_class("theme-list");
+    let card = vertical(8);
+    card.add_css_class("detail");
+    let current: Rc<RefCell<Option<glib::WeakRef<gtk::Button>>>> = Rc::default();
+    let chosen = selection.borrow().item.clone();
+    let mut found = false;
+    let mut divided = false;
+    for (theme_index, (theme, theme_rows)) in themes.iter().enumerate() {
+        if !divided && theme_rows.first().is_some_and(|row| apart(&row.key).is_some()) {
+            divided = true;
+            let divider = single_line(&tr("Agent setup"), "sidebar-title");
+            divider.add_css_class("list-divider");
+            list.append(&divider);
+        }
+        let head = horizontal(8);
+        head.append(&single_line(theme, "fold-title"));
+        head.append(&single_line(&theme_rows.len().to_string(), "hint"));
+        let fold = gtk::Expander::builder().label_widget(&head).expanded(selection.borrow().open.contains(theme)).build();
+        fold.add_css_class("theme-fold");
+        let (selected, name) = (selection.clone(), theme.clone());
+        fold.connect_expanded_notify(move |fold| {
+            let mut view = selected.borrow_mut();
+            if fold.is_expanded() { view.open.insert(name.clone()); } else { view.open.remove(&name); }
+        });
+        let inside = vertical(0);
+        inside.add_css_class("fold-content");
+        for (row_index, row) in theme_rows.iter().enumerate() {
+            let line = vertical(0);
+            line.append(&single_line(&row.name, "row-name"));
+            line.append(&single_line(&row.line, "row-line"));
+            let entry = gtk::Button::builder().child(&line).build();
+            entry.add_css_class("arsenal-row");
+            if row.members.iter().all(|&index| !data.arsenal.items[index].off.is_empty()) { entry.add_css_class("off"); }
+            if chosen.as_deref() == Some(row.key.as_str()) {
+                found = true;
+                entry.add_css_class("current");
+                *current.borrow_mut() = Some(entry.downgrade());
+                detail(&card, data, theme, row);
+            }
+            let (data, themes, selected, current, card) = (data.clone(), themes.clone(), selection.clone(), current.clone(), card.downgrade());
+            entry.connect_clicked(move |entry| {
+                let (theme, theme_rows) = &themes[theme_index];
+                let row = &theme_rows[row_index];
+                selected.borrow_mut().item = Some(row.key.clone());
+                if let Some(previous) = current.borrow().as_ref().and_then(glib::WeakRef::upgrade) { previous.remove_css_class("current"); }
+                entry.add_css_class("current");
+                *current.borrow_mut() = Some(entry.downgrade());
+                if let Some(card) = card.upgrade() { detail(&card, &data, theme, row); }
+            });
+            inside.append(&entry);
+        }
+        fold.set_child(Some(&inside));
+        list.append(&fold);
+    }
+    if !found {
+        let empty = label(&tr("Choose an entry from the list."), "detail-empty");
+        empty.set_halign(gtk::Align::Center);
+        empty.set_valign(gtk::Align::Center);
+        empty.set_vexpand(true);
+        empty.set_margin_start(260);
+        card.append(&empty);
+    }
+    content.append(&sidebar(&list, &card, selection));
 }
 
-fn show_body(parent: &gtk::Box, location: &gtk::Box, body: Option<GuideBody>) {
-    clear(parent);
-    let Some(body) = body else {
-        parent.append(&label(&tr("The file could not be read."), "notice"));
-        return;
+/// The list folds to a narrow rail; pointer, keyboard focus or the rail button opens it over the
+/// card, which keeps its place. While nothing is chosen it stays open: it is all there is to see.
+/// The button stays at the top in both states, so nothing else slides under the pointer.
+fn sidebar(list: &gtk::Box, card: &gtk::Box, selection: &Selection) -> gtk::Overlay {
+    let right = scroll(card);
+    right.set_vscrollbar_policy(gtk::PolicyType::External);
+    right.set_hexpand(true);
+    right.set_margin_start(68);
+    let left = scroll(list);
+    // Wheel and touch still scroll it; the bar would only crowd a narrow panel.
+    left.set_vscrollbar_policy(gtk::PolicyType::External);
+    left.set_size_request(300, -1);
+    let rail = gtk::Button::builder().child(&crate::icons::widget(crate::icons::Icon::Sidebar, 18)).build();
+    rail.add_css_class("sidebar-rail");
+    rail.set_tooltip_text(Some(&tr("Show the list")));
+    rail.update_property(&[gtk::accessible::Property::Label(&tr("Show the list"))]);
+    let title = single_line(&tr("Groups"), "sidebar-title");
+    let top = horizontal(4);
+    top.append(&rail);
+    top.append(&title);
+    let panel = vertical(0);
+    panel.add_css_class("sidebar");
+    panel.set_halign(gtk::Align::Start);
+    panel.append(&top);
+    panel.append(&left);
+    // Shown or hidden at once: an animated width leaves moments where the pointer is outside the
+    // panel it just entered, and the leave closes it again.
+    let place = {
+        let (left, title) = (left.downgrade(), title.downgrade());
+        move |open: bool| if let (Some(left), Some(title)) = (left.upgrade(), title.upgrade()) { left.set_visible(open); title.set_visible(open); }
     };
-    parent.append(&label(&tr("Instructions"), "title"));
-    let copy = gtk::TextView::builder()
-        .editable(false)
-        .cursor_visible(false)
-        .wrap_mode(gtk::WrapMode::WordChar)
-        .build();
-    copy.buffer().set_text(&body.text);
-    copy.add_css_class("source");
-    let language = label(&tr("Original text: what the tool reads."), "hint");
-    if let Some(spanish) = body.text_es {
-        let toggle = gtk::ToggleButton::with_label(&tr("See translation"));
-        let (copy, language) = (copy.downgrade(), language.downgrade());
-        let original = body.text;
-        toggle.connect_toggled(move |toggle| {
-            if let (Some(copy), Some(language)) = (copy.upgrade(), language.upgrade()) {
-                let translated = toggle.is_active();
-                copy.buffer()
-                    .set_text(if translated { &spanish } else { &original });
-                toggle.set_label(&if translated {
-                    tr("See original")
-                } else {
-                    tr("See translation")
-                });
-                language.set_label(&if translated {
-                    tr("Translated text; the tool reads the original.")
-                } else {
-                    tr("Original text: what the tool reads.")
-                });
-            }
-        });
-        parent.append(&toggle);
-    }
-    parent.append(&language);
-    let scroll = scroll(&copy);
-    scroll.set_min_content_height(260);
-    parent.append(&scroll);
-    if body.cut {
-        parent.append(&label(&tr("Only the first 256 KB are shown."), "hint"));
-    }
-    if !body.files.is_empty() {
-        let files = gtk::Expander::new(Some(&trf(
-            "Files ({n})",
-            &[("n", &(body.files.len() + body.more_files).to_string())],
-        )));
-        let items = vertical(4);
-        for file in body.files {
-            items.append(&label(&file, "source"));
-        }
-        if body.more_files > 0 {
-            items.append(&label(
-                &trf("and {n} more", &[("n", &body.more_files.to_string())]),
-                "hint",
-            ));
-        }
-        if body.files_cut {
-            items.append(&label(
-                &tr("The folder holds more files than are counted here."),
-                "hint",
-            ));
-        }
-        files.set_child(Some(&items));
-        location.append(&files);
-    }
+    place(selection.borrow().item.is_none());
+    // Closing waits a moment, and coming back in cancels it, so passing over an edge does not
+    // flicker. With nothing chosen it never closes.
+    let pending: Rc<RefCell<Option<glib::SourceId>>> = Rc::default();
+    let show = {
+        let (chosen, pending, place) = (selection.clone(), pending.clone(), Rc::new(place));
+        Rc::new(move |open: bool| {
+            if let Some(source) = pending.borrow_mut().take() { source.remove(); }
+            if open { place(true); return; }
+            if chosen.borrow().item.is_none() { return; }
+            let (slot, place) = (pending.clone(), place.clone());
+            *pending.borrow_mut() = Some(glib::timeout_add_local_once(std::time::Duration::from_millis(250), move || {
+                slot.borrow_mut().take();
+                place(false);
+            }));
+        })
+    };
+    // The button only opens: the pointer already opened the list on its way to the button, and a
+    // toggle would close it under the click.
+    let open = show.clone();
+    rail.connect_clicked(move |_| open(true));
+    let pointer = gtk::EventControllerMotion::new();
+    let open = show.clone();
+    pointer.connect_enter(move |_, _, _| open(true));
+    // Leaving closes it even with focus inside: a click on a row must not leave the list over the card.
+    let close = show.clone();
+    pointer.connect_leave(move |_| close(false));
+    panel.add_controller(pointer);
+    let focus = gtk::EventControllerFocus::new();
+    let open = show.clone();
+    focus.connect_enter(move |_| open(true));
+    focus.connect_leave(move |_| show(false));
+    panel.add_controller(focus);
+    let overlay = gtk::Overlay::builder().child(&right).hexpand(true).vexpand(true).build();
+    overlay.add_overlay(&panel);
+    overlay
 }
 
 fn ago(at: i64, now: i64) -> String {
@@ -804,8 +974,9 @@ fn library_bar(root: &gtk::Box, library: Option<&Library>) -> gtk::Box {
         ),
         None => tr("New capabilities could not be read."),
     };
-    let caption = label(&status, "hint");
+    let caption = single_line(&status, "hint");
     caption.set_hexpand(true);
+    caption.set_xalign(1.0);
     bar.append(&caption);
     let scan = button(t!("Scan again"), "action");
     let (weak, line) = (root.downgrade(), bar.downgrade());
@@ -928,272 +1099,56 @@ fn refresh(content: &glib::WeakRef<gtk::Box>, data: &Rc<Data>, selection: &Selec
     }
 }
 
-fn theme_header(data: &Rc<Data>, content: &gtk::Box, selection: &Selection) -> gtk::Box {
+/// The page's top bar, like the terminal's: the title, and the window's buttons at the end. Dragging
+/// it moves the window.
+fn header() -> gtk::WindowHandle {
     let heading = horizontal(20);
     heading.add_css_class("arsenal-header");
     let title = label(&tr("Arsenal"), "arsenal-title");
     title.set_wrap(false);
+    title.set_hexpand(true);
     heading.append(&title);
-    if data.has_order {
-        let area = horizontal(8);
-        area.add_css_class("theme-tabs");
-        area.set_hexpand(true);
-        fill_tabs(&area, data, content, selection);
-        heading.append(&area);
-    }
-    heading
-}
-
-fn theme_count(theme: &data::Theme) -> usize {
-    theme.bands.iter().map(|band| band.items.len()).sum()
-}
-
-/// Pestañas de temas: las elegidas en su orden; las demás y las que no entran, en «More».
-fn fill_tabs(area: &gtk::Box, data: &Rc<Data>, content: &gtk::Box, selection: &Selection) {
-    clear(area);
-    let names: Vec<String> = data.arsenal.themes.iter().map(|theme| theme.name.clone()).collect();
-    let saved = data.order_directory.as_deref().and_then(pinned::read);
-    let arranged = pinned::arrange(&names, saved.as_deref());
-    let bar = horizontal(2);
-    let more = gtk::MenuButton::new();
-    more.set_label(&tr("More"));
-    more.add_css_class("theme-tab");
-    let options = vertical(2);
-    let popover = gtk::Popover::new();
-    let mut group: Option<gtk::ToggleButton> = None;
-    let mut tabs: Vec<(String, bool, gtk::ToggleButton, gtk::Button)> = Vec::new();
-    for (name, shown) in &arranged {
-        let count = data.arsenal.themes.iter().find(|theme| &theme.name == name).map_or(0, theme_count);
-        let tab = gtk::ToggleButton::new();
-        let tab_content = horizontal(6);
-        let tab_name = label(name, "theme-name");
-        tab_name.set_wrap(false);
-        tab_content.append(&tab_name);
-        let tab_count = label(&count.to_string(), "theme-count");
-        tab_count.set_wrap(false);
-        tab_content.append(&tab_count);
-        tab.set_child(Some(&tab_content));
-        tab.set_group(group.as_ref());
-        group = Some(tab.clone());
-        tab.add_css_class("theme-tab");
-        tab.set_active(selection.borrow().0.as_deref() == Some(name.as_str()));
-        let weak_content = content.downgrade();
-        let shared = data.clone();
-        let selected = selection.clone();
-        let chosen = name.clone();
-        tab.connect_toggled(move |tab| {
-            if tab.is_active() {
-                selected.borrow_mut().0 = Some(chosen.clone());
-                refresh(&weak_content, &shared, &selected);
-            }
-        });
-        bar.append(&tab);
-        let option = gtk::Button::with_label(name);
-        option.add_css_class("flat");
-        let target = tab.downgrade();
-        let menu = popover.downgrade();
-        option.connect_clicked(move |_| {
-            if let Some(menu) = menu.upgrade() { menu.popdown(); }
-            if let Some(tab) = target.upgrade() { tab.set_active(true); }
-        });
-        options.append(&option);
-        tabs.push((name.clone(), *shown, tab, option));
-    }
-    popover.set_child(Some(&options));
-    more.set_popover(Some(&popover));
-    bar.append(&more);
-    // External: la fila no fija el ancho mínimo de la ventana.
-    let scroller = gtk::ScrolledWindow::builder()
-        .hscrollbar_policy(gtk::PolicyType::External)
-        .vscrollbar_policy(gtk::PolicyType::Never)
-        .propagate_natural_height(true)
-        .hexpand(true)
-        .child(&bar)
-        .build();
-    area.append(&scroller);
-    area.append(&choose_themes(area, data, content, selection, &arranged));
-    let natural = |widget: &gtk::Widget| widget.measure(gtk::Orientation::Horizontal, -1).1;
-    // Anchos medidos en el primer cuadro (ya con estilo), con todo visible: un widget oculto mide 0.
-    let measured: RefCell<Option<(Vec<i32>, i32)>> = RefCell::new(None);
-    let selection = selection.clone();
-    let last: RefCell<Option<(i32, Option<String>)>> = RefCell::new(None);
-    scroller.add_tick_callback(move |scroller, _| {
-        let key = (scroller.width(), selection.borrow().0.clone());
-        if last.borrow().as_ref() == Some(&key) { return glib::ControlFlow::Continue; }
-        let mut measured = measured.borrow_mut();
-        let (widths, more_width) = measured.get_or_insert_with(|| (tabs.iter().map(|(_, _, tab, _)| natural(tab.upcast_ref())).collect(), natural(more.upcast_ref())));
-        // Candidatas: las elegidas, y la abierta aunque no esté elegida.
-        let candidates: Vec<usize> = (0..tabs.len()).filter(|&index| tabs[index].1 || key.1.as_deref() == Some(tabs[index].0.as_str())).collect();
-        let candidate_widths: Vec<i32> = candidates.iter().map(|&index| widths[index]).collect();
-        let open = candidates.iter().position(|&index| key.1.as_deref() == Some(tabs[index].0.as_str()));
-        let fits = fit_chips(&candidate_widths, *more_width, 2, key.0, open);
-        let mut show = vec![false; tabs.len()];
-        for (slot, &index) in candidates.iter().enumerate() { show[index] = fits[slot]; }
-        for ((_, _, tab, option), shown) in tabs.iter().zip(&show) {
-            tab.set_visible(*shown);
-            option.set_visible(!*shown);
-        }
-        more.set_visible(show.iter().any(|shown| !shown));
-        *last.borrow_mut() = Some(key);
-        glib::ControlFlow::Continue
-    });
-}
-
-/// «Choose themes»: tildar las que van en la fila y arrastrarlas (o Alt+↑/↓) para ordenarlas.
-/// Se guarda al cerrar la ventanita.
-fn choose_themes(area: &gtk::Box, data: &Rc<Data>, content: &gtk::Box, selection: &Selection, arranged: &[(String, bool)]) -> gtk::MenuButton {
-    let button = gtk::MenuButton::new();
-    // Con hijo propio (no set_label) el MenuButton no dibuja la flecha.
-    button.set_child(Some(&gtk::Label::new(Some(&tr("Choose themes")))));
-    button.add_css_class("choose-themes");
-    button.set_valign(gtk::Align::Center);
-    let state: Rc<RefCell<Vec<(String, bool)>>> = Rc::new(RefCell::new(arranged.to_vec()));
-    let list = gtk::ListBox::new();
-    list.set_selection_mode(gtk::SelectionMode::None);
-    list.add_css_class("theme-choices");
-    let box_ = vertical(4);
-    box_.append(&label(&tr("Themes shown at the top · drag to reorder"), "hint"));
-    box_.append(&list);
-    let popover = gtk::Popover::new();
-    popover.set_child(Some(&box_));
-    button.set_popover(Some(&popover));
-    fill_choices(&list, &state);
-    let area = area.downgrade();
-    let content = content.downgrade();
-    let data = data.clone();
-    let selection = selection.clone();
-    let before = arranged.to_vec();
-    popover.connect_closed(move |_| {
-        let now = state.borrow().clone();
-        if now == before { return; }
-        let chosen: Vec<String> = now.iter().filter(|(_, shown)| *shown).map(|(name, _)| name.clone()).collect();
-        if let Some(directory) = data.order_directory.as_deref()
-            && let Err(error) = pinned::write(directory, &chosen)
-        {
-            eprintln!("arsenal: no se guardaron los temas: {error}");
-        }
-        // Rehacer las pestañas después de que termine de cerrarse la ventanita.
-        let (area, content, data, selection) = (area.clone(), content.clone(), data.clone(), selection.clone());
-        glib::idle_add_local_once(move || {
-            if let (Some(area), Some(content)) = (area.upgrade(), content.upgrade()) {
-                fill_tabs(&area, &data, &content, &selection);
-            }
-        });
-    });
-    button
-}
-
-fn fill_choices(list: &gtk::ListBox, state: &Rc<RefCell<Vec<(String, bool)>>>) {
-    while let Some(row) = list.first_child() { list.remove(&row); }
-    let rows = state.borrow().clone();
-    for (index, (name, shown)) in rows.iter().enumerate() {
-        let line = horizontal(10);
-        let check = gtk::CheckButton::with_label(name);
-        check.set_active(*shown);
-        check.set_hexpand(true);
-        let toggled = state.clone();
-        check.connect_toggled(move |check| {
-            if let Some(entry) = toggled.borrow_mut().get_mut(index) { entry.1 = check.is_active(); }
-        });
-        line.append(&check);
-        let grip = label("⋮⋮", "grip");
-        grip.set_wrap(false);
-        line.append(&grip);
-        let row = gtk::ListBoxRow::new();
-        row.set_child(Some(&line));
-        row.update_property(&[gtk::accessible::Property::Description(&tr("Alt+Up or Alt+Down to move"))]);
-        let source = gtk::DragSource::new();
-        source.set_actions(gtk::gdk::DragAction::MOVE);
-        source.connect_prepare(move |_, _, _| Some(gtk::gdk::ContentProvider::for_value(&(index as u32).to_value())));
-        row.add_controller(source);
-        let target = gtk::DropTarget::new(u32::static_type(), gtk::gdk::DragAction::MOVE);
-        let (dropped_state, dropped_list) = (state.clone(), list.downgrade());
-        target.connect_drop(move |_, value, _, _| {
-            let Ok(from) = value.get::<u32>() else { return false };
-            move_choice(&dropped_state, from as usize, index);
-            if let Some(list) = dropped_list.upgrade() { fill_choices(&list, &dropped_state); }
-            true
-        });
-        row.add_controller(target);
-        let keys = gtk::EventControllerKey::new();
-        let (key_state, key_list) = (state.clone(), list.downgrade());
-        keys.connect_key_pressed(move |_, key, _, modifiers| {
-            if !modifiers.contains(gtk::gdk::ModifierType::ALT_MASK) { return glib::Propagation::Proceed; }
-            let to = match key {
-                gtk::gdk::Key::Up if index > 0 => index - 1,
-                gtk::gdk::Key::Down => index + 1,
-                _ => return glib::Propagation::Proceed,
-            };
-            if to >= key_state.borrow().len() { return glib::Propagation::Stop; }
-            move_choice(&key_state, index, to);
-            if let Some(list) = key_list.upgrade() {
-                fill_choices(&list, &key_state);
-                if let Some(row) = list.row_at_index(to as i32) { row.grab_focus(); }
-            }
-            glib::Propagation::Stop
-        });
-        row.add_controller(keys);
-        list.append(&row);
-    }
-}
-
-fn move_choice(state: &Rc<RefCell<Vec<(String, bool)>>>, from: usize, to: usize) {
-    let mut rows = state.borrow_mut();
-    if from >= rows.len() || to >= rows.len() || from == to { return; }
-    let entry = rows.remove(from);
-    rows.insert(to, entry);
-}
-
-/// Qué pestañas entran en `width`: la abierta siempre, después las primeras en orden; si falta lugar se reserva «More».
-fn fit_chips(widths: &[i32], more: i32, gap: i32, width: i32, selected: Option<usize>) -> Vec<bool> {
-    let total: i32 = widths.iter().map(|w| w + gap).sum::<i32>() - gap;
-    if total <= width { return vec![true; widths.len()]; }
-    let mut budget = width - more;
-    let mut show = vec![false; widths.len()];
-    if let Some(index) = selected {
-        show[index] = true;
-        budget -= widths[index] + gap;
-    }
-    for (index, w) in widths.iter().enumerate() {
-        if show[index] { continue; }
-        if w + gap > budget { break; }
-        show[index] = true;
-        budget -= w + gap;
-    }
-    show
+    heading.append(&crate::console::window_buttons());
+    let handle = gtk::WindowHandle::new();
+    handle.set_child(Some(&heading));
+    handle
 }
 
 fn tool_selector(data: &Rc<Data>, content: &gtk::Box, selection: &Selection) -> Option<gtk::Box> {
-    let tools: BTreeSet<String> = data.arsenal.items.iter().flat_map(|item| item.tools.iter().cloned()).collect();
+    let tools: Vec<String> = data.arsenal.items.iter().flat_map(|item| item.tools.iter().cloned()).collect::<BTreeSet<_>>().into_iter().collect();
     if tools.len() < 2 { return None; }
-    let row = horizontal(4);
+    let row = horizontal(8);
     row.add_css_class("tool-selector");
-    let all = gtk::ToggleButton::with_label(&tr("All"));
-    all.set_active(selection.borrow().1.is_none());
-    row.append(&all);
-    let mut group = Some(all.clone());
-    for tool in tools {
-        let button = gtk::ToggleButton::with_label(tool_name(&tool));
-        button.set_group(group.as_ref());
-        group = Some(button.clone());
-        button.set_active(selection.borrow().1.as_deref() == Some(tool.as_str()));
-        let content = content.downgrade();
-        let data = data.clone();
-        let selection = selection.clone();
-        let selected = tool.clone();
-        button.connect_toggled(move |button| {
-            if button.is_active() {
-                selection.borrow_mut().1 = Some(selected.clone());
-                refresh(&content, &data, &selection);
-            }
+    // Which agent's entries the library shows: all, or one.
+    row.append(&single_line(&tr("Model"), "hint"));
+    let names: Vec<String> = std::iter::once(tr("All")).chain(tools.iter().map(|tool| tool_name(tool).to_owned())).collect();
+    let picker = gtk::DropDown::from_strings(&names.iter().map(String::as_str).collect::<Vec<_>>());
+    picker.set_valign(gtk::Align::Center);
+    let current = selection.borrow().tool.as_ref().and_then(|tool| tools.iter().position(|t| t == tool)).map_or(0, |at| at + 1);
+    picker.set_selected(current as u32);
+    row.append(&picker);
+    // The Arsenal is a view of its own, apart from the agents.
+    let arsenal = gtk::ToggleButton::with_label(&tr("Arsenal"));
+    arsenal.add_css_class("arsenal-mode");
+    arsenal.set_valign(gtk::Align::Center);
+    arsenal.set_active(selection.borrow().arsenal);
+    row.append(&arsenal);
+    {
+        let (content, data, selection, arsenal) = (content.downgrade(), data.clone(), selection.clone(), arsenal.downgrade());
+        picker.connect_selected_notify(move |picker| {
+            let at = picker.selected() as usize;
+            let mut view = selection.borrow_mut();
+            view.tool = at.checked_sub(1).and_then(|at| tools.get(at).cloned());
+            view.arsenal = false;
+            drop(view);
+            if let Some(arsenal) = arsenal.upgrade() { arsenal.set_active(false); }
+            refresh(&content, &data, &selection);
         });
-        row.append(&button);
     }
-    let content = content.downgrade();
-    let data = data.clone();
-    let selection = selection.clone();
-    all.connect_toggled(move |button| if button.is_active() {
-        selection.borrow_mut().1 = None;
+    let (content, data, selection) = (content.downgrade(), data.clone(), selection.clone());
+    arsenal.connect_toggled(move |button| {
+        if selection.borrow().arsenal == button.is_active() { return; }
+        selection.borrow_mut().arsenal = button.is_active();
         refresh(&content, &data, &selection);
     });
     Some(row)
@@ -1204,12 +1159,11 @@ fn render(root: &gtk::Box, data: Data) -> gtk::Box {
     clear(root);
     SHOWN.with(|shown| *shown.borrow_mut() = Some(data.shown()));
     let data = Rc::new(data);
-    let first_theme = data.has_order.then(|| data.arsenal.themes.first().map(|theme| theme.name.clone())).flatten();
-    let selection = Rc::new(RefCell::new((first_theme, None)));
-    let content = vertical(4);
+    let selection: Selection = Rc::default();
+    let content = horizontal(24);
     content.add_css_class("content");
-    let header = theme_header(&data, &content, &selection);
-    root.append(&header);
+    content.set_vexpand(true);
+    root.append(&header());
     let actions = horizontal(8);
     actions.add_css_class("arsenal-controls");
     let order_button = button(if data.has_order { t!("Order again") } else { t!("Order my arsenal") }, "action");
@@ -1224,24 +1178,19 @@ fn render(root: &gtk::Box, data: Data) -> gtk::Box {
         }
     });
     if let Some(selector) = tool_selector(&data, &content, &selection) {
-        selector.set_hexpand(true);
         actions.append(&selector);
-    } else {
-        let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        spacer.set_hexpand(true);
-        actions.append(&spacer);
     }
+    actions.append(&library_bar(root, data.library.as_ref()));
     order_button.set_halign(gtk::Align::End);
     actions.append(&order_button);
-    if !data.has_order { actions.append(&label(&tr("Uses your agent."), "hint")); }
+    if !data.has_order { actions.append(&single_line(&tr("Uses your agent."), "hint")); }
     root.append(&actions);
     if let Some(section) = received(root, &data.incoming, &data.device) {
         root.append(&section);
     }
     root.append(&status);
     fill(&content, &data, &selection);
-    root.append(&scroll(&content));
-    root.append(&library_bar(root, data.library.as_ref()));
+    root.append(&content);
     timing("ars:draw", drawn);
     content
 }
@@ -1318,18 +1267,51 @@ pub fn build_sync() -> gtk::Box {
 
 #[cfg(test)]
 mod tests {
-    use super::fit_chips;
+    use super::*;
+
+    fn item(name: &str, package: Option<&str>, tool: &str) -> Item {
+        Item {
+            key: format!("skill/{name}"),
+            kind: "skill".into(),
+            name: name.into(),
+            description: format!("{name} text"),
+            origins: BTreeSet::new(),
+            summary: None,
+            tools: BTreeSet::from([tool.to_owned()]),
+            off: BTreeSet::new(),
+            package: package.map(str::to_owned),
+            uses: Vec::new(),
+        }
+    }
 
     #[test]
-    fn chips_fall_into_more_and_keep_the_selected_one() {
-        let widths = [50, 80, 90, 70];
-        // 50+80+90+70 + 3 espacios de 6 = 308.
-        assert_eq!(fit_chips(&widths, 60, 6, 308, None), vec![true; 4]);
-        // 202 - 60 de «More» = 142: entran 50+6 y 80+6.
-        assert_eq!(fit_chips(&widths, 60, 6, 202, None), vec![true, true, false, false]);
-        // El elegido (índice 3) va siempre, aunque quede fuera por orden.
-        assert_eq!(fit_chips(&widths, 60, 6, 202, Some(3)), vec![true, false, false, true]);
-        // Sin lugar para nada: solo el elegido.
-        assert_eq!(fit_chips(&widths, 60, 6, 50, Some(1)), vec![false, true, false, false]);
+    fn markup_escapes_and_marks_code_and_bold() {
+        assert_eq!(markup("use `a<b>` **now** & 2*3"), "use <tt>a&lt;b&gt;</tt> <b>now</b> &amp; 2*3");
+        assert_eq!(markup("open `x"), "open <tt>x</tt>");
+    }
+
+    #[test]
+    fn plain_drops_the_agent_trigger_and_keeps_text_without_one() {
+        assert_eq!(plain("Audit web accessibility. Use when asked to \"a11y audit\"."), "Audit web accessibility.");
+        assert_eq!(plain("Chuletario por intención. Úsalo cuando el usuario diga X"), "Chuletario por intención.");
+        assert_eq!(plain("Use when asked to fix layout."), "Use when asked to fix layout.");
+        assert_eq!(plain("Tests with pytest"), "Tests with pytest");
+    }
+
+    #[test]
+    fn a_package_is_one_row_in_the_theme_holding_most_of_it_and_the_tool_filters() {
+        let band = |items: Vec<usize>| data::Band { task: None, items };
+        let arsenal = Arsenal {
+            items: vec![item("b", None, "codex"), item("p1", Some("pack"), "claude_code"), item("p2", Some("pack"), "claude_code"), item("p3", Some("pack"), "claude_code"), item("a", None, "claude_code")],
+            themes: vec![
+                data::Theme { name: "UX".into(), bands: vec![band(vec![0, 1, 4])] },
+                data::Theme { name: "Backend".into(), bands: vec![band(vec![2, 3])] },
+            ],
+        };
+        let data = Data { device: String::new(), incoming: Vec::new(), library: None, arsenal, guide: None, order_directory: None, sheets: BTreeMap::new(), cases: Vec::new(), chosen: RefCell::default(), has_order: true };
+        let names = |tool| rows(&data, tool).into_iter().map(|(theme, list)| (theme, list.into_iter().map(|row| row.name).collect::<Vec<_>>())).collect::<Vec<_>>();
+        assert_eq!(names(None), [("Backend".to_owned(), vec!["pack".to_owned()]), ("UX".to_owned(), vec!["a".to_owned(), "b".to_owned()])]);
+        assert_eq!(rows(&data, None)[0].1[0].members, [1, 2, 3]);
+        assert_eq!(names(Some("codex")), [("UX".to_owned(), vec!["b".to_owned()])]);
     }
 }

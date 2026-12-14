@@ -1390,16 +1390,43 @@ impl NativeService {
                 home_pin = Some(("CODEX_HOME", built_dir));
             }
         }
-        if let Some(launch) = &request.arsenal
-            && launch.project_instructions_reviewed
-            && request.agent_id == AgentId::ClaudeCode
-            && let Some(crate::arsenal::role_instructions::Choice::Role { role }) = &launch.launch_instructions
-        {
-            let path = dir.join("ROL.md");
-            store::private_dir(&dir)
-                .and_then(|()| store::write_atomic(&path, role.as_bytes()))
-                .map_err(|_| NativeError::new("store_unavailable"))?;
-            words.extend(["--append-system-prompt-file".to_owned(), path.to_string_lossy().into_owned()]);
+        let role = request
+            .arsenal
+            .as_ref()
+            .filter(|launch| launch.project_instructions_reviewed && request.agent_id == AgentId::ClaudeCode)
+            .and_then(|launch| match &launch.launch_instructions {
+                Some(crate::arsenal::role_instructions::Choice::Role { role }) => Some(role.as_str()),
+                _ => None,
+            });
+        // The owner's choices of which installed tool to use for a task, as they are now: every
+        // launch reads them again, so a new one follows the latest choice.
+        let choices = detected.then(crate::arsenal::cases::instructions_now).flatten();
+        let help = choices.as_ref().map(|_| catalogue::cached_cli_help(&direct));
+        // `-c` would replace instructions the owner's or the project's configuration sets.
+        let codex_owner_sets = agent_id == AgentId::Codex
+            && choices.is_some()
+            && (launch_home_codex::CodexOwner::from_process(&self.inner.home).sets_developer_instructions()
+                || launch_home_codex::config_sets_developer_instructions(&project.join(".codex").join("config.toml")));
+        match added_instructions(
+            agent_id,
+            role,
+            choices.as_deref(),
+            help.as_ref().is_some_and(|help| help.supports_claude_role_file()),
+            help.as_ref().is_some_and(|help| help.option(&["-c", "--config"], None).is_some()) && !codex_owner_sets,
+        ) {
+            Added::Nothing => {}
+            Added::ClaudeFile(text) => {
+                let path = dir.join("ROL.md");
+                let written = store::private_dir(&dir).and_then(|()| store::write_atomic(&path, text.as_bytes()));
+                match written {
+                    Ok(()) => words.extend(["--append-system-prompt-file".to_owned(), path.to_string_lossy().into_owned()]),
+                    // The reviewed role is part of the launch; the owner's choices are not: without
+                    // a role the agent starts without them, as before.
+                    Err(_) if role.is_some() => return Err(NativeError::new("store_unavailable")),
+                    Err(_) => {}
+                }
+            }
+            Added::CodexConfig(word) => words.extend(["-c".to_owned(), word]),
         }
         let codex_rollouts = if agent_id == AgentId::Codex
             && version.as_deref() == Some("codex-cli 0.170.0")
@@ -2457,5 +2484,67 @@ mod tests {
         );
         assert!(!stderr.contains("synthetic-secret-content"));
         assert!(!stderr.contains(root.to_str().unwrap()));
+    }
+}
+
+/// What a launch adds to the agent's own instructions.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Added {
+    Nothing,
+    /// One file for Claude Code: the reviewed role, then the owner's choices.
+    ClaudeFile(String),
+    /// One `-c` word for Codex. Its role goes through its home's instructions file instead.
+    CodexConfig(String),
+}
+
+/// `role` is the reviewed role of a Claude launch; `choices` the owner's tool choices. A CLI that
+/// does not take them gets nothing from them; the role is still kept. Codex gets the choices only
+/// when the owner's configuration sets no instructions of the same key, which this would replace.
+pub(crate) fn added_instructions(
+    agent: AgentId,
+    role: Option<&str>,
+    choices: Option<&str>,
+    claude_file: bool,
+    codex_config: bool,
+) -> Added {
+    match agent {
+        AgentId::ClaudeCode => {
+            let parts: Vec<&str> = role.into_iter().chain(choices.filter(|_| claude_file)).collect();
+            if parts.is_empty() { Added::Nothing } else { Added::ClaudeFile(parts.join("\n\n")) }
+        }
+        AgentId::Codex => match choices.filter(|_| codex_config) {
+            // A JSON string is a valid TOML basic string, which `-c` reads.
+            Some(text) => Added::CodexConfig(format!(
+                "developer_instructions={}",
+                serde_json::to_string(text).unwrap_or_default()
+            )),
+            None => Added::Nothing,
+        },
+        _ => Added::Nothing,
+    }
+}
+
+#[cfg(test)]
+mod added_tests {
+    use super::*;
+
+    #[test]
+    fn role_and_choices_make_one_claude_file_and_nothing_is_added_without_them() {
+        assert_eq!(added_instructions(AgentId::ClaudeCode, None, None, true, true), Added::Nothing);
+        assert_eq!(added_instructions(AgentId::ClaudeCode, Some("R"), Some("C"), true, true), Added::ClaudeFile("R\n\nC".into()));
+        assert_eq!(added_instructions(AgentId::ClaudeCode, None, Some("C"), true, true), Added::ClaudeFile("C".into()));
+        // A CLI without the file option still gets the reviewed role, as before.
+        assert_eq!(added_instructions(AgentId::ClaudeCode, Some("R"), Some("C"), false, true), Added::ClaudeFile("R".into()));
+        assert_eq!(added_instructions(AgentId::ClaudeCode, None, Some("C"), false, true), Added::Nothing);
+    }
+
+    #[test]
+    fn codex_gets_one_quoted_config_word_only_when_it_takes_it() {
+        let text = "# Choices\n- \"a\": `b` $x";
+        let Added::CodexConfig(word) = added_instructions(AgentId::Codex, None, Some(text), false, true) else { panic!() };
+        let table: toml::Table = word.parse().unwrap();
+        assert_eq!(table["developer_instructions"].as_str(), Some(text));
+        assert_eq!(added_instructions(AgentId::Codex, None, Some(text), true, false), Added::Nothing);
+        assert_eq!(added_instructions(AgentId::Codex, None, None, true, true), Added::Nothing);
     }
 }

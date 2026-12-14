@@ -14,6 +14,7 @@ pub enum Icon {
     Settings,
     Folder,
     Keyboard,
+    Sidebar,
 }
 
 fn line(b: &gsk::PathBuilder, pts: &[(f32, f32)], k: f32) {
@@ -69,6 +70,10 @@ fn paths(icon: Icon, k: f32) -> (gsk::Path, Option<gsk::Path>) {
             line(&b, &[(6.0, 14.0), (6.01, 14.0)], k);
             line(&b, &[(9.5, 14.0), (14.5, 14.0)], k);
             line(&b, &[(18.0, 14.0), (18.01, 14.0)], k);
+        }
+        Icon::Sidebar => {
+            rrect(&b, 3.0, 4.5, 18.0, 15.0, 2.5, k);
+            line(&b, &[(9.5, 4.5), (9.5, 19.5)], k);
         }
     }
     (b.to_path(), dots.map(|d| d.to_path()))
