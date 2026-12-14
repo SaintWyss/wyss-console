@@ -17,6 +17,7 @@ ui-tests/hostlost.sh "$R" "$B" "$R/capturas"
 ui-tests/searchtest.sh "$R" "$B" "$R/capturas"
 ui-tests/launchtest.sh "$R" "$B" "$R/capturas"
 ui-tests/slottest.sh "$R" "$B" "$R/capturas"
+ui-tests/arsenaltest.sh "$R" "$B"
 ui-tests/nest-down.sh "$R"
 ```
 

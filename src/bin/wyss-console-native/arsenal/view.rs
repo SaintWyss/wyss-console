@@ -29,8 +29,22 @@ use crate::{
     t,
 };
 
+/// Lo que la pestaña muestra: si vuelve igual, no se dibuja de nuevo.
+#[derive(PartialEq)]
+struct Shown {
+    arsenal: Arsenal,
+    library: Option<(usize, BTreeSet<String>)>,
+    incoming: Vec<Incoming>,
+    has_order: bool,
+    spanish: bool,
+}
+
+thread_local! {
+    static SHOWN: RefCell<Option<Shown>> = const { RefCell::new(None) };
+}
+
 struct Data {
-    sync: Status,
+    device: String,
     incoming: Vec<Incoming>,
     library: Option<Library>,
     arsenal: Arsenal,
@@ -43,14 +57,19 @@ impl Data {
     fn load() -> Self {
         let started = Instant::now();
         let store = arsenal::open_read_only();
-        let library = Library::scan(store.as_ref().ok());
+        // Las tres lecturas de disco van a la vez: son casi todo lo que tarda en abrir.
+        let (library, entries, off) = std::thread::scope(|scope| {
+            let guide = scope.spawn(guide::scan_process);
+            let off = scope.spawn(order::scan_off);
+            let library = Library::scan(store.as_ref().ok());
+            (library, guide.join().ok().flatten(), off.join().unwrap_or_default())
+        });
         // A library not yet at the version that holds received changes holds none.
         let incoming = store
             .as_ref()
             .ok()
             .and_then(|store| sync::incoming(store).ok())
             .unwrap_or_default();
-        let entries = guide::scan_process();
         let environment = Environment::from_process(None);
         let inventory = environment
             .as_ref()
@@ -60,7 +79,6 @@ impl Data {
             });
         let (arsenal_data, order_directory, has_order) = if let Some((guide, _)) = &entries {
             let empty = OrderFile { version: 1, items: BTreeMap::new() };
-            let off = order::scan_off();
             let language = if i18n::lang() == Lang::Es { "es" } else { "en" };
             let base = data::build(guide, &inventory, &guide.sets, &off, &empty, language);
             let directory = arsenal::environment::directory();
@@ -74,16 +92,26 @@ impl Data {
             (Arsenal { items: Vec::new(), themes: Vec::new() }, arsenal::environment::directory(), false)
         };
         let data = Self {
+            device: read_sync().device,
             library,
             guide: entries,
             arsenal: arsenal_data,
             order_directory,
             has_order,
-            sync: read_sync(),
             incoming,
         };
         timing("ars:load", started);
         data
+    }
+
+    fn shown(&self) -> Shown {
+        Shown {
+            arsenal: self.arsenal.clone(),
+            library: self.library.as_ref().map(|library| (library.imported, library.eligible.clone())),
+            incoming: self.incoming.clone(),
+            has_order: self.has_order,
+            spanish: i18n::lang() == Lang::Es,
+        }
     }
 }
 
@@ -756,13 +784,7 @@ fn watch_sync(root: &gtk::Box, stripe: &gtk::Box, mut previous: Status) {
                 .and_then(|stripe| stripe.last_child())
                 .and_downcast::<gtk::Expander>()
                 .is_some_and(|detail| detail.is_expanded());
-            clear(&stripe);
-            if let Some(status) = synchronization(&status) {
-                if let Some(detail) = status.last_child().and_downcast::<gtk::Expander>() {
-                    detail.set_expanded(expanded);
-                }
-                stripe.append(&status);
-            }
+            fill_sync(&stripe, &status, expanded);
             previous = status;
         }
     });
@@ -1178,7 +1200,9 @@ fn tool_selector(data: &Rc<Data>, content: &gtk::Box, selection: &Selection) -> 
 }
 
 fn render(root: &gtk::Box, data: Data) -> gtk::Box {
+    let drawn = Instant::now();
     clear(root);
+    SHOWN.with(|shown| *shown.borrow_mut() = Some(data.shown()));
     let data = Rc::new(data);
     let first_theme = data.has_order.then(|| data.arsenal.themes.first().map(|theme| theme.name.clone())).flatten();
     let selection = Rc::new(RefCell::new((first_theme, None)));
@@ -1211,19 +1235,14 @@ fn render(root: &gtk::Box, data: Data) -> gtk::Box {
     actions.append(&order_button);
     if !data.has_order { actions.append(&label(&tr("Uses your agent."), "hint")); }
     root.append(&actions);
-    let stripe = vertical(0);
-    if let Some(status) = synchronization(&data.sync) {
-        stripe.append(&status);
-    }
-    root.append(&stripe);
-    if let Some(section) = received(root, &data.incoming, &data.sync.device) {
+    if let Some(section) = received(root, &data.incoming, &data.device) {
         root.append(&section);
     }
-    watch_sync(root, &stripe, data.sync.clone());
     root.append(&status);
     fill(&content, &data, &selection);
     root.append(&scroll(&content));
     root.append(&library_bar(root, data.library.as_ref()));
+    timing("ars:draw", drawn);
     content
 }
 
@@ -1249,6 +1268,50 @@ pub fn build() -> gtk::Box {
                 }
             }
         }
+    });
+    root
+}
+
+/// Vuelve a leer el disco por detrás y dibuja de nuevo solo si algo cambió.
+pub fn refresh_page(root: &gtk::Box) {
+    let weak = root.downgrade();
+    glib::spawn_future_local(async move {
+        let Ok(data) = gio::spawn_blocking(Data::load).await else { return };
+        let Some(root) = weak.upgrade() else { return };
+        if SHOWN.with(|shown| shown.borrow().as_ref() != Some(&data.shown())) {
+            render(&root, data);
+        }
+    });
+}
+
+fn fill_sync(stripe: &gtk::Box, status: &Status, expanded: bool) {
+    clear(stripe);
+    let Some(shown) = synchronization(status) else {
+        stripe.append(&label(&tr("Nothing to report."), "hint"));
+        return;
+    };
+    if let Some(detail) = shown.last_child().and_downcast::<gtk::Expander>() {
+        detail.set_expanded(expanded);
+    }
+    stripe.append(&shown);
+}
+
+/// La página de Ajustes con el estado de la sincronización entre computadoras.
+pub fn build_sync() -> gtk::Box {
+    let root = vertical(10);
+    root.add_css_class("arsenal");
+    root.add_css_class("sync-page");
+    root.set_vexpand(true);
+    root.append(&label(&tr("Synchronization"), "settings-title"));
+    let stripe = vertical(0);
+    stripe.append(&label(&tr("Reading…"), "hint"));
+    root.append(&stripe);
+    let (weak_root, weak_stripe) = (root.downgrade(), stripe.downgrade());
+    glib::spawn_future_local(async move {
+        let Ok(status) = gio::spawn_blocking(read_sync).await else { return };
+        let (Some(root), Some(stripe)) = (weak_root.upgrade(), weak_stripe.upgrade()) else { return };
+        fill_sync(&stripe, &status, false);
+        watch_sync(&root, &stripe, status);
     });
     root
 }

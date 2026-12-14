@@ -1828,6 +1828,7 @@ pub fn build(
         }
     });
     settings_sections.add("dialog-password-symbolic", t!("Credentials"), || crate::credentials::build().upcast());
+    settings_sections.add("emblem-synchronizing-symbolic", t!("Synchronization"), || crate::arsenal::build_sync().upcast());
     personal_button.connect_clicked({
         let pages = pages.downgrade();
         let show_screen = show_screen.clone();
@@ -1837,10 +1838,15 @@ pub fn build(
                 && !pages.is_mapped()
             {
                 let started = std::time::Instant::now();
-                let page = crate::arsenal::build();
-                if let Some(previous) = pages.child_by_name("arsenal") { pages.remove(&previous); }
-                pages.add_named(&page, Some("arsenal"));
-                pages.set_visible_child(&page);
+                // La página se arma una vez; al volver se muestra al toque y se actualiza por detrás.
+                if let Some(page) = pages.child_by_name("arsenal").and_downcast::<gtk::Box>() {
+                    crate::arsenal::refresh_page(&page);
+                    pages.set_visible_child(&page);
+                } else {
+                    let page = crate::arsenal::build();
+                    pages.add_named(&page, Some("arsenal"));
+                    pages.set_visible_child(&page);
+                }
                 crate::personalization::timing("ars:open", started);
             }
             show_screen("personalization");
