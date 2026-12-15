@@ -52,7 +52,6 @@
 .arsenal .tool-selector button.arsenal-mode:checked { background: @accent; color: @text_on_accent; }
 .arsenal .cases .case-title { color: @text; font-weight: 600; }
 .arsenal .cases checkbutton.sheet-cell { padding: 9px 16px; }
-.arsenal .list-divider { margin: 18px 10px 6px 10px; }
 .arsenal .cases .case-fold > title { min-height: 40px; }
 .arsenal .cases .case-fold .fold-title { font-size: 1.15em; }
 .arsenal .cases .case-fold > box > .sheet-table, .arsenal .cases .case-fold .sheet-table { margin: 4px 0 14px 0; }

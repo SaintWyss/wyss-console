@@ -32,7 +32,6 @@ pub const ES: &[(&str, &str)] = &[
     ("After a tool fails", "Después de que falla una herramienta"),
     ("After using a tool", "Después de usar una herramienta"),
     ("Agent", "Agente"),
-    ("Agent setup", "Configuración de los agentes"),
     ("Agents", "Agentes"),
     ("All", "Todo"),
     ("Also brings {count} older revision(s).", "También trae {count} revisión(es) anterior(es)."),

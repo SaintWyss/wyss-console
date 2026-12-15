@@ -212,6 +212,8 @@ fn rows(data: &Data, tool: Option<&str>) -> Vec<(String, Vec<Row>)> {
     // A sheet names the entry's group; without one, the order's theme does.
     let mut groups: Vec<(String, Vec<Row>)> = Vec::new();
     let mut place = |theme: &str, mut row: Row| {
+        // The page shows skills only: hooks, servers and agents stay out.
+        if apart(&row.key).is_some() { return; }
         let sheet = sheet_of(data, &row);
         if let Some(sheet) = sheet { row.line = sheet.title.clone(); }
         // Hooks, servers and agents set the agent up: they keep an area of their own, by kind.
@@ -493,14 +495,7 @@ fn fill(content: &gtk::Box, data: &Rc<Data>, selection: &Selection) {
     let current: Rc<RefCell<Option<glib::WeakRef<gtk::Button>>>> = Rc::default();
     let chosen = selection.borrow().item.clone();
     let mut found = false;
-    let mut divided = false;
     for (theme_index, (theme, theme_rows)) in themes.iter().enumerate() {
-        if !divided && theme_rows.first().is_some_and(|row| apart(&row.key).is_some()) {
-            divided = true;
-            let divider = single_line(&tr("Agent setup"), "sidebar-title");
-            divider.add_css_class("list-divider");
-            list.append(&divider);
-        }
         let head = horizontal(8);
         head.append(&single_line(theme, "fold-title"));
         head.append(&single_line(&theme_rows.len().to_string(), "hint"));
