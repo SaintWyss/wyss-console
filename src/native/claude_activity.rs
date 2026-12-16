@@ -35,6 +35,16 @@ fn session_id(dir: &Path) -> Option<Uuid> {
     dir.file_name()?.to_str()?.parse().ok()
 }
 
+/// Holds the conversation Claude is on once `/clear` or `/resume` left the launch id behind.
+const CURRENT: &str = "conversation";
+
+fn current(dir: &Path) -> Option<Uuid> {
+    match store::read_bounded(&dir.join(CURRENT), 64) {
+        Some(bytes) => std::str::from_utf8(&bytes).ok()?.parse().ok(),
+        None => session_id(dir),
+    }
+}
+
 /// One word for sh or fish. fish reads backslash escapes inside single quotes and sh does not,
 /// so quotes and backslashes are written outside them.
 fn word(text: &str) -> String {
@@ -152,6 +162,7 @@ fn compose(mut overlay: Value, status: Option<Value>, events: &str) -> Option<Va
         .or_insert_with(|| json!({}))
         .as_object_mut()?;
     for (event, matcher) in [
+        ("SessionStart", ""),
         ("UserPromptSubmit", ""),
         ("Stop", ""),
         ("StopFailure", ""),
@@ -210,6 +221,7 @@ pub(super) fn prepare(
         return None;
     }
     let session_id = session_id(dir)?;
+    let _ = fs::remove_file(dir.join(CURRENT));
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let owned = owner_status(config, cwd, home.as_deref());
     let position = original.iter().position(|arg| arg == "--settings");
@@ -250,6 +262,17 @@ struct HookInput {
     hook_event_name: String,
     notification_type: Option<String>,
     tool_name: Option<String>,
+    source: Option<String>,
+}
+
+/// The conversation the terminal just moved to.
+/// ponytail: `fork` is ignored because `/fork` reports it for a background copy that must not take
+/// the bar; `/branch` reports it too, so a branched conversation stays unread.
+fn moved(raw: &[u8]) -> Option<Uuid> {
+    let data: HookInput = serde_json::from_slice(raw).ok()?;
+    (data.hook_event_name == "SessionStart"
+        && matches!(data.source.as_deref(), Some("startup" | "resume" | "clear" | "compact")))
+    .then(|| data.session_id.parse().ok())?
 }
 
 fn hook(raw: &[u8], id: Uuid) -> Option<String> {
@@ -325,7 +348,7 @@ pub fn receive(args: &[OsString], stdin: impl Read) {
     if !private(dir) {
         return;
     }
-    let Some(id) = session_id(dir) else { return };
+    let Some(id) = current(dir) else { return };
     let mut data = Vec::new();
     if stdin.take(MAX_INPUT + 1).read_to_end(&mut data).is_err() || data.len() as u64 > MAX_INPUT {
         return;
@@ -339,7 +362,15 @@ pub fn receive(args: &[OsString], stdin: impl Read) {
             }
         }
         Some("events") => {
-            if let Some(event) = hook(&data, id) {
+            if let Some(next) = moved(&data) {
+                if next != id
+                    && store::write_atomic(&dir.join(CURRENT), next.to_string().as_bytes()).is_ok()
+                    && let Ok(bytes) = serde_json::to_vec(&usage::Reading::default())
+                {
+                    // The old conversation's context is not this one's.
+                    let _ = store::write_atomic(&dir.join("usage.json"), &bytes);
+                }
+            } else if let Some(event) = hook(&data, id) {
                 write_turn(dir, &event);
             }
         }
@@ -379,6 +410,7 @@ mod tests {
         let user = r#"{"statusLine":{"type":"command","command":"printf 'BADGE '; cat","padding":1}}"#;
         let (overlay, root) = launch_overlay(user, None);
         assert_eq!(overlay["statusLine"]["padding"], 1);
+        assert!(overlay["hooks"]["SessionStart"].is_array());
         let line = overlay["statusLine"]["command"].as_str().expect("a status line");
         let input = root.join("input");
         std::fs::write(&input, "{\"a\": \"b\\\\c\"}").unwrap();
@@ -463,5 +495,39 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn a_cleared_or_resumed_conversation_is_still_read() {
+        let root = Path::new("/dev/shm").join(format!("wyss-clear-{}", Uuid::new_v4().simple()));
+        let launched = Uuid::new_v4();
+        let dir = root.join(launched.simple().to_string());
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+        let send = |channel: &str, data: Value| {
+            receive(&[dir.clone().into(), channel.into()], data.to_string().as_bytes())
+        };
+        let start = |id: Uuid, source: &str| json!({"session_id":id.to_string(),"hook_event_name":"SessionStart","source":source});
+        let used = |id: Uuid, percent: u8| json!({"session_id":id.to_string(),"context_window":{"used_percentage":percent}});
+        let context = || {
+            let bytes = std::fs::read(dir.join("usage.json")).unwrap();
+            serde_json::from_slice::<Value>(&bytes).unwrap()["context"].as_f64()
+        };
+        send("usage", used(launched, 40));
+        assert_eq!(context(), Some(40.0));
+        for source in ["startup", "clear", "resume"] {
+            let next = Uuid::new_v4();
+            send("events", start(next, source));
+            assert_eq!(context(), None, "{source}: the old conversation's context is gone");
+            send("usage", used(next, 7));
+            assert_eq!(context(), Some(7.0), "{source}");
+            send("events", json!({"session_id":next.to_string(),"hook_event_name":"UserPromptSubmit"}));
+            assert!(turn(&dir).is_some(), "{source}");
+            // A background fork does not take the bar.
+            send("events", start(Uuid::new_v4(), "fork"));
+            send("usage", used(next, 9));
+            assert_eq!(context(), Some(9.0), "{source}");
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

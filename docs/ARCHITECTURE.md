@@ -69,7 +69,9 @@ una terminal sin agente, toma la última de cada proveedor. Los nombres salen de
   elemento. El armado pertenece a la ventana y al reiniciar empieza pausado. Los prompts de
   sesiones detenidas con elementos se pueden revisar en «Colas guardadas». Un fallo de escritura
   deja el primer elemento retenido para revisión.
-- En Claude, el overlay añade observadores a los hooks existentes. Wyss registra un ID de turno
+- En Claude, el overlay añade observadores a los hooks existentes. Con `SessionStart` sigue la conversación
+  cuando cambia de id (arranque, `/resume`, `/clear`) para no descartar contexto, uso ni turnos; las
+  ramas (`fork`) no se siguen. Wyss registra un ID de turno
   local con `UserPromptSubmit`, observa `Stop` y exige después `Notification: idle_prompt` para el
   mismo ID. La notificación llega alrededor de un minuto después de terminar y puede faltar. Una
   solicitud de permiso, pregunta, interrupción, señal vencida, ausencia de modo de pegado o entrada
