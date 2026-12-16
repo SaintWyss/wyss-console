@@ -1993,7 +1993,9 @@ fn agent_tab(
         "skills" => {
             let (claude, codex) = &catalog.inventory;
             let agent = draft.borrow().agent.clone();
-            let plugins = Rc::new(model::plugin_details(&agent, claude, codex).to_vec());
+            // Only these two agents load plugins.
+            let known = matches!(agent.as_str(), CLAUDE | CODEX);
+            let plugins = Rc::new(if known { model::plugin_details(&agent, claude, codex).to_vec() } else { Vec::new() });
             // Only Claude Code plugins read a level from the session.
             let modes = Rc::new(if agent == CLAUDE { claude.plugin_modes.clone() } else { Default::default() });
             skills(parent, draft, data.unwrap(), plugins, modes);
@@ -2617,6 +2619,14 @@ fn package_row(
     } else {
         trf("Package · {count} inside", &[("count", &plugin.skills.len().to_string())])
     };
+    for (count, what) in [(plugin.agents, tr(t!("Agents"))), (plugin.commands, tr(t!("Commands")))] {
+        if count > 0 {
+            hint.push_str(&format!(" · {count} {what}"));
+        }
+    }
+    if plugin.mcp {
+        hint.push_str(" · MCP");
+    }
     if plugin.hook_events > 0 {
         hint.push_str(&format!(" · ⚠ {}", tr(t!("Hooks"))));
     }
