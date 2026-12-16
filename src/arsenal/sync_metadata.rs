@@ -1,9 +1,25 @@
-//! The two display files use a separate journal so an older console can still
+//! Display and settings files use a separate journal so an older console can still
 //! acknowledge every capability, preset and selection record it understands.
 use super::*;
 use crate::native::store::write_atomic;
 
-pub(super) const FILES: [&str; 2] = [super::super::sheet::FILE, super::super::order::FILE];
+pub(super) const FILES: [&str; 11] = [
+    super::super::sheet::FILE,
+    super::super::order::FILE,
+    // The owner's settings. A file is one unit: edits of the same file on two computers before
+    // either saw the other keep one and back up the other.
+    // ponytail: whole-file versions; merge by key if those backups ever matter.
+    "environment.json",
+    "environment-codex.json",
+    "project-instructions.json",
+    "role-instructions.json",
+    "roles.json",
+    "groups.json",
+    "arsenal-cases.json",
+    "arsenal-choices.json",
+    "arsenal-themes.json",
+];
+const MAX_SETTINGS_BYTES: u64 = 2 * 1024 * 1024;
 const BACKUPS: &str = ".arsenal-sync-backups";
 pub(super) const STALE: &str = "local metadata changed; review the received version again";
 const COPY: &str = "conflict_copy";
@@ -12,7 +28,7 @@ fn max_bytes(name: &str) -> Option<u64> {
     match name {
         super::super::sheet::FILE => Some(super::super::sheet::MAX_BYTES),
         super::super::order::FILE => Some(super::super::order::MAX_BYTES),
-        _ => None,
+        _ => FILES.contains(&name).then_some(MAX_SETTINGS_BYTES),
     }
 }
 
@@ -63,7 +79,12 @@ fn valid(name: &str, bytes: &[u8]) -> Result<(), &'static str> {
     let valid_schema = match name {
         super::super::sheet::FILE => super::super::sheet::valid_file(bytes),
         super::super::order::FILE => super::super::order::valid_file(bytes),
-        _ => false,
+        // Each reader validates its own shape and ignores what it cannot read.
+        _ => {
+            FILES.contains(&name)
+                && serde_json::from_slice::<serde_json::Value>(bytes)
+                    .is_ok_and(|value| value.is_object() || value.is_array())
+        }
     };
     if !valid_schema {
         return Err("invalid metadata file");
@@ -82,8 +103,18 @@ fn valid(name: &str, bytes: &[u8]) -> Result<(), &'static str> {
         strings.push('\n');
         rest = &rest[start + token.byte_offset()..];
     }
+    // A real token, URL password, private key or assigned secret blocks. Two shapes in ordinary
+    // documentation do not: a long path that only looks like a token, and `--password=<value>`.
+    let named = strings
+        .lines()
+        .filter(|line| !line.contains("=<"))
+        .collect::<Vec<_>>()
+        .join("\n");
     if crate::agentconfig::catalogue::credential_text(&strings)
-        || crate::agentconfig::redact::text(&strings).may_hold_secret()
+        || crate::agentconfig::redact::text(&named)
+            .found
+            .iter()
+            .any(|class| *class != crate::agentconfig::redact::SecretClass::TokenShape)
     {
         return Err("metadata may hold a credential");
     }

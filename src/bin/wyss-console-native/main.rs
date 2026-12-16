@@ -98,6 +98,7 @@ fn main() -> glib::ExitCode {
         build(app, console::Config { host: h, request, cwd }, service.clone(), snapshot.clone());
         0.into()
     });
+    app.connect_startup(|_| arsenal::start_sync());
     app.run()
 }
 

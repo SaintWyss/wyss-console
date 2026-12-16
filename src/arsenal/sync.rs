@@ -1144,6 +1144,26 @@ pub fn decide(
     Ok(result)
 }
 
+/// Reconciles and applies everything that arrived, without asking: the folder is shared only
+/// between the owner's own computers. What fails validation is still refused, and a version that
+/// cannot be applied stays held for a later run.
+pub fn settle(store: &mut Store, paths: &Paths, host: &str) -> Result<Status, String> {
+    let mut status = reconcile(store, paths, host)?;
+    // Applying one version can reveal the next; bounded so a failing one cannot spin.
+    for _ in 0..4 {
+        let offers = incoming(store)?;
+        if offers.is_empty() {
+            break;
+        }
+        for offer in &offers {
+            // An offer replaced by an earlier one in this pass comes back in the next.
+            let _ = decide(store, paths, host, offer, true);
+        }
+        status = reconcile(store, paths, host)?;
+    }
+    Ok(status)
+}
+
 /// Ends each conflict: the chosen head stays, every other head is kept (as an older revision of a
 /// capability, as a copy of a preset or selection), and a merge record makes one head again.
 #[allow(clippy::too_many_arguments)]

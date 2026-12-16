@@ -138,7 +138,7 @@ pub fn synchronize() -> Option<SyncUpdate> {
 fn synchronize_at(paths: &arsenal::sync::Paths) -> Option<SyncUpdate> {
     let (mut store, _) = arsenal::open().ok()?;
     let host = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
-    let status = arsenal::sync::reconcile(&mut store, paths, host.trim()).ok()?;
+    let status = arsenal::sync::settle(&mut store, paths, host.trim()).ok()?;
     Some(SyncUpdate {
         generation: status.generation,
         incoming: arsenal::sync::incoming(&store).ok()?,

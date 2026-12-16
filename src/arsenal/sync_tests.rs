@@ -3707,3 +3707,39 @@ fn accepting_concurrent_metadata_on_both_computers_chooses_one_active_file() {
         assert_eq!(&fs::read(previous.path()).unwrap(), loser);
     }
 }
+
+#[test]
+fn settle_applies_settings_and_refuses_a_credential_without_asking() {
+    let dir = shared();
+    let mut first = metadata_machine(&dir, "fixture-a");
+    let mut second = metadata_machine(&dir, "fixture-b");
+    let settle = |m: &mut Machine| settle(&mut m.store, &m.paths, m.host).unwrap();
+    let chosen = br#"{"version":1,"chosen":{}}"#;
+    fs::write(metadata_file(&first, "arsenal-choices.json"), chosen).unwrap();
+    let leaked = format!(r#"{{"token":"ghp_{}"}}"#, "a1B2".repeat(9));
+    fs::write(metadata_file(&first, "groups.json"), leaked).unwrap();
+    settle(&mut first);
+    settle(&mut second);
+    assert_eq!(fs::read(metadata_file(&second, "arsenal-choices.json")).unwrap(), chosen);
+    assert!(!metadata_file(&second, "groups.json").exists());
+    assert!(incoming(&second.store).unwrap().is_empty());
+
+    fs::remove_file(metadata_file(&second, "arsenal-choices.json")).unwrap();
+    settle(&mut second);
+    settle(&mut first);
+    assert!(!metadata_file(&first, "arsenal-choices.json").exists());
+}
+
+#[test]
+fn metadata_accepts_documentation_that_only_looks_like_a_secret() {
+    let dir = shared();
+    let mut first = metadata_machine(&dir, "fixture-a");
+    let doc = "~/.claude/skills/synced/27910e81-d974-4786-abc8-6adf8ebd9605_1fc5ce21-2127-4e35-8b8f-ce645b690680/docs";
+    fs::write(metadata_file(&first, ORDER_FILE), order_file(doc)).unwrap();
+    fs::write(
+        metadata_file(&first, "arsenal-cases.json"),
+        br#"{"command":"qpdf --password=<value> --decrypt in.pdf out.pdf"}"#,
+    )
+    .unwrap();
+    assert_eq!(first.sync().published, 2);
+}
