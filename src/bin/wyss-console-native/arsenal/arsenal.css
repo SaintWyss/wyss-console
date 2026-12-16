@@ -57,3 +57,4 @@
 .arsenal .cases .case-fold > box > .sheet-table, .arsenal .cases .case-fold .sheet-table { margin: 4px 0 14px 0; }
 .arsenal .cases .case-alt { background: alpha(@text, 0.035); }
 .arsenal .cases .case-start { border-top: 2px solid alpha(@text, 0.2); }
+.arsenal .area-content { padding: 0 0 6px 18px; }

@@ -17,6 +17,7 @@ pub mod roles;
 pub mod store;
 pub mod sync;
 pub mod terminal;
+pub mod tree;
 
 use std::fs::{self, OpenOptions};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};

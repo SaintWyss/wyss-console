@@ -15,6 +15,7 @@ use wyss_console::{
         cases::{self, Case, Chosen},
         order::{self, ClaudeRunner, Failure as OrderFailure},
         store::Incoming,
+        tree,
         sync::{self, Status},
     },
 };
@@ -198,7 +199,7 @@ struct Row {
     members: Vec<usize>,
 }
 
-/// Themes with their rows. A package goes once, in the theme where most of its entries are.
+/// Groups in tree order with their rows. A package goes once, where most of its entries are.
 fn rows(data: &Data, tool: Option<&str>) -> Vec<(String, Vec<Row>)> {
     let items = &data.arsenal.items;
     let mut votes: BTreeMap<&str, BTreeMap<&str, usize>> = BTreeMap::new();
@@ -212,21 +213,14 @@ fn rows(data: &Data, tool: Option<&str>) -> Vec<(String, Vec<Row>)> {
         }
     }
     let home = |package: &str| votes.get(package).and_then(|count| count.iter().max_by_key(|(_, n)| **n)).map(|(theme, _)| *theme);
-    // A sheet names the entry's group; without one, the order's theme does.
     let mut groups: Vec<(String, Vec<Row>)> = Vec::new();
     let mut place = |theme: &str, mut row: Row| {
         // The page shows skills only: hooks, servers and agents stay out.
-        if apart(&row.key).is_some() { return; }
-        let sheet = sheet_of(data, &row);
-        if let Some(sheet) = sheet { row.line = sheet.title.clone(); }
-        // Hooks, servers and agents set the agent up: they keep an area of their own, by kind.
-        let group = match apart(&row.key) {
-            Some(kind) => tr(kind),
-            None => sheet.map_or_else(|| theme_label(theme), |sheet| sheet.group.clone()),
-        };
-        match groups.iter_mut().find(|(name, _)| *name == group) {
+        if !matches!(row.key.split_once('/'), Some(("skill" | "package", _))) { return; }
+        if let Some(sheet) = sheet_of(data, &row) { row.line = sheet.title.clone(); }
+        match groups.iter_mut().find(|(name, _)| name == theme) {
             Some((_, list)) => list.push(row),
-            None => groups.push((group, vec![row])),
+            None => groups.push((theme.to_owned(), vec![row])),
         }
     };
     for theme in &data.arsenal.themes {
@@ -240,37 +234,59 @@ fn rows(data: &Data, tool: Option<&str>) -> Vec<(String, Vec<Row>)> {
         }
     }
     for (_, list) in &mut groups { list.sort_by_key(|row| row.name.to_lowercase()); }
-    // Alphabetical, with the entries no order placed yet after, and what sets the agent up last.
-    let unsorted = theme_label("Unsorted");
-    groups.sort_by_key(|(name, list)| (list.first().and_then(|row| apart(&row.key)).is_some(), *name == unsorted, name.to_lowercase()));
+    groups.sort_by_key(|(id, _)| tree::rank(id).unwrap_or(usize::MAX));
     groups
 }
 
-/// The area of an entry that sets the agent up rather than being a skill: `None` for a skill.
-fn apart(key: &str) -> Option<&'static str> {
-    match key.split_once('/').map_or(key, |(kind, _)| kind) {
-        "skill" | "package" => None,
-        "hook" => Some(t!("Hooks")),
-        "mcp" => Some(t!("MCP servers")),
-        "agent" => Some(t!("Agents")),
-        _ => Some(t!("Other")),
-    }
+/// A tree name in the interface language.
+fn named(en: &str, es: &str) -> String {
+    if i18n::lang() == Lang::Es { es.to_owned() } else { en.to_owned() }
 }
 
-/// A theme's name in the interface language. The order file keeps the English key.
-fn theme_label(name: &str) -> String {
-    let key = match name {
-        "Security" => t!("Security"),
-        "Study" => t!("Study"),
-        "Decision" => t!("Decision"),
-        "AI" => t!("AI"),
-        "System" => t!("System"),
-        "Automation" => t!("Automation"),
-        "Content" => t!("Content"),
-        "Unsorted" => t!("Unsorted"),
-        _ => return name.to_owned(),
-    };
-    tr(key)
+fn group_label(id: &str) -> String {
+    tree::find(id).map_or_else(|| tr(t!("Unsorted")), |(_, group)| named(group.en, group.es))
+}
+
+/// Where an area starts in a list of group ids in tree order: its key, its name and its groups.
+fn areas<T>(groups: &[(String, T)]) -> Vec<(String, String, Vec<usize>)> {
+    let mut areas: Vec<(String, String, Vec<usize>)> = Vec::new();
+    for (index, (id, _)) in groups.iter().enumerate() {
+        let (key, name) = match tree::find(id) {
+            Some((area, _)) => (format!("area/{area}"), named(tree::TREE[area].en, tree::TREE[area].es)),
+            None => (format!("area/{id}"), group_label(id)),
+        };
+        match areas.last_mut().filter(|last| last.0 == key) {
+            Some(last) => last.2.push(index),
+            None => areas.push((key, name, vec![index])),
+        }
+    }
+    areas
+}
+
+/// One foldable heading with its count; it stays open or closed across redraws.
+fn fold(name: &str, count: usize, key: String, selection: &Selection) -> gtk::Expander {
+    let head = horizontal(8);
+    head.append(&single_line(name, "fold-title"));
+    head.append(&single_line(&count.to_string(), "hint"));
+    let fold = gtk::Expander::builder().label_widget(&head).expanded(selection.borrow().open.contains(&key)).build();
+    fold.add_css_class("theme-fold");
+    let selected = selection.clone();
+    fold.connect_expanded_notify(move |fold| {
+        let mut view = selected.borrow_mut();
+        if fold.is_expanded() { view.open.insert(key.clone()); } else { view.open.remove(&key); }
+    });
+    fold
+}
+
+/// The group of a use case: where most of its options are placed; a tie goes to the earlier group.
+fn case_group(case: &Case, placed: &BTreeMap<&str, &str>) -> String {
+    let mut votes: BTreeMap<usize, (usize, &str)> = BTreeMap::new();
+    for option in &case.options {
+        if let Some(id) = placed.get(option.key.as_str()) && let Some(rank) = tree::rank(id) {
+            votes.entry(rank).or_insert((0, id)).0 += 1;
+        }
+    }
+    votes.into_iter().max_by_key(|(rank, (count, _))| (*count, usize::MAX - rank)).map_or_else(|| tree::UNSORTED.to_owned(), |(_, (_, id))| id.to_owned())
 }
 
 fn chip(text: &str) -> gtk::Label {
@@ -356,22 +372,29 @@ fn use_cases(data: &Rc<Data>, selection: &Selection) -> gtk::ScrolledWindow {
         empty.set_vexpand(true);
         page.append(&empty);
     }
-    let groups: BTreeSet<&str> = data.cases.iter().map(|case| case.group.as_str()).collect();
-    for group in groups {
-        // Each group starts folded: the whole list open is too long to read.
-        let head = horizontal(8);
-        head.append(&single_line(group, "fold-title"));
-        let count = data.cases.iter().filter(|case| case.group == group).count();
-        head.append(&single_line(&count.to_string(), "hint"));
-        let key = format!("arsenal/{group}");
-        let fold = gtk::Expander::builder().label_widget(&head).expanded(selection.borrow().open.contains(&key)).build();
-        fold.add_css_class("theme-fold");
+    let placed: BTreeMap<&str, &str> = data.arsenal.themes.iter()
+        .flat_map(|theme| theme.bands.iter().flat_map(|band| &band.items).map(|&index| (data.arsenal.items[index].key.as_str(), theme.name.as_str())))
+        .collect();
+    let mut groups: Vec<(String, Vec<&Case>)> = Vec::new();
+    for case in &data.cases {
+        let id = case_group(case, &placed);
+        match groups.iter_mut().find(|(name, _)| *name == id) {
+            Some((_, list)) => list.push(case),
+            None => groups.push((id, vec![case])),
+        }
+    }
+    groups.sort_by_key(|(id, _)| tree::rank(id).unwrap_or(usize::MAX));
+    // Everything starts folded: the whole list open is too long to read.
+    for (area_key, area_name, inside_area) in areas(&groups) {
+    let count = inside_area.iter().map(|&index| groups[index].1.len()).sum();
+    let area = fold(&area_name, count, format!("arsenal/{area_key}"), selection);
+    area.add_css_class("case-fold");
+    let area_box = vertical(0);
+    area_box.add_css_class("area-content");
+    for &group_index in &inside_area {
+        let (id, cases_here) = &groups[group_index];
+        let fold = fold(&group_label(id), cases_here.len(), format!("arsenal/group/{id}"), selection);
         fold.add_css_class("case-fold");
-        let selected = selection.clone();
-        fold.connect_expanded_notify(move |fold| {
-            let mut view = selected.borrow_mut();
-            if fold.is_expanded() { view.open.insert(key.clone()); } else { view.open.remove(&key); }
-        });
         let grid = gtk::Grid::new();
         grid.add_css_class("sheet-table");
         grid.set_overflow(gtk::Overflow::Hidden);
@@ -383,7 +406,7 @@ fn use_cases(data: &Rc<Data>, selection: &Selection) -> gtk::ScrolledWindow {
         let mut line = 1;
         // Each case reads as one block: its rows share a shade, alternating, and a firmer line
         // opens it.
-        for (number, case) in data.cases.iter().filter(|case| case.group == group).enumerate() {
+        for (number, &case) in cases_here.iter().enumerate() {
             let shade = |cell: &gtk::Widget, first: bool| {
                 if number % 2 == 1 { cell.add_css_class("case-alt"); }
                 if first && number > 0 { cell.add_css_class("case-start"); }
@@ -427,7 +450,10 @@ fn use_cases(data: &Rc<Data>, selection: &Selection) -> gtk::ScrolledWindow {
             line += case.options.len() as i32;
         }
         fold.set_child(Some(&grid));
-        page.append(&fold);
+        area_box.append(&fold);
+    }
+    area.set_child(Some(&area_box));
+    page.append(&area);
     }
     gtk::ScrolledWindow::builder().child(&page).hscrollbar_policy(gtk::PolicyType::Never).vscrollbar_policy(gtk::PolicyType::External).hexpand(true).vexpand(true).build()
 }
@@ -498,17 +524,14 @@ fn fill(content: &gtk::Box, data: &Rc<Data>, selection: &Selection) {
     let current: Rc<RefCell<Option<glib::WeakRef<gtk::Button>>>> = Rc::default();
     let chosen = selection.borrow().item.clone();
     let mut found = false;
-    for (theme_index, (theme, theme_rows)) in themes.iter().enumerate() {
-        let head = horizontal(8);
-        head.append(&single_line(theme, "fold-title"));
-        head.append(&single_line(&theme_rows.len().to_string(), "hint"));
-        let fold = gtk::Expander::builder().label_widget(&head).expanded(selection.borrow().open.contains(theme)).build();
-        fold.add_css_class("theme-fold");
-        let (selected, name) = (selection.clone(), theme.clone());
-        fold.connect_expanded_notify(move |fold| {
-            let mut view = selected.borrow_mut();
-            if fold.is_expanded() { view.open.insert(name.clone()); } else { view.open.remove(&name); }
-        });
+    for (area_key, area_name, inside_area) in areas(&themes) {
+    let count = inside_area.iter().map(|&index| themes[index].1.len()).sum();
+    let area = fold(&area_name, count, area_key, selection);
+    let area_box = vertical(0);
+    area_box.add_css_class("area-content");
+    for &theme_index in &inside_area {
+        let (theme, theme_rows) = &themes[theme_index];
+        let fold = fold(&group_label(theme), theme_rows.len(), format!("group/{theme}"), selection);
         let inside = vertical(0);
         inside.add_css_class("fold-content");
         for (row_index, row) in theme_rows.iter().enumerate() {
@@ -522,7 +545,7 @@ fn fill(content: &gtk::Box, data: &Rc<Data>, selection: &Selection) {
                 found = true;
                 entry.add_css_class("current");
                 *current.borrow_mut() = Some(entry.downgrade());
-                detail(&card, data, theme, row);
+                detail(&card, data, &group_label(theme), row);
             }
             let (data, themes, selected, current, card) = (data.clone(), themes.clone(), selection.clone(), current.clone(), card.downgrade());
             entry.connect_clicked(move |entry| {
@@ -532,12 +555,15 @@ fn fill(content: &gtk::Box, data: &Rc<Data>, selection: &Selection) {
                 if let Some(previous) = current.borrow().as_ref().and_then(glib::WeakRef::upgrade) { previous.remove_css_class("current"); }
                 entry.add_css_class("current");
                 *current.borrow_mut() = Some(entry.downgrade());
-                if let Some(card) = card.upgrade() { detail(&card, &data, theme, row); }
+                if let Some(card) = card.upgrade() { detail(&card, &data, &group_label(theme), row); }
             });
             inside.append(&entry);
         }
         fold.set_child(Some(&inside));
-        list.append(&fold);
+        area_box.append(&fold);
+    }
+    area.set_child(Some(&area_box));
+    list.append(&area);
     }
     if !found {
         let empty = label(&tr("Choose an entry from the list."), "detail-empty");
@@ -1291,7 +1317,7 @@ fn render(root: &gtk::Box, data: Data) -> gtk::Box {
     root.append(&header());
     let actions = horizontal(8);
     actions.add_css_class("arsenal-controls");
-    let order_button = button(if data.has_order { t!("Order again") } else { t!("Order my arsenal") }, "action");
+    let order_button = button(if data.has_order { t!("Order new entries") } else { t!("Order my arsenal") }, "action");
     let status = horizontal(8);
     let root_weak = root.downgrade();
     let data_for_order = data.clone();
@@ -1307,6 +1333,10 @@ fn render(root: &gtk::Box, data: Data) -> gtk::Box {
     }
     actions.append(&library_bar(root, data.library.as_ref()));
     order_button.set_halign(gtk::Align::End);
+    // Placed entries stay where they are: without new ones there is nothing to order.
+    let pending = data.arsenal.themes.iter().any(|theme| theme.name == tree::UNSORTED
+        && theme.bands.iter().flat_map(|band| &band.items).any(|&index| data.arsenal.items[index].kind == "skill"));
+    order_button.set_visible(pending);
     actions.append(&order_button);
     if !data.has_order { actions.append(&single_line(&tr("Uses your agent."), "hint")); }
     root.append(&actions);
@@ -1435,14 +1465,24 @@ mod tests {
         let arsenal = Arsenal {
             items: vec![item("b", None, "codex"), item("p1", Some("pack"), "claude_code"), item("p2", Some("pack"), "claude_code"), item("p3", Some("pack"), "claude_code"), item("a", None, "claude_code")],
             themes: vec![
-                data::Theme { name: "UX".into(), bands: vec![band(vec![0, 1, 4])] },
-                data::Theme { name: "Backend".into(), bands: vec![band(vec![2, 3])] },
+                data::Theme { name: "git".into(), bands: vec![band(vec![0, 1, 4])] },
+                data::Theme { name: "frontend".into(), bands: vec![band(vec![2, 3])] },
             ],
         };
         let data = Data { device: String::new(), sync_generation: 0, incoming: Vec::new(), library: None, arsenal, guide: None, order_directory: None, sheets: BTreeMap::new(), cases: Vec::new(), chosen: RefCell::default(), has_order: true };
         let names = |tool| rows(&data, tool).into_iter().map(|(theme, list)| (theme, list.into_iter().map(|row| row.name).collect::<Vec<_>>())).collect::<Vec<_>>();
-        assert_eq!(names(None), [("Backend".to_owned(), vec!["pack".to_owned()]), ("UX".to_owned(), vec!["a".to_owned(), "b".to_owned()])]);
+        assert_eq!(names(None), [("frontend".to_owned(), vec!["pack".to_owned()]), ("git".to_owned(), vec!["a".to_owned(), "b".to_owned()])]);
         assert_eq!(rows(&data, None)[0].1[0].members, [1, 2, 3]);
-        assert_eq!(names(Some("codex")), [("UX".to_owned(), vec!["b".to_owned()])]);
+        assert_eq!(names(Some("codex")), [("git".to_owned(), vec!["b".to_owned()])]);
+    }
+
+    #[test]
+    fn a_use_case_goes_where_most_of_its_options_are() {
+        let option = |key: &str| cases::Choice { key: key.into(), command: "x".into(), delivers: "y".into() };
+        let case = |keys: &[&str]| Case { id: "c".into(), group: "UX".into(), title: "t".into(), options: keys.iter().map(|key| option(key)).collect() };
+        let placed = BTreeMap::from([("skill/a", "git"), ("skill/b", "testing"), ("skill/c", "testing")]);
+        assert_eq!(case_group(&case(&["skill/a", "skill/b", "skill/c"]), &placed), "testing");
+        assert_eq!(case_group(&case(&["skill/a", "skill/b"]), &placed), "testing");
+        assert_eq!(case_group(&case(&["skill/missing"]), &placed), "Unsorted");
     }
 }

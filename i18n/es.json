@@ -675,7 +675,7 @@
     "Changes launch settings": "Cambia una configuración de lanzamiento",
     "Unsorted": "Sin ordenar",
     "Order my arsenal": "Ordenar mi arsenal",
-    "Order again": "Ordenar de nuevo",
+    "Order new entries": "Ordenar las nuevas",
     "Uses your agent.": "Usa tu agente.",
     "Ordering your arsenal…": "Ordenando tu Arsenal…",
     "Ordering was cancelled.": "Se canceló el ordenamiento.",
@@ -695,11 +695,6 @@
     "Choose an entry from the list.": "Elegí una entrada de la lista.",
     "Groups": "Grupos",
     "Show the list": "Mostrar la lista",
-    "Study": "Estudio",
-    "Decision": "Decisiones",
-    "AI": "IA",
-    "Automation": "Automatización",
-    "Content": "Contenido",
     "No sheet yet": "Sin receta",
     "No use cases yet.": "Todavía no hay casos de uso.",
     "Use case": "Caso de uso",
@@ -708,7 +703,6 @@
     "Delivers": "Entrega",
     "Use": "Usar",
     "Use {name} for this": "Usar {name} para esto",
-    "MCP servers": "Servidores MCP",
     "Model": "Modelo"
   }
 }

@@ -3,15 +3,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use super::tree;
 use crate::agentconfig::{
     Inventory,
     guide::{Guide, GuideEntry, GuideSet},
 };
-
-pub const THEMES: [&str; 10] = [
-    "UX", "Backend", "Security", "Study", "Decision", "AI", "System", "Automation",
-    "Content", "Skills",
-];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Item {
@@ -193,6 +189,10 @@ pub fn build(
             .filter(|placed| valid_placement(placed))
         {
             item.summary = Some(placed.summary.clone());
+        }
+        if let Some(placed) = order.items.get(&item.key).filter(|placed| {
+            valid_placement(placed) && tree::rank(&placed.theme).is_some()
+        }) {
             buckets
                 .entry(placed.theme.clone())
                 .or_default()
@@ -201,7 +201,7 @@ pub fn build(
                 .push(index);
         } else {
             buckets
-                .entry("Unsorted".into())
+                .entry(tree::UNSORTED.into())
                 .or_default()
                 .entry(None)
                 .or_default()
@@ -218,20 +218,7 @@ pub fn build(
                 .collect(),
         })
         .collect();
-    result.themes.sort_by(|left, right| {
-        let rank = |name: &str| {
-            if name == "Unsorted" {
-                (2, usize::MAX)
-            } else if let Some(index) = THEMES.iter().position(|theme| *theme == name) {
-                (0, index)
-            } else {
-                (1, usize::MAX)
-            }
-        };
-        rank(&left.name)
-            .cmp(&rank(&right.name))
-            .then_with(|| left.name.cmp(&right.name))
-    });
+    result.themes.sort_by_key(|theme| tree::rank(&theme.name).unwrap_or(usize::MAX));
     result
 }
 
@@ -406,15 +393,15 @@ mod tests {
     }
 
     #[test]
-    fn themes_follow_prompt_order_unknowns_then_unsorted() {
+    fn groups_follow_the_tree_and_unknown_ids_are_unsorted() {
         let guide = Guide { entries: vec![entry("a", "mine", None), entry("b", "mine", None), entry("c", "mine", None), entry("d", "mine", None)], sets: vec![], truncated: false };
         let inventory = Inventory { sources: vec![], items: vec![], truncated: false };
         let mut placements = BTreeMap::new();
-        placements.insert("skill/a".into(), Placement { theme: "Security".into(), task: "Review".into(), summary: "a".into() });
+        placements.insert("skill/a".into(), Placement { theme: "security".into(), task: "security".into(), summary: "a".into() });
         placements.insert("skill/b".into(), Placement { theme: "Custom".into(), task: "Read".into(), summary: "b".into() });
-        placements.insert("skill/c".into(), Placement { theme: "UX".into(), task: "Design".into(), summary: "c".into() });
+        placements.insert("skill/c".into(), Placement { theme: "frontend".into(), task: "frontend".into(), summary: "c".into() });
         let result = build(&guide, &inventory, &[], &BTreeMap::new(), &OrderFile { version: 1, items: placements }, "en");
-        assert_eq!(result.themes.iter().map(|theme| theme.name.as_str()).collect::<Vec<_>>(), ["UX", "Security", "Custom", "Unsorted"]);
+        assert_eq!(result.themes.iter().map(|theme| theme.name.as_str()).collect::<Vec<_>>(), ["frontend", "security", "Unsorted"]);
     }
 
     #[test]
