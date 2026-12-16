@@ -229,6 +229,16 @@ pub fn launch_for(
     let keep = home.as_ref().map(|spec| spec.skills_on.clone())
         .or_else(|| codex_home.as_ref().map(|spec| spec.skills_on.clone()))
         .unwrap_or_default();
+    // The names have done their work in the plan. The home that travels to the host goes without
+    // them, so a host started before they existed still takes it.
+    let home = home.and_then(|mut spec| {
+        spec.skills_on.clear();
+        (!spec.is_default()).then_some(spec)
+    });
+    let codex_home = codex_home.and_then(|mut spec| {
+        spec.skills_on.clear();
+        (!spec.is_default()).then_some(spec)
+    });
     let key = directory.to_string_lossy().into_owned();
     let plan = terminal::plan(terminal::Input {
         selection: &selection,
@@ -396,6 +406,12 @@ pub(crate) mod tests {
         // The hash is the plan's: the same inputs give the same one.
         let again = launch_for(&store, &data, "Front", "claude_code", Path::new("/w"), &scan).unwrap();
         assert_eq!(again.config_hash, launch.config_hash);
+        // A skill kept by name stays on, and the name does not travel to the host.
+        let spec = crate::native::launch_home::HomeSpec { skills_on: vec!["design".into()], ..Default::default() };
+        crate::arsenal::environment::set(&data, &again.selection, &spec).unwrap();
+        let kept = launch_for(&store, &data, "Front", "claude_code", Path::new("/w"), &scan).unwrap();
+        assert_eq!(kept.skills_off, vec!["gsd-help"]);
+        assert_eq!(kept.home, None);
     }
 
     #[test]
