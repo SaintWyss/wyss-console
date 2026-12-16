@@ -9,16 +9,20 @@ use super::*;
 
 /// The new skills and the agents that have each one.
 type Arrivals = BTreeMap<String, BTreeSet<String>>;
-/// Each launch that can take one of them: its id and name, and its agent.
-type Targets = Vec<(String, String, String)>;
-/// What was marked: skill name, launch id, on.
+/// A launch that can take one of them, and the new skills it already has on.
+struct Target {
+    id: String,
+    name: String,
+    agent: String,
+    on: BTreeSet<String>,
+}
+/// What was changed: skill name, launch id, on.
 type Choices = Vec<(String, String, bool)>;
 
-fn look(places: &Places) -> (Arrivals, Targets) {
+/// `None` when the launches could not be read: the skills stay new, to be asked about later.
+fn look(places: &Places) -> Option<(Arrivals, Vec<Target>)> {
     let mut found = Arrivals::new();
-    let Some(directory) = environment::directory() else {
-        return (found, Targets::new());
-    };
+    let directory = environment::directory()?;
     for agent in [CLAUDE, CODEX] {
         let new = model::installed_skills(places, agent, &places.home)
             .ok()
@@ -27,22 +31,39 @@ fn look(places: &Places) -> (Arrivals, Targets) {
             found.entry(name).or_default().insert(agent.to_owned());
         }
     }
-    let launches = if found.is_empty() {
-        Vec::new()
-    } else {
-        launch::list_for_editor(places).map(|list| list.launches).unwrap_or_default()
+    if found.is_empty() {
+        return Some((found, Vec::new()));
+    }
+    let listing = launch::list_for_editor(places).ok()?;
+    let store = arsenal::open_read_only().ok();
+    let selections = match &store {
+        Some(store) => store.selections().ok()?,
+        None => Vec::new(),
     };
-    let targets = launches
-        .into_iter()
-        .filter(|launch| !launch::is_fixed(&launch.id))
-        .filter_map(|launch| match &launch.kind {
-            Kind::Session { agent, .. } if found.values().any(|agents| agents.contains(agent)) => {
-                Some((launch.id.clone(), launch.name.clone(), agent.clone()))
+    let mut targets = Vec::new();
+    for entry in listing.launches {
+        let Kind::Session { agent, preset, .. } = &entry.kind else {
+            continue;
+        };
+        if launch::is_fixed(&entry.id) || !found.values().any(|agents| agents.contains(agent)) {
+            continue;
+        }
+        let on = match preset {
+            // A launch without a selection loads everything installed.
+            None => found.keys().cloned().collect(),
+            Some(preset) => {
+                let selection = selections.iter().find(|s| s.name == *preset && s.provider == *agent)?;
+                let kept = if agent == CLAUDE {
+                    environment::get(&directory, &selection.id).ok()?.map(|spec| spec.skills_on)
+                } else {
+                    environment::codex::get(&directory, &selection.id).ok()?.map(|spec| spec.skills_on)
+                };
+                kept.unwrap_or_default().into_iter().collect()
             }
-            _ => None,
-        })
-        .collect();
-    (found, targets)
+        };
+        targets.push(Target { id: entry.id.clone(), name: entry.name.clone(), agent: agent.clone(), on });
+    }
+    Some((found, targets))
 }
 
 /// The notice is answered: these names are not new any more.
@@ -93,7 +114,7 @@ fn apply(places: &Places, choices: &Choices) -> Result<(), String> {
     Ok(())
 }
 
-fn show(screen: &Screen, found: Arrivals, targets: Targets, open: Rc<Cell<bool>>) {
+fn show(screen: &Screen, found: Arrivals, targets: Vec<Target>, open: Rc<Cell<bool>>) {
     let Some(window) = screen.window.upgrade() else {
         return;
     };
@@ -115,12 +136,11 @@ fn show(screen: &Screen, found: Arrivals, targets: Targets, open: Rc<Cell<bool>>
     for (name, agents) in &found {
         let group = vertical(4);
         group.append(&label(name, "new-skill-name"));
-        for (id, launch, agent) in &targets {
-            if !agents.contains(agent) {
-                continue;
-            }
-            let check = gtk::CheckButton::with_label(launch);
-            boxes.push((name.clone(), id.clone(), check.clone()));
+        for target in targets.iter().filter(|target| agents.contains(&target.agent)) {
+            let check = gtk::CheckButton::with_label(&target.name);
+            let on = target.on.contains(name);
+            check.set_active(on);
+            boxes.push((name.clone(), target.id.clone(), on, check.clone()));
             group.append(&check);
         }
         skills.append(&group);
@@ -159,7 +179,8 @@ fn show(screen: &Screen, found: Arrivals, targets: Targets, open: Rc<Cell<bool>>
     turn_on.connect_clicked(move |save| {
         let choices: Choices = boxes
             .iter()
-            .map(|(name, id, check)| (name.clone(), id.clone(), check.is_active()))
+            .filter(|(_, _, was, check)| check.is_active() != *was)
+            .map(|(name, id, _, check)| (name.clone(), id.clone(), check.is_active()))
             .collect();
         let selected = screen.selected.borrow().clone();
         // The open editor holds its own copy of that launch: saving under it would lose one of the two.
@@ -183,7 +204,10 @@ fn show(screen: &Screen, found: Arrivals, targets: Targets, open: Rc<Cell<bool>>
                     if let Some(dialog) = weak.upgrade() {
                         dialog.close();
                     }
-                    screen.reload(selected.map(Pending::Open));
+                    // Reopening would drop what is typed in the editor.
+                    if !screen.unsaved.get() {
+                        screen.reload(selected.map(Pending::Open));
+                    }
                 }
                 Err(error) => {
                     status.set_text(&error);
@@ -209,7 +233,7 @@ pub(super) fn watch(root: &gtk::Box, screen: &Screen) {
             let (screen, open) = (screen.clone(), open.clone());
             let places = screen.places.clone();
             glib::spawn_future_local(async move {
-                let Ok((found, targets)) = gio::spawn_blocking(move || look(&places)).await else {
+                let Ok(Some((found, targets))) = gio::spawn_blocking(move || look(&places)).await else {
                     return;
                 };
                 if found.is_empty() || open.get() {

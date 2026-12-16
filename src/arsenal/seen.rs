@@ -1,5 +1,5 @@
-//! Which installed skills the owner has already been told about, by agent. Names are only added,
-//! so two PCs converge whatever order they write in.
+//! Which installed skills the owner has already been told about on this computer, by agent. It is
+//! not synced: whole-file sync would drop names, and each computer can tell its owner once.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::{io, path::Path};
@@ -19,10 +19,6 @@ fn read(directory: &Path) -> io::Result<Seen> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Seen::default()),
         Err(error) => Err(error),
     }
-}
-
-pub fn valid_file(bytes: &[u8]) -> bool {
-    serde_json::from_slice::<Seen>(bytes).is_ok_and(|file| file.version == 1)
 }
 
 /// The skills of `installed` never announced for `agent`. The first look at an agent announces
@@ -56,7 +52,6 @@ mod tests {
         assert_eq!(unseen(&directory, "claude_code", &set(&["a", "b"])).unwrap(), set(&["b"]));
         mark(&directory, "claude_code", &set(&["b"])).unwrap();
         assert!(unseen(&directory, "claude_code", &set(&["a", "b"])).unwrap().is_empty());
-        assert!(valid_file(&std::fs::read(directory.join(FILE)).unwrap()));
         std::fs::remove_dir_all(directory).unwrap();
     }
 }
