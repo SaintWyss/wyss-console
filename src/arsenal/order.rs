@@ -115,7 +115,7 @@ pub fn run(
     cancel: &Arc<AtomicBool>,
     runner: &impl Runner,
 ) -> Result<OrderFile, Failure> {
-    let mut file = read_all(directory);
+    let file = read_all(directory);
     let pending: Vec<_> = arsenal
         .items
         .iter()
@@ -160,7 +160,13 @@ pub fn run(
     if placed.is_empty() {
         return Err(Failure::Output);
     }
-    file.items.extend(placed);
+    // Read again: a sync may have brought placements while the model was answering, and those win.
+    let mut file = read_all(directory);
+    for (key, placement) in placed {
+        if file.items.get(&key).is_none_or(|p| tree::rank(&p.theme).is_none()) {
+            file.items.insert(key, placement);
+        }
+    }
     let serialized = serde_json::to_vec(&file).map_err(|_| Failure::Output)?;
     store::write_atomic(&directory.join(FILE), &serialized).map_err(|_| Failure::Storage)?;
     Ok(file)
@@ -264,7 +270,7 @@ pub fn scan_off() -> BTreeMap<String, BTreeSet<String>> {
 mod tests {
     use super::*;
     use crate::arsenal::data::Item;
-    use std::sync::Mutex;
+    use std::{path::PathBuf, sync::Mutex};
     fn dir() -> std::path::PathBuf {
         let path = std::env::temp_dir().join(format!(
             "arsenal-order-{}-{}",
@@ -399,6 +405,24 @@ mod tests {
         let again = fake("unused");
         run(&directory, &arsenal, "en", &Arc::new(AtomicBool::new(false)), &again).unwrap();
         assert!(again.seen.lock().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    /// Writes the order file while "the model" is answering, as a sync would.
+    struct Syncs(PathBuf);
+    impl Runner for Syncs {
+        fn run(&self, _: &[&str], _: &[u8], _: &Arc<AtomicBool>) -> Result<Vec<u8>, Failure> {
+            std::fs::write(&self.0, br#"{"version":1,"items":{"skill/a":{"theme":"git","task":"git","summary":"Synced"},"skill/elsewhere":{"theme":"git","task":"git","summary":"Synced"}}}"#).unwrap();
+            Ok(br#"{"items":{"skill/a":{"theme":"testing","summary":"Late"}}}"#.to_vec())
+        }
+    }
+
+    #[test]
+    fn placements_that_arrive_while_asking_win() {
+        let directory = dir();
+        let saved = run(&directory, &arsenal(), "en", &Arc::new(AtomicBool::new(false)), &Syncs(directory.join(FILE))).unwrap();
+        assert_eq!(saved.items["skill/a"].theme, "git");
+        assert_eq!(saved.items["skill/elsewhere"].theme, "git");
         let _ = std::fs::remove_dir_all(directory);
     }
 
