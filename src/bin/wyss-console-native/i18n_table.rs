@@ -438,7 +438,7 @@ pub const ES: &[(&str, &str)] = &[
     ("The terminal host answered “{code}”. Nothing was started.", "El host de terminales respondió «{code}». No se inició nada."),
     ("The terminal host is from another version. Close Wyss Console and open it again.", "El host de terminales es de otra versión. Cerrá Wyss Console y abrila de nuevo."),
     ("The terminal host is not answering. Nothing was sent; nothing changed.", "El host de terminales no responde. No se envió nada; no cambió nada."),
-    ("The terminal host is older than this window and cannot start with this option. Update it before using it; existing sessions are unchanged.", "El host de terminales es más viejo que esta ventana y no puede iniciar con esta opción. Actualizalo antes de usarla; las sesiones existentes no cambian."),
+    ("The terminal host is older than this window, so nothing was started. Close every terminal and Wyss Console, then restart the computer (or wait ten minutes) and open it again.", "El host de terminales es más viejo que esta ventana, así que no se inició nada. Cerrá todas las terminales y Wyss Console, reiniciá la compu (o esperá diez minutos) y abrilo de nuevo."),
     ("The terminal host stopped answering and the terminals no longer update. Close Wyss Console and open it again.", "El host de terminales dejó de responder y las terminales ya no se actualizan. Cerrá Wyss Console y abrila de nuevo."),
     ("The terminal limit (16) is reached. Close one to start another.", "Se alcanzó el límite de terminales (16). Cerrá una para abrir otra."),
     ("The tool-free query needs an Anthropic API key in the environment.", "La consulta sin herramientas requiere una clave de API de Anthropic en el entorno."),

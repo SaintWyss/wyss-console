@@ -257,7 +257,7 @@ pub fn failure_text(code: &str) -> String {
         "request_invalid" => tr(t!("The request was not valid.")),
         "host_unavailable" => tr(t!("The terminal host is not answering. Nothing was sent; nothing changed.")),
         "host_lost" => tr(t!("The terminal host stopped answering and the terminals no longer update. Close Wyss Console and open it again.")),
-        "host_outdated" => tr(t!("The terminal host is older than this window and cannot start with this option. Update it before using it; existing sessions are unchanged.")),
+        "host_outdated" => tr(t!("The terminal host is older than this window, so nothing was started. Close every terminal and Wyss Console, then restart the computer (or wait ten minutes) and open it again.")),
         _ => trf(t!("The terminal host answered “{code}”. Nothing was started."), &[("code", code)]),
     }
 }
@@ -278,6 +278,20 @@ pub fn explain(e: &HostError) -> String {
 
 // ---- calls -------------------------------------------------------------------------------
 
+/// A host kept running across an upgrade rejects the fields it does not know as
+/// `request_invalid`. When it also lacks a feature this window was built with, say that instead.
+fn outdated(host: &Host, error: HostError) -> HostError {
+    if !matches!(&error, HostError::Remote { code, .. } if code == "request_invalid") {
+        return error;
+    }
+    let Ok(hello) = host.hello() else { return error };
+    let has = |name: &str| hello["features"].as_array().is_some_and(|f| f.iter().any(|v| v == name));
+    if wyss_console::host::protocol::FEATURES.iter().all(|name| has(name)) {
+        return error;
+    }
+    HostError::Remote { code: "host_outdated".into(), reasons: vec![] }
+}
+
 pub fn launcher(host: &Host) -> Result<Launcher, HostError> {
     parse_launcher(&host.call("native_launcher", json!({}))?)
 }
@@ -289,7 +303,7 @@ pub fn preview(host: &Host, agent: &str, profile: Option<&str>, arsenal: Option<
     if let Some(arsenal) = arsenal {
         params["arsenal"] = arsenal.clone();
     }
-    let answer = host.call("native_preview", params)?;
+    let answer = host.call("native_preview", params).map_err(|e| outdated(host, e))?;
     if answer["not_applicable"].as_array().is_some_and(|reasons| {
         reasons.iter().any(|reason| reason == "arsenal_project_instructions_unsupported")
     }) {
@@ -311,7 +325,7 @@ pub fn start(host: &Host, agent: &str, project: &str, profile: Option<&str>, ars
     if let Some(arsenal) = arsenal {
         params["arsenal"] = arsenal.clone();
     }
-    parse_started(&host.call("native_start", params)?)
+    parse_started(&host.call("native_start", params).map_err(|e| outdated(host, e))?)
 }
 
 pub fn sessions(host: &Host) -> Result<Vec<Session>, HostError> {
@@ -689,6 +703,24 @@ mod tests {
         assert_eq!(start["expected_cli_version"], "codex-cli 0.159.0");
         assert_eq!(start["size"], json!({"rows": 24, "cols": 80}));
         assert_eq!(start["brief"], Value::Null);
+    }
+
+    #[test]
+    fn an_older_host_is_named_instead_of_an_invalid_request() {
+        let (path, h) = fake_host(vec![
+            ("native_preview", json!({"err": {"code": "request_invalid"}})),
+            ("hello", json!({"ok": {"features": ["native_arsenal_v1"]}})),
+            ("native_preview", json!({"err": {"code": "request_invalid"}})),
+            ("hello", json!({"ok": {"features": wyss_console::host::protocol::FEATURES}})),
+        ]);
+        let host = Host::new(&path);
+        let code = || match preview(&host, "codex", None, None) {
+            Err(HostError::Remote { code, .. }) => code,
+            other => panic!("{:?}", other.err()),
+        };
+        assert_eq!(code(), "host_outdated");
+        assert_eq!(code(), "request_invalid", "a current host keeps its own word");
+        h.join().unwrap();
     }
 
     #[test]
