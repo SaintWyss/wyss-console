@@ -1141,22 +1141,26 @@ fn find_claude() -> Option<PathBuf> {
         .find(|path| path.is_file())
 }
 
-fn start_order(root: &gtk::Box, data: &Rc<Data>, status: &gtk::Box, button: &gtk::Button) {
+/// Orders what is new, showing it inside `button`. Returns the flag that cancels it.
+fn start_order(root: &gtk::Box, data: &Rc<Data>, status: &gtk::Box, button: &gtk::Button) -> Option<Arc<AtomicBool>> {
     let Some(directory) = data.order_directory.clone() else {
         status.append(&label(&tr("Could not save the order."), "notice"));
-        return;
+        return None;
     };
     let Some(executable) = find_claude() else {
         status.append(&label(&tr("Claude Code could not be started."), "notice"));
-        return;
+        return None;
     };
-    button.set_sensitive(false);
     let cancel = Arc::new(AtomicBool::new(false));
-    let cancel_handle = cancel.clone();
-    let cancel_button = gtk::Button::with_label(&tr("Cancel"));
-    cancel_button.connect_clicked(move |_| cancel_handle.store(true, std::sync::atomic::Ordering::Release));
-    status.append(&label(&tr("Ordering your arsenal…"), "hint"));
-    status.append(&cancel_button);
+    let handle = cancel.clone();
+    let busy = horizontal(8);
+    let spinner = gtk::Spinner::new();
+    spinner.start();
+    busy.append(&spinner);
+    busy.append(&single_line(&tr("Ordering…"), ""));
+    busy.append(&single_line("✕", "hint"));
+    button.set_child(Some(&busy));
+    button.set_tooltip_text(Some(&tr("Cancel")));
     let arsenal = data.arsenal.clone();
     let language = if i18n::lang() == Lang::Es { "es" } else { "en" };
     let root = root.downgrade();
@@ -1183,9 +1187,13 @@ fn start_order(root: &gtk::Box, data: &Rc<Data>, status: &gtk::Box, button: &gtk
                 OrderFailure::Output => t!("Claude Code returned no valid order."),
                 OrderFailure::Storage => t!("Could not save the order."),
             };
-            screen.prepend(&label(&tr(message), "notice"));
+            // The line above the two columns: inside them it would be squeezed into a third one.
+            if let Some(status) = screen.prev_sibling().and_downcast::<gtk::Box>() {
+                status.append(&label(&tr(message), "notice"));
+            }
         }
     });
+    Some(handle)
 }
 
 fn refresh(content: &glib::WeakRef<gtk::Box>, data: &Rc<Data>, selection: &Selection) {
@@ -1196,44 +1204,50 @@ fn refresh(content: &glib::WeakRef<gtk::Box>, data: &Rc<Data>, selection: &Selec
 
 /// The page's top bar, like the terminal's: the title, and the window's buttons at the end. Dragging
 /// it moves the window.
-fn tool_selector(data: &Rc<Data>, content: &gtk::Box, selection: &Selection) -> Option<gtk::Box> {
+/// The two views of the Arsenal as tabs: everything by group, or what to use for each task. The
+/// agent filter belongs to the first.
+fn view_tabs(data: &Rc<Data>, content: &gtk::Box, selection: &Selection) -> gtk::Box {
     let tools: Vec<String> = data.arsenal.items.iter().flat_map(|item| item.tools.iter().cloned()).collect::<BTreeSet<_>>().into_iter().collect();
-    if tools.len() < 2 { return None; }
-    let row = horizontal(8);
-    row.add_css_class("tool-selector");
+    let row = horizontal(0);
+    let by_task = selection.borrow().arsenal;
+    let everything = gtk::ToggleButton::with_label(&tr("Everything"));
+    let tasks = gtk::ToggleButton::with_label(&tr("By task"));
+    tasks.set_group(Some(&everything));
+    for tab in [&everything, &tasks] {
+        tab.add_css_class("tab");
+        row.append(tab);
+    }
+    tasks.set_active(by_task);
+    everything.set_active(!by_task);
+    let filter = horizontal(8);
+    filter.add_css_class("agent-filter");
+    filter.set_visible(!by_task && tools.len() > 1);
     // Which agent's entries the library shows: all, or one.
-    row.append(&single_line(&tr("Model"), "hint"));
+    filter.append(&single_line(&tr("Agent"), "hint"));
     let names: Vec<String> = std::iter::once(tr("All")).chain(tools.iter().map(|tool| tool_name(tool).to_owned())).collect();
     let picker = gtk::DropDown::from_strings(&names.iter().map(String::as_str).collect::<Vec<_>>());
     picker.set_valign(gtk::Align::Center);
     let current = selection.borrow().tool.as_ref().and_then(|tool| tools.iter().position(|t| t == tool)).map_or(0, |at| at + 1);
     picker.set_selected(current as u32);
-    row.append(&picker);
-    // The Arsenal is a view of its own, apart from the agents.
-    let arsenal = gtk::ToggleButton::with_label(&tr("Arsenal"));
-    arsenal.add_css_class("arsenal-mode");
-    arsenal.set_valign(gtk::Align::Center);
-    arsenal.set_active(selection.borrow().arsenal);
-    row.append(&arsenal);
+    filter.append(&picker);
+    row.append(&filter);
+    let several = tools.len() > 1;
     {
-        let (content, data, selection, arsenal) = (content.downgrade(), data.clone(), selection.clone(), arsenal.downgrade());
+        let (content, data, selection) = (content.downgrade(), data.clone(), selection.clone());
         picker.connect_selected_notify(move |picker| {
             let at = picker.selected() as usize;
-            let mut view = selection.borrow_mut();
-            view.tool = at.checked_sub(1).and_then(|at| tools.get(at).cloned());
-            view.arsenal = false;
-            drop(view);
-            if let Some(arsenal) = arsenal.upgrade() { arsenal.set_active(false); }
+            selection.borrow_mut().tool = at.checked_sub(1).and_then(|at| tools.get(at).cloned());
             refresh(&content, &data, &selection);
         });
     }
-    let (content, data, selection) = (content.downgrade(), data.clone(), selection.clone());
-    arsenal.connect_toggled(move |button| {
-        if selection.borrow().arsenal == button.is_active() { return; }
-        selection.borrow_mut().arsenal = button.is_active();
+    let (content, data, selection, filter) = (content.downgrade(), data.clone(), selection.clone(), filter.downgrade());
+    tasks.connect_toggled(move |tab| {
+        if selection.borrow().arsenal == tab.is_active() { return; }
+        selection.borrow_mut().arsenal = tab.is_active();
+        if let Some(filter) = filter.upgrade() { filter.set_visible(several && !tab.is_active()); }
         refresh(&content, &data, &selection);
     });
-    Some(row)
+    row
 }
 
 fn render(root: &gtk::Box, data: Data) -> gtk::Box {
@@ -1250,18 +1264,22 @@ fn render(root: &gtk::Box, data: Data) -> gtk::Box {
     actions.add_css_class("arsenal-controls");
     let order_button = button(if data.has_order { t!("Order new entries") } else { t!("Order my arsenal") }, "action");
     let status = horizontal(8);
+    status.add_css_class("order-status");
     let root_weak = root.downgrade();
     let data_for_order = data.clone();
     let status_weak = status.downgrade();
-    let order_button_weak = order_button.downgrade();
-    order_button.connect_clicked(move |_| {
-        if let (Some(root), Some(status), Some(button)) = (root_weak.upgrade(), status_weak.upgrade(), order_button_weak.upgrade()) {
-            start_order(&root, &data_for_order, &status, &button);
+    // While an ordering runs, the same button cancels it.
+    let running: Rc<RefCell<Option<Arc<AtomicBool>>>> = Rc::default();
+    order_button.connect_clicked(move |button| {
+        if let Some(cancel) = running.borrow().as_ref() {
+            cancel.store(true, std::sync::atomic::Ordering::Release);
+            return;
+        }
+        if let (Some(root), Some(status)) = (root_weak.upgrade(), status_weak.upgrade()) {
+            *running.borrow_mut() = start_order(&root, &data_for_order, &status, button);
         }
     });
-    if let Some(selector) = tool_selector(&data, &content, &selection) {
-        actions.append(&selector);
-    }
+    actions.append(&view_tabs(&data, &content, &selection));
     actions.append(&library_bar(root, data.library.as_ref()));
     order_button.set_halign(gtk::Align::End);
     // Placed entries stay where they are: without new ones there is nothing to order.

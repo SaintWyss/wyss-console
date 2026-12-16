@@ -7,12 +7,12 @@
 .arsenal .compact-action { padding: 1px 6px; min-height: 22px; }
 .arsenal .page-header, .workspace .page-header { margin: 8px 8px 8px 32px; min-height: 36px; }
 .arsenal .page-title, .workspace .page-title { font-size: 1.1em; font-weight: 600; }
-.arsenal .tool-selector { margin: 0; }
-.arsenal .tool-selector button { border-radius: 0; margin: 0; }
-.arsenal .tool-selector button:first-child { border-radius: 8px 0 0 8px; }
-.arsenal .tool-selector button:last-child { border-radius: 0 8px 8px 0; }
-.arsenal .tool-selector button:checked { background: @accent; color: @text_on_accent; }
-.arsenal .arsenal-controls { margin: 0 32px 8px; }
+.arsenal .arsenal-controls { margin: 0 32px 8px; border-bottom: 1px solid alpha(@text, 0.12); }
+/* The view tabs, as in Workspace: the current one is bright and underlined. */
+.arsenal button.tab { background: none; border: none; border-bottom: 2px solid transparent; border-radius: 0; box-shadow: none; color: @muted; margin-right: 28px; padding: 8px 0; }
+.arsenal button.tab:hover { color: @text; }
+.arsenal button.tab:checked { color: @text; font-weight: 600; border-bottom-color: @accent; }
+.arsenal .agent-filter { margin: 0 0 4px; }
 .arsenal .content { padding: 8px 32px 16px; }
 .arsenal .arsenal-row.off { opacity: 0.58; }
 .arsenal .sidebar-rail, .workspace .sidebar-rail { background: none; box-shadow: none; border: none; border-radius: 6px; color: @muted; min-width: 40px; min-height: 40px; padding: 0; margin: 2px; }
@@ -48,8 +48,6 @@
 .arsenal .sheet-next { border-left: 1px solid alpha(@text, 0.08); }
 .arsenal .sheet-first { color: @muted; }
 .arsenal .sheet-table > label:last-child { border-bottom: none; }
-.arsenal .tool-selector button.arsenal-mode, .arsenal .tool-selector button.arsenal-mode:hover { margin-left: 12px; border-radius: 999px; padding: 4px 20px; min-height: 30px; }
-.arsenal .tool-selector button.arsenal-mode:checked { background: @accent; color: @text_on_accent; }
 .arsenal .cases .case-title { color: @text; font-weight: 600; }
 .arsenal .cases checkbutton.sheet-cell { padding: 9px 16px; }
 .arsenal .cases .case-fold > title { min-height: 40px; }
@@ -59,3 +57,5 @@
 .arsenal .area-content { padding: 0 0 6px 18px; }
 /* Two levels: the area reads as a heading, its groups one step quieter. */
 .arsenal .group-fold .fold-title { color: @muted; font-weight: 500; font-size: 0.98em; }
+.arsenal .arsenal-controls button.action, .arsenal .library-bar button { margin-bottom: 6px; }
+.arsenal .order-status { margin: 0 32px; }

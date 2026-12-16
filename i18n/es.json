@@ -166,7 +166,6 @@
     "Always on (config.toml)": "Siempre activos (config.toml)",
     "Appearance": "Apariencia",
     "Application": "Aplicación",
-    "Arsenal": "Arsenal",
     "As configured": "Como está configurado",
     "Ask before acting": "Preguntar antes de actuar",
     "Asks for approval before every action.": "Solicita autorización antes de cada acción.",
@@ -656,7 +655,6 @@
     "Order my arsenal": "Ordenar mi arsenal",
     "Order new entries": "Ordenar las nuevas",
     "Uses your agent.": "Usa tu agente.",
-    "Ordering your arsenal…": "Ordenando tu Arsenal…",
     "Ordering was cancelled.": "Se canceló el ordenamiento.",
     "Ordering took too long.": "El ordenamiento tardó demasiado.",
     "Claude Code could not be started.": "No se pudo iniciar Claude Code.",
@@ -669,6 +667,9 @@
     "MCP server": "Servidor MCP",
     "Skill": "Skill",
     "Launches": "Lanzamientos",
+    "Ordering…": "Ordenando…",
+    "By task": "Por tarea",
+    "Everything": "Todo",
     "See skills": "Ver skills",
     "Package · {count} inside": "Paquete · {count} adentro",
     "Package": "Paquete",
@@ -683,7 +684,6 @@
     "Command": "Comando",
     "Delivers": "Entrega",
     "Use": "Usar",
-    "Use {name} for this": "Usar {name} para esto",
-    "Model": "Modelo"
+    "Use {name} for this": "Usar {name} para esto"
   }
 }
