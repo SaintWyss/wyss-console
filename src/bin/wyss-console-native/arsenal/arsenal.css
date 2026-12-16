@@ -53,8 +53,9 @@
 .arsenal .cases .case-title { color: @text; font-weight: 600; }
 .arsenal .cases checkbutton.sheet-cell { padding: 9px 16px; }
 .arsenal .cases .case-fold > title { min-height: 40px; }
-.arsenal .cases .case-fold .fold-title { font-size: 1.15em; }
 .arsenal .cases .case-fold > box > .sheet-table, .arsenal .cases .case-fold .sheet-table { margin: 4px 0 14px 0; }
 .arsenal .cases .case-alt { background: alpha(@text, 0.035); }
 .arsenal .cases .case-start { border-top: 2px solid alpha(@text, 0.2); }
 .arsenal .area-content { padding: 0 0 6px 18px; }
+/* Two levels: the area reads as a heading, its groups one step quieter. */
+.arsenal .group-fold .fold-title { color: @muted; font-weight: 500; font-size: 0.98em; }

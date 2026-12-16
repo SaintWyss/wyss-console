@@ -388,6 +388,7 @@ fn use_cases(data: &Rc<Data>, selection: &Selection) -> gtk::ScrolledWindow {
     for (area_key, area_name, inside_area) in areas(&groups) {
     let count = inside_area.iter().map(|&index| groups[index].1.len()).sum();
     let area = fold(&area_name, count, format!("arsenal/{area_key}"), selection);
+    area.add_css_class("area-fold");
     area.add_css_class("case-fold");
     let area_box = vertical(0);
     area_box.add_css_class("area-content");
@@ -395,6 +396,7 @@ fn use_cases(data: &Rc<Data>, selection: &Selection) -> gtk::ScrolledWindow {
         let (id, cases_here) = &groups[group_index];
         let fold = fold(&group_label(id), cases_here.len(), format!("arsenal/group/{id}"), selection);
         fold.add_css_class("case-fold");
+        fold.add_css_class("group-fold");
         let grid = gtk::Grid::new();
         grid.add_css_class("sheet-table");
         grid.set_overflow(gtk::Overflow::Hidden);
@@ -449,8 +451,12 @@ fn use_cases(data: &Rc<Data>, selection: &Selection) -> gtk::ScrolledWindow {
             }
             line += case.options.len() as i32;
         }
-        fold.set_child(Some(&grid));
-        area_box.append(&fold);
+        if id == tree::UNSORTED {
+            area_box.append(&grid);
+        } else {
+            fold.set_child(Some(&grid));
+            area_box.append(&fold);
+        }
     }
     area.set_child(Some(&area_box));
     page.append(&area);
@@ -527,11 +533,13 @@ fn fill(content: &gtk::Box, data: &Rc<Data>, selection: &Selection) {
     for (area_key, area_name, inside_area) in areas(&themes) {
     let count = inside_area.iter().map(|&index| themes[index].1.len()).sum();
     let area = fold(&area_name, count, area_key, selection);
+    area.add_css_class("area-fold");
     let area_box = vertical(0);
     area_box.add_css_class("area-content");
     for &theme_index in &inside_area {
         let (theme, theme_rows) = &themes[theme_index];
         let fold = fold(&group_label(theme), theme_rows.len(), format!("group/{theme}"), selection);
+        fold.add_css_class("group-fold");
         let inside = vertical(0);
         inside.add_css_class("fold-content");
         for (row_index, row) in theme_rows.iter().enumerate() {
@@ -559,8 +567,12 @@ fn fill(content: &gtk::Box, data: &Rc<Data>, selection: &Selection) {
             });
             inside.append(&entry);
         }
-        fold.set_child(Some(&inside));
-        area_box.append(&fold);
+        if theme == tree::UNSORTED {
+            area_box.append(&inside);
+        } else {
+            fold.set_child(Some(&inside));
+            area_box.append(&fold);
+        }
     }
     area.set_child(Some(&area_box));
     list.append(&area);

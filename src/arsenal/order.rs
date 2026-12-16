@@ -91,7 +91,6 @@ fn valid(p: &Placement) -> bool {
 }
 
 #[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Reply {
     theme: String,
     summary: String,
