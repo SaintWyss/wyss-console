@@ -711,7 +711,13 @@ impl Scan<'_> {
                 // Codex loads the remote copy instead; the older cache is left behind and its
                 // `enabled = true` entry in config.toml can stay with it.
                 // ponytail: inferred from the cache layout, Codex keeps no local registry of it.
-                if cache.join(format!("{market}-remote")).join(&plugin).is_dir() {
+                // A remote folder without skills is not the copy in use.
+                let remote = cache.join(format!("{market}-remote")).join(&plugin);
+                if self.reader.list(&remote).is_some_and(|(versions, _)| {
+                    versions
+                        .iter()
+                        .any(|(version, _)| remote.join(version).join("skills").is_dir())
+                }) {
                     continue;
                 }
                 let folder = cache.join(&market).join(&plugin);

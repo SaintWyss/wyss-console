@@ -3,7 +3,7 @@
 use super::*;
 use crate::native::store::write_atomic;
 
-pub(super) const FILES: [&str; 11] = [
+pub(super) const FILES: [&str; 9] = [
     super::super::sheet::FILE,
     super::super::order::FILE,
     // The owner's settings. A file is one unit: edits of the same file on two computers before
@@ -14,10 +14,8 @@ pub(super) const FILES: [&str; 11] = [
     "project-instructions.json",
     "role-instructions.json",
     "roles.json",
-    "groups.json",
     "arsenal-cases.json",
     "arsenal-choices.json",
-    "arsenal-themes.json",
 ];
 const MAX_SETTINGS_BYTES: u64 = 2 * 1024 * 1024;
 const BACKUPS: &str = ".arsenal-sync-backups";
@@ -76,23 +74,12 @@ fn read_snapshot(dir: &Dir, name: &str, max: u64) -> Result<Option<Vec<u8>>, Str
 }
 
 fn valid(name: &str, bytes: &[u8]) -> Result<(), &'static str> {
-    let valid_schema = match name {
-        super::super::sheet::FILE => super::super::sheet::valid_file(bytes),
-        super::super::order::FILE => super::super::order::valid_file(bytes),
-        // Each reader validates its own shape and ignores what it cannot read.
-        _ => {
-            FILES.contains(&name)
-                && serde_json::from_slice::<serde_json::Value>(bytes)
-                    .is_ok_and(|value| value.is_object() || value.is_array())
-        }
-    };
-    if !valid_schema {
-        return Err("invalid metadata file");
-    }
     // Scan every decoded string in the validated JSON, including earlier
     // values for duplicate map keys that deserialization would discard.
     let mut rest = bytes;
     let mut strings = String::new();
+    // `"password": "x"` as `password=x`: apart, neither half says it is a secret.
+    let mut key: Option<String> = None;
     while let Some(start) = rest.iter().position(|&byte| byte == b'"') {
         let mut token = serde_json::Deserializer::from_slice(&rest[start..]).into_iter::<String>();
         let text = token
@@ -102,6 +89,13 @@ fn valid(name: &str, bytes: &[u8]) -> Result<(), &'static str> {
         strings.push_str(&text);
         strings.push('\n');
         rest = &rest[start + token.byte_offset()..];
+        if let Some(key) = key.take() {
+            strings.push_str(&format!("{key}={text}\n"));
+        }
+        if rest.trim_ascii_start().starts_with(b":") {
+            let after = rest.trim_ascii_start()[1..].trim_ascii_start();
+            key = after.starts_with(b"\"").then_some(text);
+        }
     }
     // A real token, URL password, private key or assigned secret blocks. Two shapes in ordinary
     // documentation do not: a long path that only looks like a token, and `--password=<value>`.
@@ -117,6 +111,24 @@ fn valid(name: &str, bytes: &[u8]) -> Result<(), &'static str> {
             .any(|class| *class != crate::agentconfig::redact::SecretClass::TokenShape)
     {
         return Err("metadata may hold a credential");
+    }
+    let valid_schema = match name {
+        super::super::sheet::FILE => super::super::sheet::valid_file(bytes),
+        super::super::order::FILE => super::super::order::valid_file(bytes),
+        // Never a shape its reader would refuse: that would replace a good file with a dead one.
+        "environment.json" | "environment-codex.json" => {
+            super::super::environment::valid_file(name, bytes)
+        }
+        "project-instructions.json" => super::super::project_instructions::valid_file(bytes),
+        "role-instructions.json" => super::super::role_instructions::valid_file(bytes),
+        "roles.json" => super::super::roles::valid_file(bytes),
+        "arsenal-cases.json" | "arsenal-choices.json" => {
+            super::super::cases::valid_file(name, bytes)
+        }
+        _ => false,
+    };
+    if !valid_schema {
+        return Err("invalid metadata file");
     }
     Ok(())
 }

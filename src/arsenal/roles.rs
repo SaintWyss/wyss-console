@@ -114,7 +114,15 @@ fn load(directory: &Path) -> Option<State> {
         return None;
     }
     let bytes = store::read_bounded(&directory.join(FILE), MAX_FILE_BYTES)?;
-    let state: State = serde_json::from_slice(&bytes).ok()?;
+    parse(&bytes)
+}
+
+pub(super) fn valid_file(bytes: &[u8]) -> bool {
+    bytes.len() as u64 <= MAX_FILE_BYTES && parse(bytes).is_some()
+}
+
+fn parse(bytes: &[u8]) -> Option<State> {
+    let state: State = serde_json::from_slice(bytes).ok()?;
     let mut ids = std::collections::BTreeSet::new();
     let mut names = std::collections::BTreeSet::new();
     let valid = state.schema_version == VERSION
@@ -160,6 +168,7 @@ pub fn read(directory: &Path) -> Roles {
 }
 
 pub fn write(directory: &Path, change: Change) -> Result<Roles, Refusal> {
+    let _lock = super::lock::hold(directory).map_err(|_| Refusal::Io)?;
     let mut state = load(directory).ok_or(Refusal::Invalid("damaged"))?;
     match change {
         Change::Create { name } => {

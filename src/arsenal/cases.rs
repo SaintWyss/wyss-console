@@ -85,6 +85,18 @@ fn valid(case: &Case) -> bool {
         && case.options.iter().enumerate().all(|(i, o)| case.options[..i].iter().all(|p| p.key != o.key))
 }
 
+/// Whether `bytes` are a file of this version the readers would use.
+pub(super) fn valid_file(name: &str, bytes: &[u8]) -> bool {
+    if bytes.len() as u64 > MAX_BYTES {
+        return false;
+    }
+    match name {
+        CASES => serde_json::from_slice::<CasesFile>(bytes).is_ok_and(|file| file.version == 1),
+        CHOICES => serde_json::from_slice::<ChoicesFile>(bytes).is_ok_and(|file| file.version == 1),
+        _ => false,
+    }
+}
+
 /// The cases in `directory`: a missing file, another version or a broken case leaves those out.
 /// A repeated id keeps its first case.
 pub fn read(directory: &Path) -> Vec<Case> {
@@ -123,6 +135,7 @@ pub fn choose(directory: &Path, case: &Case, key: Option<&str>) -> io::Result<()
     if !id_ok(&case.id) || key.is_some_and(|key| !case.options.iter().any(|o| o.key == key)) {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "arsenal_choice_invalid"));
     }
+    let _lock = super::lock::hold(directory)?;
     let mut chosen = read_chosen(directory)?;
     match key {
         Some(key) => chosen.insert(case.id.clone(), Chosen { key: key.to_owned(), title: case.title.clone() }),

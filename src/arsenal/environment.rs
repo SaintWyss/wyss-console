@@ -96,6 +96,26 @@ fn empty<S>() -> State<S> {
     }
 }
 
+/// Whether `bytes` are a file this reader would use, for what arrives from another computer.
+pub(super) fn valid_file(name: &str, bytes: &[u8]) -> bool {
+    match name {
+        FILE => parse::<HomeSpec>(bytes).is_some(),
+        CODEX_FILE => parse::<CodexHomeSpec>(bytes).is_some(),
+        _ => false,
+    }
+}
+
+fn parse<S: Spec>(bytes: &[u8]) -> Option<State<S>> {
+    let state: State<S> = serde_json::from_slice(bytes).ok()?;
+    let valid = state.schema_version == VERSION
+        && state.presets.len() <= MAX_PRESETS
+        && state
+            .presets
+            .iter()
+            .all(|(id, spec)| id_ok(id) && spec.valid());
+    valid.then_some(state)
+}
+
 /// The file as it is: empty when there is none, an error when there is one that cannot be used.
 fn read<S: Spec>(directory: &Path) -> io::Result<State<S>> {
     let unreadable = || io::Error::other(UNREADABLE);
@@ -106,14 +126,7 @@ fn read<S: Spec>(directory: &Path) -> io::Result<State<S>> {
         _ => return Err(unreadable()),
     }
     let bytes = store::read_bounded(&path, MAX_FILE_BYTES).ok_or_else(unreadable)?;
-    let state: State<S> = serde_json::from_slice(&bytes).map_err(|_| unreadable())?;
-    let valid = state.schema_version == VERSION
-        && state.presets.len() <= MAX_PRESETS
-        && state
-            .presets
-            .iter()
-            .all(|(id, spec)| id_ok(id) && spec.valid());
-    if valid { Ok(state) } else { Err(unreadable()) }
+    parse(&bytes).ok_or_else(unreadable)
 }
 
 fn write<S: Spec>(directory: &Path, state: &mut State<S>) -> io::Result<()> {
@@ -137,6 +150,7 @@ fn set_spec<S: Spec>(directory: &Path, selection: &str, spec: &S) -> io::Result<
     if !id_ok(selection) || !spec.valid() {
         return Err(io::Error::other("invalid"));
     }
+    let _lock = super::lock::hold(directory)?;
     let mut state = read::<S>(directory)?;
     if spec.unchanged() {
         state.presets.remove(selection);

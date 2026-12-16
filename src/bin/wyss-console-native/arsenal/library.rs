@@ -127,6 +127,8 @@ pub fn decide(offer: &store::Incoming, accept: bool) -> Decided {
 
 /// Reconcile off the GTK thread and return the current review inbox.
 pub struct SyncUpdate {
+    /// Something arrived incomplete or could not be applied yet: look again without waiting for a change.
+    pub retry: bool,
     pub generation: u64,
     pub incoming: Vec<store::Incoming>,
 }
@@ -140,6 +142,7 @@ fn synchronize_at(paths: &arsenal::sync::Paths) -> Option<SyncUpdate> {
     let host = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
     let status = arsenal::sync::settle(&mut store, paths, host.trim()).ok()?;
     Some(SyncUpdate {
+        retry: !status.pending.is_empty(),
         generation: status.generation,
         incoming: arsenal::sync::incoming(&store).ok()?,
     })
@@ -162,7 +165,7 @@ pub fn sync_if_changed(
         return (previous, None);
     }
     let incoming = synchronize_at(&paths);
-    (stamp.filter(|_| incoming.is_some()), incoming)
+    (stamp.filter(|_| incoming.as_ref().is_some_and(|u| !u.retry)), incoming)
 }
 
 fn publish(store: &mut Store) {

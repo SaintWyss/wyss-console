@@ -3717,11 +3717,11 @@ fn settle_applies_settings_and_refuses_a_credential_without_asking() {
     let chosen = br#"{"version":1,"chosen":{}}"#;
     fs::write(metadata_file(&first, "arsenal-choices.json"), chosen).unwrap();
     let leaked = format!(r#"{{"token":"ghp_{}"}}"#, "a1B2".repeat(9));
-    fs::write(metadata_file(&first, "groups.json"), leaked).unwrap();
+    fs::write(metadata_file(&first, "roles.json"), leaked).unwrap();
     settle(&mut first);
     settle(&mut second);
     assert_eq!(fs::read(metadata_file(&second, "arsenal-choices.json")).unwrap(), chosen);
-    assert!(!metadata_file(&second, "groups.json").exists());
+    assert!(!metadata_file(&second, "roles.json").exists());
     assert!(incoming(&second.store).unwrap().is_empty());
 
     fs::remove_file(metadata_file(&second, "arsenal-choices.json")).unwrap();
@@ -3737,8 +3737,8 @@ fn metadata_accepts_documentation_that_only_looks_like_a_secret() {
     let doc = "~/.claude/skills/synced/27910e81-d974-4786-abc8-6adf8ebd9605_1fc5ce21-2127-4e35-8b8f-ce645b690680/docs";
     fs::write(metadata_file(&first, ORDER_FILE), order_file(doc)).unwrap();
     fs::write(
-        metadata_file(&first, "arsenal-cases.json"),
-        br#"{"command":"qpdf --password=<value> --decrypt in.pdf out.pdf"}"#,
+        metadata_file(&first, SHEETS_FILE),
+        sheets_file("qpdf --password=<value> --decrypt in.pdf out.pdf", 1),
     )
     .unwrap();
     assert_eq!(first.sync().published, 2);
@@ -3751,4 +3751,39 @@ fn a_saved_selection_changes_the_poll_stamp() {
     let before = input_stamp(&machine.paths).unwrap();
     fs::write(metadata_file(&machine, "arsenal.sqlite"), b"saved").unwrap();
     assert_ne!(before, input_stamp(&machine.paths).unwrap());
+}
+
+#[test]
+fn metadata_refuses_a_password_held_as_a_json_field() {
+    let dir = shared();
+    let mut first = metadata_machine(&dir, "fixture-a");
+    let sheets = br#"{"version":1,"sheets":{"skill/x":{"title":"T","group":"G","sections":[{"heading":"About","text":"t","password":"synthetic-42"}]}}}"#;
+    fs::write(metadata_file(&first, SHEETS_FILE), sheets).unwrap();
+    let status = first.sync();
+    assert_eq!(status.published, 0);
+    assert_eq!(status.pending[0].detail, "metadata may hold a credential");
+}
+
+#[test]
+fn metadata_never_publishes_a_shape_its_reader_refuses() {
+    let dir = shared();
+    let mut first = metadata_machine(&dir, "fixture-a");
+    for name in ["environment.json", "role-instructions.json", "roles.json", "arsenal-choices.json"] {
+        fs::write(metadata_file(&first, name), b"{}").unwrap();
+    }
+    assert_eq!(first.sync().published, 0);
+}
+
+#[test]
+fn a_conflict_copy_keeps_the_settings_filed_under_the_selection() {
+    let dir = shared();
+    let id = "25c51cc1-3534-4163-81bc-a1f62d759321";
+    let copy = "11111111-2222-4333-8444-555555555555";
+    let local = dir.join("files");
+    make_dir(&local).unwrap();
+    let file = local.join("role-instructions.json");
+    fs::write(&file, format!(r#"{{"schema_version":1,"presets":{{"{id}":{{"project":"exclude","role":""}}}}}}"#)).unwrap();
+    inherit_settings(&local, id, copy).unwrap();
+    let kept: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    assert_eq!(kept["presets"][copy], kept["presets"][id]);
 }

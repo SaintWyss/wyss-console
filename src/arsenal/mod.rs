@@ -7,6 +7,7 @@ pub mod cases;
 pub mod data;
 pub mod environment;
 pub mod library;
+pub mod lock;
 pub mod order;
 pub mod sheet;
 pub mod project_instructions;

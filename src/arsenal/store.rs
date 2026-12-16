@@ -519,6 +519,7 @@ impl Store {
     /// Stores a skill tree as a new capability, a new revision of a known one, or nothing when the
     /// content is the same as the current revision. Nothing is written unless the whole tree is valid.
     pub fn import(&mut self, new: &NewCapability) -> Result<Imported, Error> {
+        let _lock = self.hold()?;
         validate(new)?;
         let tree = tree_digest(&new.files);
         let now = now();
@@ -674,7 +675,18 @@ impl Store {
         .collect()
     }
 
+    /// Held across a read and its write, so a synchronization cannot land between them.
+    pub(super) fn hold(&self) -> Result<super::lock::Guard, Error> {
+        // A library held in memory has no folder and no other writer.
+        let file = self.db.path().filter(|path| !path.is_empty());
+        match file.and_then(|path| std::path::Path::new(path).parent()) {
+            Some(directory) => super::lock::hold(directory).map_err(|_| Error::Storage),
+            None => Ok(super::lock::Guard::none()),
+        }
+    }
+
     pub fn delete_preset(&mut self, id: &str) -> Result<(), Error> {
+        let _lock = self.hold()?;
         let removed = self.db.execute("DELETE FROM preset WHERE id = ?1", [id])?;
         if removed == 0 {
             return Err(Error::NotFound);
@@ -714,6 +726,7 @@ impl Store {
     }
 
     pub fn save_selection(&mut self, input: &SelectionInput) -> Result<Selection, Error> {
+        let _lock = self.hold()?;
         let (items, composites) = encode_selection(input)?;
         let now = now();
         let tx = self
@@ -758,6 +771,7 @@ impl Store {
     }
 
     pub fn delete_selection(&mut self, id: &str) -> Result<(), Error> {
+        let _lock = self.hold()?;
         let removed = self
             .db
             .execute("DELETE FROM selection WHERE id = ?1", [id])?;
@@ -829,6 +843,7 @@ impl Store {
         new: &NewCapability,
         current: bool,
     ) -> Result<Imported, Error> {
+        let _lock = self.hold()?;
         validate(new)?;
         if !identity_ok(new) {
             return Err(Error::Invalid);

@@ -56,17 +56,22 @@ fn read(directory: &Path) -> io::Result<State> {
         _ => return Err(bad()),
     }
     let bytes = store::read_bounded(&path, MAX_FILE).ok_or_else(bad)?;
-    let state: State = serde_json::from_slice(&bytes).map_err(|_| bad())?;
-    if state.schema_version != 1
-        || state.presets.len() > super::environment::MAX_PRESETS
-        || state
+    parse(&bytes).ok_or_else(bad)
+}
+
+pub(super) fn valid_file(bytes: &[u8]) -> bool {
+    parse(bytes).is_some()
+}
+
+fn parse(bytes: &[u8]) -> Option<State> {
+    let state: State = serde_json::from_slice(bytes).ok()?;
+    let valid = state.schema_version == 1
+        && state.presets.len() <= super::environment::MAX_PRESETS
+        && state
             .presets
             .iter()
-            .any(|(id, choice)| !id_ok(id) || !choice.valid() || matches!(choice, Choice::Load))
-    {
-        return Err(bad());
-    }
-    Ok(state)
+            .all(|(id, choice)| id_ok(id) && choice.valid() && !matches!(choice, Choice::Load));
+    valid.then_some(state)
 }
 
 pub fn get(directory: &Path, selection: &str) -> io::Result<Choice> {
@@ -80,6 +85,7 @@ pub fn set(directory: &Path, selection: &str, choice: &Choice) -> io::Result<()>
     if !id_ok(selection) || !choice.valid() {
         return Err(io::Error::other("invalid"));
     }
+    let _lock = super::lock::hold(directory)?;
     let mut state = read(directory)?;
     if matches!(choice, Choice::Load) {
         state.presets.remove(selection);

@@ -103,6 +103,7 @@ impl Snapshot {
         selected: &BTreeSet<String>,
     ) -> io::Result<()> {
         let key = self.key(preset)?;
+        let _sync = super::lock::hold(directory)?;
         let _lock =
             crate::agentconfig::vault::exclusive(&directory.join("project-instructions.lock"))?;
         let mut state = read(directory)?;
@@ -559,21 +560,26 @@ fn read(directory: &Path) -> io::Result<State> {
     let bytes = store::read_bounded(&path, MAX_STATE + 1)
         .filter(|b| b.len() as u64 <= MAX_STATE)
         .ok_or_else(bad)?;
-    let state: State = serde_json::from_slice(&bytes).map_err(|_| bad())?;
-    if state.schema_version != 1
-        || state.choices.len() > MAX_CHOICES
-        || state.choices.iter().any(|(key, sections)| {
-            !key.split_once(':').is_some_and(|(preset, project)| {
+    parse(&bytes).ok_or_else(bad)
+}
+
+pub(super) fn valid_file(bytes: &[u8]) -> bool {
+    bytes.len() as u64 <= MAX_STATE && parse(bytes).is_some()
+}
+
+fn parse(bytes: &[u8]) -> Option<State> {
+    let state: State = serde_json::from_slice(bytes).ok()?;
+    let valid = state.schema_version == 1
+        && state.choices.len() <= MAX_CHOICES
+        && state.choices.iter().all(|(key, sections)| {
+            key.split_once(':').is_some_and(|(preset, project)| {
                 super::role_instructions::id_ok(preset) && hex(project)
-            }) || sections.len() > MAX_SECTIONS
-                || sections
+            }) && sections.len() <= MAX_SECTIONS
+                && sections
                     .iter()
-                    .any(|(id, saved)| !hex(id) || !hex(&saved.hash))
-        })
-    {
-        return Err(bad());
-    }
-    Ok(state)
+                    .all(|(id, saved)| hex(id) && hex(&saved.hash))
+        });
+    valid.then_some(state)
 }
 
 #[cfg(test)]

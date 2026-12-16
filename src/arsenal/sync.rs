@@ -372,6 +372,12 @@ fn reconcile_at(
     let lock = File::create(paths.local.join("lock")).map_err(|e| format!("lock: {e}"))?;
     let _guard = nix::fcntl::Flock::lock(lock, nix::fcntl::FlockArg::LockExclusiveNonblock)
         .map_err(|_| "busy".to_owned())?;
+    // No preset, selection or settings file changes under a run: what it compared is what it writes.
+    let _library = store.hold().map_err(store_text)?;
+    let _settings = match &paths.metadata {
+        Some(directory) => Some(super::lock::hold(directory).map_err(|e| format!("lock: {e}"))?),
+        None => None,
+    };
     let mut local = load_local(paths)?;
     let mut cache = Cache::new();
     if local.published.is_none() {
@@ -467,6 +473,19 @@ fn reconcile_at(
         LIBRARY_DEVICES,
     );
     metadata::merge_status(&mut status, metadata.map(|(status, _)| status));
+    if paths.metadata.is_some() {
+        // A computer that writes no settings journal runs a version that cannot receive them.
+        for peer in &status.peers {
+            let journal = paths.shared.join("v1").join(METADATA_DEVICES).join(&peer.device);
+            if !journal.is_dir() {
+                status.pending.push(note(
+                    "device",
+                    &peer.host,
+                    "runs an older version: settings do not reach it; install the same version",
+                ));
+            }
+        }
+    }
     Ok(status)
 }
 
@@ -1168,6 +1187,45 @@ pub fn settle(store: &mut Store, paths: &Paths, host: &str) -> Result<Status, St
     Ok(status)
 }
 
+/// The copy a conflict keeps starts with its original's settings (hooks, MCP, instructions, role),
+/// which are filed under the selection's id, not with none. A file that cannot be read is left alone;
+/// the other computer's version of it is in the metadata backups.
+fn inherit_settings(directory: &Path, id: &str, copy: &str) -> Result<(), String> {
+    for (name, field) in [
+        ("environment.json", "presets"),
+        ("environment-codex.json", "presets"),
+        ("role-instructions.json", "presets"),
+        ("project-instructions.json", "choices"),
+    ] {
+        let path = directory.join(name);
+        let Some(bytes) = crate::native::store::read_bounded(&path, 2 * 1024 * 1024) else {
+            continue;
+        };
+        let Ok(mut file) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+            continue;
+        };
+        let Some(entries) = file[field].as_object_mut() else {
+            continue;
+        };
+        let added: Vec<_> = entries
+            .iter()
+            .filter_map(|(entry, value)| {
+                // `<id>` or `<id>:<project>`.
+                let rest = entry.strip_prefix(id)?;
+                (rest.is_empty() || rest.starts_with(':'))
+                    .then(|| (format!("{copy}{rest}"), value.clone()))
+            })
+            .collect();
+        if added.is_empty() {
+            continue;
+        }
+        entries.extend(added);
+        let bytes = serde_json::to_vec(&file).map_err(|e| e.to_string())?;
+        crate::native::store::write_atomic(&path, &bytes).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 /// Ends each conflict: the chosen head stays, every other head is kept (as an older revision of a
 /// capability, as a copy of a preset or selection), and a merge record makes one head again.
 #[allow(clippy::too_many_arguments)]
@@ -1257,6 +1315,13 @@ fn resolve_conflicts(
                         copy,
                     )?;
                     wrote += 1;
+                    if let (Some(directory), Some(id), Some(copy_id)) = (
+                        &paths.metadata,
+                        key.strip_prefix("selection/"),
+                        copy_key.strip_prefix("selection/"),
+                    ) {
+                        inherit_settings(directory, id, copy_id)?;
+                    }
                 } else if waiting {
                     continue;
                 }
