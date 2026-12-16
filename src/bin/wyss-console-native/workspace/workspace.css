@@ -237,3 +237,7 @@
 
 /* What a package row adds lines up with its name. */
 .workspace .package-extra { margin-left: 32px; margin-bottom: 4px; }
+
+.new-skill { padding: 20px; }
+.new-skill-name { font-weight: 700; }
+.new-skill-title { font-size: 1.25em; font-weight: 700; }

@@ -402,6 +402,16 @@ impl Draft {
         }
     }
 
+    /// Turns a skill on or off by its name, whether a library copy or the name stands for it.
+    pub fn set_named(&mut self, name: &str, copies: &BTreeSet<String>, on: bool) {
+        if !on {
+            self.items.retain(|item| !copies.contains(&item.capability));
+            self.keep_skill(name, false);
+        } else if !self.items.iter().any(|item| copies.contains(&item.capability)) {
+            self.keep_skill(name, true);
+        }
+    }
+
     pub fn set_skill(&mut self, id: &str, on: bool) {
         set_skill(&mut self.items, id, on);
         if on
@@ -2147,6 +2157,20 @@ mod estimate_tests {
         fs::write(codex.join("config.toml"), "[").unwrap();
         assert!(!load(&draft).available);
         assert!(draft.items.is_empty());
+    }
+
+    #[test]
+    fn a_skill_by_name_is_off_only_when_both_the_name_and_its_copy_are_gone() {
+        let mut draft = Draft::basic(&places(), None, CLAUDE);
+        let copies = BTreeSet::from(["copy".to_owned()]);
+        draft.set_named("own", &copies, true);
+        assert_eq!(draft.kept(), ["own"]);
+        draft.set_skill("copy", true);
+        draft.set_named("own", &copies, false);
+        assert!(draft.kept().is_empty() && draft.items.is_empty());
+        draft.set_skill("copy", true);
+        draft.set_named("own", &copies, true);
+        assert!(draft.kept().is_empty(), "its copy already stands for it");
     }
 
     fn places() -> Places {

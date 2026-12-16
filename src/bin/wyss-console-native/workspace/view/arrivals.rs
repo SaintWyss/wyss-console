@@ -1,0 +1,255 @@
+//! The notice for skills installed since the owner last looked. A launch with a selection has each
+//! one off; here they choose which launches get it.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use wyss_console::arsenal::{environment, seen};
+
+use super::*;
+
+/// The new skills and the agents that have each one.
+type Arrivals = BTreeMap<String, BTreeSet<String>>;
+/// Each launch that can take one of them: its id and name, and its agent.
+type Targets = Vec<(String, String, String)>;
+/// What was marked: skill name, launch id, on.
+type Choices = Vec<(String, String, bool)>;
+
+fn look(places: &Places) -> (Arrivals, Targets) {
+    let mut found = Arrivals::new();
+    let Some(directory) = environment::directory() else {
+        return (found, Targets::new());
+    };
+    for agent in [CLAUDE, CODEX] {
+        let new = model::installed_skills(places, agent, &places.home)
+            .ok()
+            .and_then(|installed| seen::unseen(&directory, agent, &installed).ok());
+        for name in new.unwrap_or_default() {
+            found.entry(name).or_default().insert(agent.to_owned());
+        }
+    }
+    let launches = if found.is_empty() {
+        Vec::new()
+    } else {
+        launch::list_for_editor(places).map(|list| list.launches).unwrap_or_default()
+    };
+    let targets = launches
+        .into_iter()
+        .filter(|launch| !launch::is_fixed(&launch.id))
+        .filter_map(|launch| match &launch.kind {
+            Kind::Session { agent, .. } if found.values().any(|agents| agents.contains(agent)) => {
+                Some((launch.id.clone(), launch.name.clone(), agent.clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    (found, targets)
+}
+
+/// The notice is answered: these names are not new any more.
+fn announced(found: &Arrivals) {
+    let Some(directory) = environment::directory() else {
+        return;
+    };
+    for agent in [CLAUDE, CODEX] {
+        let names: BTreeSet<String> = found
+            .iter()
+            .filter(|(_, agents)| agents.contains(agent))
+            .map(|(name, _)| name.clone())
+            .collect();
+        if !names.is_empty() {
+            let _ = seen::mark(&directory, agent, &names);
+        }
+    }
+}
+
+fn apply(places: &Places, choices: &Choices) -> Result<(), String> {
+    let catalog = Catalog::load(places);
+    let listing = launch::list_for_editor(places)?;
+    for entry in &listing.launches {
+        let Kind::Session { agent, .. } = &entry.kind else {
+            continue;
+        };
+        let own: Vec<_> = choices.iter().filter(|(_, id, _)| *id == entry.id).collect();
+        if own.is_empty() {
+            continue;
+        }
+        let live = catalog.live_skills(agent, std::path::Path::new(&entry.directory))?;
+        let store = catalog.store.as_ref().map(|store| store.lock().unwrap());
+        let mut draft = Draft::load(places, Some(entry), agent, store.as_deref(), &live)?;
+        for (name, _, on) in own {
+            let copies = catalog
+                .library
+                .iter()
+                .filter(|item| item.provider == *agent && item.kind == "skill" && item.name == *name)
+                .map(|item| item.id.clone())
+                .collect();
+            draft.set_named(name, &copies, *on);
+        }
+        drop(store);
+        if draft.dirty() {
+            model::save(places, &draft)?;
+        }
+    }
+    Ok(())
+}
+
+fn show(screen: &Screen, found: Arrivals, targets: Targets, open: Rc<Cell<bool>>) {
+    let Some(window) = screen.window.upgrade() else {
+        return;
+    };
+    open.set(true);
+    let dialog = gtk::Window::builder()
+        .title(tr("New skill"))
+        .transient_for(&window)
+        .modal(true)
+        .default_width(420)
+        .build();
+    dialog.set_application(window.application().as_ref());
+    dialog.set_destroy_with_parent(true);
+    let content = vertical(12);
+    content.add_css_class("new-skill");
+    dialog.set_child(Some(&content));
+    content.append(&label(&tr("New skill"), "new-skill-title"));
+    let skills = vertical(12);
+    let mut boxes = Vec::new();
+    for (name, agents) in &found {
+        let group = vertical(4);
+        group.append(&label(name, "new-skill-name"));
+        for (id, launch, agent) in &targets {
+            if !agents.contains(agent) {
+                continue;
+            }
+            let check = gtk::CheckButton::with_label(launch);
+            boxes.push((name.clone(), id.clone(), check.clone()));
+            group.append(&check);
+        }
+        skills.append(&group);
+    }
+    let scrolled = scroll(&skills);
+    scrolled.set_propagate_natural_height(true);
+    scrolled.set_max_content_height(360);
+    content.append(&scrolled);
+    let status = label("", "notice");
+    status.set_visible(false);
+    content.append(&status);
+    let actions = horizontal(8);
+    actions.set_halign(gtk::Align::End);
+    let later = button(&tr("Not now"), "it");
+    let turn_on = button(&tr("Save"), "primary");
+    actions.append(&later);
+    actions.append(&turn_on);
+    content.append(&actions);
+
+    // Closing it any other way answers it too: nothing is turned on.
+    let answered = found.clone();
+    let flag = open.clone();
+    dialog.connect_close_request(move |_| {
+        announced(&answered);
+        flag.set(false);
+        glib::Propagation::Proceed
+    });
+    let weak = dialog.downgrade();
+    later.connect_clicked(move |_| {
+        if let Some(dialog) = weak.upgrade() {
+            dialog.close();
+        }
+    });
+    let weak = dialog.downgrade();
+    let screen = screen.clone();
+    turn_on.connect_clicked(move |save| {
+        let choices: Choices = boxes
+            .iter()
+            .map(|(name, id, check)| (name.clone(), id.clone(), check.is_active()))
+            .collect();
+        let selected = screen.selected.borrow().clone();
+        // The open editor holds its own copy of that launch: saving under it would lose one of the two.
+        if screen.unsaved.get() && choices.iter().any(|(_, id, _)| Some(id) == selected.as_ref()) {
+            status.set_text(&tr("Save the open launch first."));
+            status.set_visible(true);
+            return;
+        }
+        save.set_sensitive(false);
+        let (places, io, screen) = (screen.places.clone(), screen.io.clone(), screen.clone());
+        let (weak, status, save) = (weak.clone(), status.clone(), save.clone());
+        glib::spawn_future_local(async move {
+            let result = gio::spawn_blocking(move || {
+                let _writing = io.lock().unwrap();
+                apply(&places, &choices)
+            })
+            .await
+            .unwrap_or_else(|_| Err(tr(CATALOG_UNAVAILABLE)));
+            match result {
+                Ok(()) => {
+                    if let Some(dialog) = weak.upgrade() {
+                        dialog.close();
+                    }
+                    screen.reload(selected.map(Pending::Open));
+                }
+                Err(error) => {
+                    status.set_text(&error);
+                    status.set_visible(true);
+                    save.set_sensitive(true);
+                }
+            }
+        });
+    });
+    dialog.present();
+}
+
+/// Looks whenever Workspace comes into view and when the owner's skill folders change under it.
+pub(super) fn watch(root: &gtk::Box, screen: &Screen) {
+    let open = Rc::new(Cell::new(false));
+    let check: Rc<dyn Fn()> = {
+        let screen = screen.clone();
+        let open = open.clone();
+        Rc::new(move || {
+            if open.get() {
+                return;
+            }
+            let (screen, open) = (screen.clone(), open.clone());
+            let places = screen.places.clone();
+            glib::spawn_future_local(async move {
+                let Ok((found, targets)) = gio::spawn_blocking(move || look(&places)).await else {
+                    return;
+                };
+                if found.is_empty() || open.get() {
+                    return;
+                }
+                if targets.is_empty() {
+                    announced(&found);
+                    return;
+                }
+                show(&screen, found, targets, open);
+            });
+        })
+    };
+    let mapped = check.clone();
+    root.connect_map(move |_| mapped());
+    let changes = Rc::new(Cell::new(0u64));
+    let monitors: Vec<gio::FileMonitor> = [".claude/skills", ".agents/skills", ".codex/skills"]
+        .iter()
+        .filter_map(|path| {
+            let monitor = gio::File::for_path(screen.places.home.join(path))
+                .monitor(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE)
+                .ok()?;
+            let (root, changes, check) = (root.downgrade(), changes.clone(), check.clone());
+            monitor.connect_changed(move |_, _, _, _| {
+                let change = changes.get().wrapping_add(1);
+                changes.set(change);
+                let (root, changes, check) = (root.clone(), changes.clone(), check.clone());
+                // A skill arrives file by file: look once the folder is quiet.
+                glib::timeout_add_local_once(std::time::Duration::from_secs(2), move || {
+                    if changes.get() == change && root.upgrade().is_some_and(|root| root.is_mapped()) {
+                        check();
+                    }
+                });
+            });
+            Some(monitor)
+        })
+        .collect();
+    root.connect_destroy(move |_| {
+        for monitor in &monitors {
+            monitor.cancel();
+        }
+    });
+}

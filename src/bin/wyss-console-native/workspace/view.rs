@@ -484,6 +484,8 @@ struct Screen {
     reload_id: Rc<Cell<u64>>,
     edit_id: Rc<Cell<u64>>,
     preview: Rc<Cell<bool>>,
+    /// Whether the open editor has changes that were not saved.
+    unsaved: Rc<Cell<bool>>,
     scans: Arc<InstalledScanCache>,
     pending: Rc<RefCell<Option<Pending>>>,
     saving: Rc<WriteState>,
@@ -492,6 +494,8 @@ struct Screen {
     recent: Option<crate::host::Host>,
     try_launch: Option<Action>,
 }
+
+mod arrivals;
 
 use gtk::glib;
 
@@ -844,6 +848,7 @@ impl Screen {
         let editor = self.editor.upgrade()?;
         self.pending.borrow_mut().take();
         self.preview.set(false);
+        self.unsaved.set(false);
         let id = self.edit_id.get().wrapping_add(1);
         self.edit_id.set(id);
         editor.set_sensitive(self.editor_enabled());
@@ -1090,6 +1095,7 @@ pub fn build(
         reload_id: Rc::default(),
         edit_id: Rc::default(),
         preview: Rc::default(),
+        unsaved: Rc::default(),
         scans: Arc::default(),
         pending: Rc::default(),
         saving: Rc::default(),
@@ -1098,6 +1104,7 @@ pub fn build(
     };
     let saving = screen.saving.clone();
     window.connect_close_request(move |_| saving.request_close());
+    arrivals::watch(&root, &screen);
     new.set_sensitive(false);
     for (name, commands) in [(t!("Agent"), false), (t!("System commands"), true)] {
         let item = button(&tr(name), "it");
@@ -1764,6 +1771,7 @@ fn agent_editor(
     let summary = tab_content(&stack, "summary").map(|page| page.downgrade());
     let check = gio::SimpleAction::new("check-save", None);
     check.connect_activate({
+        let unsaved = screen.unsaved.clone();
         let catalog = catalog.clone();
         let data = data.clone();
         let skills_directory = skills_directory.clone();
@@ -1773,6 +1781,7 @@ fn agent_editor(
                 clear(&page);
             }
             let current = draft.borrow();
+            unsaved.set(current.dirty());
             let ready = verified_skills(
                 catalog.borrow().guide.is_some(),
                 skills_directory.borrow().as_deref(),
