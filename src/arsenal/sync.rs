@@ -480,7 +480,11 @@ pub fn input_stamp(paths: &Paths) -> Result<InputStamp, String> {
     let stamp = |meta: fs::Metadata| (meta.ino(), meta.len(), meta.mtime(), meta.mtime_nsec());
     let mut stamps = Vec::new();
     if let Some(directory) = &paths.metadata {
-        for name in metadata::FILES {
+        // The library database too: a preset or selection saved here has to leave on its own.
+        for name in metadata::FILES
+            .into_iter()
+            .chain(["arsenal.sqlite", "arsenal.sqlite-wal"])
+        {
             stamps.push(fs::symlink_metadata(directory.join(name)).ok().map(stamp));
         }
     }

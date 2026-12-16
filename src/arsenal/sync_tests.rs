@@ -3743,3 +3743,12 @@ fn metadata_accepts_documentation_that_only_looks_like_a_secret() {
     .unwrap();
     assert_eq!(first.sync().published, 2);
 }
+
+#[test]
+fn a_saved_selection_changes_the_poll_stamp() {
+    let dir = shared();
+    let machine = metadata_machine(&dir, "fixture-a");
+    let before = input_stamp(&machine.paths).unwrap();
+    fs::write(metadata_file(&machine, "arsenal.sqlite"), b"saved").unwrap();
+    assert_ne!(before, input_stamp(&machine.paths).unwrap());
+}
