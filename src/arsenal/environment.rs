@@ -45,7 +45,7 @@ impl Spec for HomeSpec {
         self.validate().is_ok()
     }
     fn unchanged(&self) -> bool {
-        self.is_default()
+        *self == Self::default()
     }
 }
 
@@ -55,7 +55,7 @@ impl Spec for CodexHomeSpec {
         self.validate().is_ok()
     }
     fn unchanged(&self) -> bool {
-        self.is_default()
+        *self == Self::default()
     }
 }
 

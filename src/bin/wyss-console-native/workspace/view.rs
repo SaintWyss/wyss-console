@@ -1859,14 +1859,9 @@ fn agent_editor(
         glib::spawn_future_local(async move {
             let scans = screen.scans.clone();
             let loaded = gio::spawn_blocking(move || {
-                let mut current = current;
                 let mut fresh = Catalog::load(&places);
-                match fresh.live_skills(&current.agent, std::path::Path::new(&current.directory)) {
-                    Ok(live) => {
-                        let store = fresh.store.as_ref().map(|store| store.lock().unwrap());
-                        current.include_new_skills(store.as_deref(), &live);
-                    }
-                    Err(_) => fresh.guide = None,
+                if fresh.live_skills(&current.agent, std::path::Path::new(&current.directory)).is_err() {
+                    fresh.guide = None;
                 }
                 let fresh = Arc::new(fresh);
                 scans.invalidate();
@@ -1883,11 +1878,6 @@ fn agent_editor(
             skills_directory.take();
             data.take();
             if let Ok((current, fresh)) = loaded {
-                {
-                    let mut draft = draft.borrow_mut();
-                    draft.items = current.items;
-                    draft.new_skills = current.new_skills;
-                }
                 let message = if fresh.guide.is_none() {
                     tr(CATALOG_UNAVAILABLE)
                 } else {

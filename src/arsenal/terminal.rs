@@ -40,6 +40,8 @@ pub struct Input<'a> {
     pub version: Option<String>,
     pub evidence: Option<ArsenalEvidence>,
     pub installed: &'a LaunchScan,
+    /// Installed skills the launch keeps on by name, besides the selection's copies.
+    pub keep: &'a [String],
     /// The project's folder name, for display, and its key, for the hash.
     pub project: Option<(String, String)>,
 }
@@ -239,6 +241,7 @@ pub fn plan(input: Input<'_>) -> TerminalPlan {
     if provider != "codex" {
         kept.extend(materialize.iter().map(|m: &crate::native::arsenal::Materialize| m.name.clone()));
     }
+    kept.extend(input.keep.iter().cloned());
     let mut composites = Vec::new();
     for composite in &input.installed.composites {
         let keep = kept_composites.contains(composite.key.as_str());
@@ -677,6 +680,7 @@ mod tests {
             version: Some("2.1.314 (Claude Code)".into()),
             evidence,
             installed,
+            keep: &[],
             project: Some(("app".into(), "key".into())),
         }
     }
@@ -745,6 +749,15 @@ mod tests {
             .map(|m| (m.name.as_str(), m.revision))
             .collect();
         assert_eq!(copies, [("design", 1)]);
+    }
+
+    #[test]
+    fn a_skill_kept_by_name_stays_on_without_a_copy_and_the_rest_go_off() {
+        let installed = scan(vec![skill("big", "user", b"x"), skill("other", "user", b"y")], Vec::new());
+        let sel = selection(&[]);
+        let keep = ["big".to_owned()];
+        let plan = plan(Input { keep: &keep, ..input(&sel, Vec::new(), &installed, Some(EVIDENCE)) });
+        assert_eq!(plan.excluded, ["other"]);
     }
 
     #[test]

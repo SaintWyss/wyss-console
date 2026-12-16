@@ -65,6 +65,10 @@ pub struct CodexHomeSpec {
     pub mcp: BTreeMap<String, bool>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub account_skills_off: Vec<String>,
+    /// Installed skills without a library copy that this launch keeps on, by name. A launch with a
+    /// selection switches off every installed skill it does not keep.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skills_on: Vec<String>,
     /// Plugins switched off in this launch's own `config.toml`, by `name@marketplace`. Codex does
     /// not honor this as a `-c` override, so a launch with any needs its own folder.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -83,6 +87,7 @@ impl Default for CodexHomeSpec {
             hooks_off: Vec::new(),
             mcp: BTreeMap::new(),
             account_skills_off: Vec::new(),
+            skills_on: Vec::new(),
             plugins_off: Vec::new(),
         }
     }
@@ -112,6 +117,9 @@ impl CodexHomeSpec {
                 .len()
                 != self.account_skills_off.len()
             || !self.hooks_off.iter().all(|k| key_ok(k))
+            || self.skills_on.len() > MAX_NAMES
+            || self.skills_on.iter().collect::<BTreeSet<_>>().len() != self.skills_on.len()
+            || !self.skills_on.iter().all(|name| launch_home::name_ok(name))
             || self.hooks_off.iter().collect::<BTreeSet<_>>().len() != self.hooks_off.len()
         {
             return Err("home_invalid");
@@ -131,8 +139,10 @@ impl CodexHomeSpec {
     }
 
     /// The preset changes nothing.
+    /// Whether a launch needs nothing of its own built. The skills kept by name only shape which
+    /// ones are switched off, so they do not count.
     pub fn is_default(&self) -> bool {
-        self == &Self::default()
+        Self { skills_on: Vec::new(), ..self.clone() } == Self::default()
     }
 }
 

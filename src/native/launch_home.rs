@@ -78,6 +78,10 @@ pub struct HomeSpec {
     /// (`anthropic-skills:<name>`).
     #[serde(default)]
     pub account_skills_off: Vec<String>,
+    /// Installed skills without a library copy that this launch keeps on, by name. A launch with a
+    /// selection switches off every installed skill it does not keep.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skills_on: Vec<String>,
     /// The level a plugin with modes starts with in this launch, by plugin name. Absent keeps
     /// the owner's.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -101,6 +105,7 @@ impl Default for HomeSpec {
             memory: true,
             agents: true,
             account_skills_off: Vec::new(),
+            skills_on: Vec::new(),
             plugin_modes: Default::default(),
         }
     }
@@ -138,6 +143,9 @@ impl HomeSpec {
                 .iter()
                 .all(|n| n.strip_prefix(ACCOUNT_PREFIX).is_some_and(name_ok))
             || !unique(&self.account_skills_off)
+            || self.skills_on.len() > MAX_NAMES
+            || !unique(&self.skills_on)
+            || !self.skills_on.iter().all(|n| name_ok(n))
             || !self.rules_off.iter().all(|n| name_ok(n))
             || !mcp.iter().all(|n| name_ok(n))
             || !self.plugins_off.iter().all(|n| name_ok(n))
@@ -169,8 +177,10 @@ impl HomeSpec {
     }
 
     /// The preset changes nothing: the launch can use the owner's own folder.
+    /// Whether a launch needs nothing of its own built. The skills kept by name only shape which
+    /// ones are switched off, so they do not count.
     pub fn is_default(&self) -> bool {
-        self == &Self::default()
+        Self { skills_on: Vec::new(), ..self.clone() } == Self::default()
     }
 }
 
@@ -1862,7 +1872,10 @@ mod plugin_mode_tests {
     fn a_chosen_level_beats_the_owners_and_off_beats_both() {
         let owner = serde_json::json!({"env": {"CAVEMAN_DEFAULT_MODE": "lite"}, "enabledPlugins": {"caveman@caveman": true}});
         let mut spec = HomeSpec::default();
-        assert!(!serde_json::to_string(&spec).unwrap().contains("plugin_modes"));
+        let written = serde_json::to_string(&spec).unwrap();
+        assert!(!written.contains("plugin_modes") && !written.contains("skills_on"));
+        let kept = HomeSpec { skills_on: vec!["own".into()], ..HomeSpec::default() };
+        assert!(kept.is_default() && kept != HomeSpec::default(), "kept, but no home to build");
         spec.plugin_modes.insert("caveman".into(), "ultra".into());
         assert_eq!(settings(&owner, &spec)["env"]["CAVEMAN_DEFAULT_MODE"], "ultra");
         spec.plugins_off.push("caveman@caveman".into());

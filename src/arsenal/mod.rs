@@ -14,6 +14,7 @@ pub mod project_instructions;
 pub mod role_instructions;
 pub mod suggestion;
 pub mod roles;
+pub mod seen;
 pub mod store;
 pub mod sync;
 pub mod terminal;

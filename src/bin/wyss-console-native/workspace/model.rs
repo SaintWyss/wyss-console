@@ -270,7 +270,6 @@ pub struct Draft {
     pub before: Vec<String>,
     pub selection: Option<Selection>,
     pub items: Vec<Item>,
-    pub new_skills: BTreeSet<String>,
     initial_items: Vec<Item>,
     initial: Initial,
     baseline: Option<Box<Draft>>,
@@ -291,7 +290,6 @@ impl Draft {
             before: vec![],
             selection: None,
             items: vec![],
-            new_skills: BTreeSet::new(),
             initial_items: vec![],
             initial: Initial::default(),
             baseline: None,
@@ -369,6 +367,12 @@ impl Draft {
         if draft.selection.is_none() {
             draft.items = all_items(store, &draft.agent, live_skills)?;
         }
+        // Without a selection every installed skill loads: the draft says so by name, so saving a
+        // selection keeps them all but the ones switched off.
+        if draft.selection.is_none() {
+            let installed = installed_skills(places, &draft.agent, Path::new(&draft.directory))?;
+            *draft.kept_mut() = installed.into_iter().collect();
+        }
         draft.initial_items.clone_from(&draft.items);
         draft.initial = Initial {
             claude: draft.claude.clone(),
@@ -376,50 +380,25 @@ impl Draft {
             project: Some(draft.project.clone()),
         };
         draft.baseline = Some(Box::new(draft.clone()));
-        draft.include_new_skills(store, live_skills);
         Ok(draft)
     }
 
-    pub fn include_new_skills(&mut self, store: Option<&Store>, live_skills: &BTreeSet<String>) {
-        let (Some(selection), Some(store)) = (&self.selection, store) else {
-            return;
-        };
-        if let Ok(items) = store.list() {
-            let selected = self
-                .items
-                .iter()
-                .map(|item| item.capability.as_str())
-                .collect::<BTreeSet<_>>();
-            let mut names = items
-                .iter()
-                .filter(|item| {
-                    item.provider == self.agent
-                        && item.kind == "skill"
-                        && selected.contains(item.id.as_str())
-                })
-                .map(|item| item.name.clone())
-                .collect::<BTreeSet<_>>();
-            for item in items {
-                if item.provider == self.agent
-                    && live_skills.contains(&item.id)
-                    && item.updated_at > selection.updated_at
-                    && !self.new_skills.contains(&item.id)
-                    && !names.contains(&item.name)
-                    && !self
-                        .initial_items
-                        .iter()
-                        .any(|selected| selected.capability == item.id)
-                    && store.detail(&item.id, None).is_ok_and(|detail| {
-                        detail.revisions.iter().any(|revision| {
-                            revision.number == 1 && revision.created_at > selection.updated_at
-                        })
-                    })
-                {
-                    set_skill(&mut self.items, &item.id, true);
-                    names.insert(item.name);
-                    self.new_skills.insert(item.id);
-                }
-            }
+    /// Installed skills this launch keeps on by name, without a library copy.
+    pub fn kept(&self) -> &[String] {
+        if self.agent == CLAUDE { &self.claude.skills_on } else { &self.codex.skills_on }
+    }
+
+    fn kept_mut(&mut self) -> &mut Vec<String> {
+        if self.agent == CLAUDE { &mut self.claude.skills_on } else { &mut self.codex.skills_on }
+    }
+
+    pub fn keep_skill(&mut self, name: &str, on: bool) {
+        let kept = self.kept_mut();
+        if !on {
+            kept.retain(|own| own != name);
+        } else if !kept.iter().any(|own| own == name) {
+            kept.push(name.to_owned());
+            kept.sort();
         }
     }
 
@@ -471,8 +450,7 @@ impl Draft {
     }
 
     fn needs_selection(&self) -> bool {
-        !self.new_skills.is_empty()
-            || self.items != self.initial_items
+        self.items != self.initial_items
             || &self.project != self.initial.project.as_ref().unwrap_or(&Choice::Load)
             || if self.agent == CLAUDE {
                 self.claude != self.initial.claude
@@ -594,7 +572,6 @@ pub fn change_agent(
 ) -> Result<(), String> {
     let items = all_items(store, agent, live_skills)?;
     draft.agent = agent.into();
-    draft.new_skills.clear();
     draft.permission = draft
         .permission
         .take()
@@ -1390,6 +1367,8 @@ pub struct SkillRow {
     stored: Option<String>,
     other_selected: Vec<String>,
     independent: bool,
+    /// Installed on its own with a `SKILL.md`: a session can actually load it.
+    loadable: bool,
     plugins: Vec<String>,
 }
 
@@ -1425,6 +1404,24 @@ pub fn ordered_skill_groups<T>(groups: BTreeMap<&str, T>) -> Vec<(&str, T)> {
 
 fn skill_group_rank(area: &str) -> usize {
     tree::area_rank(area).unwrap_or(usize::MAX)
+}
+
+/// The skills installed for `agent` on their own (not by a plugin or the account), by name.
+pub fn installed_skills(places: &Places, agent: &str, directory: &Path) -> Result<BTreeSet<String>, String> {
+    let closed = || crate::t!("Could not check what can load.").to_owned();
+    let guide = agentconfig::guide::scan_process().filter(|(guide, _)| !guide.truncated).ok_or_else(closed)?;
+    let sources = SkillSources::read(&guide, agent, directory, &places.home).map_err(|_| closed())?;
+    Ok(guide
+        .0
+        .entries
+        .iter()
+        .filter(|entry| {
+            entry.tool == agent && entry.kind == "skill" && !entry.set.starts_with("account:")
+                && entry.unreadable != Some("no_skill_file")
+                && matches!(sources.0.get(&entry.id), Some(None))
+        })
+        .map(|entry| entry.name.clone())
+        .collect())
 }
 
 /// Where a plugin's package goes: its own placement, else where most of its skills are.
@@ -1632,7 +1629,8 @@ impl Skills {
             .stored
             .as_ref()
             .is_some_and(|id| !self.reasons.contains_key(id));
-        if !can_use_library && row.account.is_none() {
+        // An installed skill always has a switch; one only a plugin brings follows its plugin.
+        if !can_use_library && row.account.is_none() && !row.loadable {
             return None;
         }
         let library_on = row
@@ -1644,7 +1642,8 @@ impl Skills {
             .account
             .as_ref()
             .is_some_and(|key| !draft.account_skill_exclusions().contains(key));
-        Some(library_on || account_on)
+        let by_name = row.loadable && row.account.is_none() && draft.kept().contains(&row.name);
+        Some(library_on || account_on || by_name)
     }
 
     pub fn set_row(&self, draft: &mut Draft, row: &SkillRow, on: bool) {
@@ -1653,8 +1652,13 @@ impl Skills {
         for id in &row.other_selected {
             draft.set_skill(id, false);
         }
+        let copy = row.stored.as_ref().filter(|id| !self.reasons.contains_key(*id));
         if let Some(id) = &row.stored {
-            draft.set_skill(id, on && !self.reasons.contains_key(id));
+            draft.set_skill(id, on && copy.is_some());
+        }
+        if row.loadable && row.account.is_none() {
+            // The name is only needed when no copy stands for the skill.
+            draft.keep_skill(&row.name, on && copy.is_none());
         }
         if let Some(key) = &row.account {
             draft.set_account_skill(key, on);
@@ -1673,7 +1677,7 @@ impl Skills {
                 },
                 String::as_str,
             ),
-            None if row.account.is_none() => crate::t!("Read only"),
+            None if row.account.is_none() && !row.loadable => crate::t!("Read only"),
             None => "",
         }
     }
@@ -1829,6 +1833,7 @@ fn catalog_rows(
                 account,
                 stored,
                 other_selected,
+                loadable: independent.clone().any(|entry| entry.unreadable != Some("no_skill_file")),
                 independent: independent.count() != 0,
                 plugins,
             })
@@ -2041,6 +2046,11 @@ mod estimate_tests {
             ["account", "own-link", "plugin-on", "shared"]
         );
         assert_eq!(skills.counts(&draft), (3, 4));
+        // Without a selection every installed skill loads, so saving one must keep them all by name.
+        let global = Draft::load(&places, None, CLAUDE, None, &BTreeSet::new()).unwrap();
+        assert!(global.kept().contains(&"own-link".to_owned()), "{:?}", global.kept());
+        assert!(!global.kept().contains(&"plugin-on".to_owned()));
+
         set_plugin(&mut draft, "package@two", false);
         assert_eq!(names(&skills, &draft), ["account", "own-link"]);
         // The package row stays when off: it holds the switch that turns it back on.
@@ -2268,10 +2278,16 @@ mod estimate_tests {
                 .collect::<Vec<_>>(),
             ["empty", "fresh", "shared"]
         );
-        for row in &skills.rows[..2] {
-            assert_eq!(skills.skill_on(&preset, row), None);
-            assert_eq!(skills.skill_hint(row), "Read only");
-        }
+        // A folder without SKILL.md loads nothing; an installed skill without a copy has a switch.
+        assert_eq!(skills.skill_on(&preset, &skills.rows[0]), None);
+        assert_eq!(skills.skill_hint(&skills.rows[0]), "Read only");
+        let fresh = &skills.rows[1];
+        assert_eq!(skills.skill_on(&preset, fresh), Some(false));
+        skills.set_row(&mut preset, fresh, true);
+        assert_eq!(preset.kept(), ["fresh"]);
+        assert_eq!(skills.skill_on(&preset, fresh), Some(true));
+        skills.set_row(&mut preset, fresh, false);
+        assert!(preset.kept().is_empty());
         let shared = &skills.rows[2];
         assert_eq!(shared.account.as_deref(), Some("shared"));
         assert_eq!(shared.stored.as_deref(), Some(current.as_str()));

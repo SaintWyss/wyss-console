@@ -185,6 +185,7 @@ pub fn installed_items(
                 version: None,
                 evidence: None,
                 installed,
+                keep: &[],
                 project: None,
             })
             .items,
@@ -213,6 +214,21 @@ pub fn launch_for(
         .find(|selection| selection.name == preset && selection.provider == provider)
         .ok_or_else(|| format!("There is no Arsenal preset \"{preset}\" for this agent."))?;
     let (items, _) = resolve_items(store, &selection).map_err(unread)?;
+    let settings = |e: std::io::Error| format!("The preset's settings could not be read ({e}).");
+    let (home, codex_home) = if provider == "codex" {
+        (
+            None,
+            super::environment::codex::get(data, &selection.id).map_err(settings)?,
+        )
+    } else {
+        (
+            super::environment::get(data, &selection.id).map_err(settings)?,
+            None,
+        )
+    };
+    let keep = home.as_ref().map(|spec| spec.skills_on.clone())
+        .or_else(|| codex_home.as_ref().map(|spec| spec.skills_on.clone()))
+        .unwrap_or_default();
     let key = directory.to_string_lossy().into_owned();
     let plan = terminal::plan(terminal::Input {
         selection: &selection,
@@ -221,6 +237,7 @@ pub fn launch_for(
         version: None,
         evidence: None,
         installed,
+        keep: &keep,
         project: Some((key.clone(), key)),
     });
     if plan.status == "blocked" {
@@ -242,18 +259,6 @@ pub fn launch_for(
             reasons.join(" ")
         });
     }
-    let settings = |e: std::io::Error| format!("The preset's settings could not be read ({e}).");
-    let (home, codex_home) = if provider == "codex" {
-        (
-            None,
-            super::environment::codex::get(data, &selection.id).map_err(settings)?,
-        )
-    } else {
-        (
-            super::environment::get(data, &selection.id).map_err(settings)?,
-            None,
-        )
-    };
     let launch_instructions =
         match super::role_instructions::get(data, &selection.id).map_err(settings)? {
             super::role_instructions::Choice::Load => None,
