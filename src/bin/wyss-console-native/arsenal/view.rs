@@ -27,7 +27,7 @@ use super::{
 };
 use crate::{
     i18n::{self, Lang, tr, trf},
-    personalization::{button, clear, horizontal, label, scroll, single_line, timing, vertical},
+    personalization::{button, clear, header, horizontal, label, scroll, sidebar, single_line, timing, vertical},
     t,
 };
 
@@ -585,76 +585,8 @@ fn fill(content: &gtk::Box, data: &Rc<Data>, selection: &Selection) {
         empty.set_margin_start(260);
         card.append(&empty);
     }
-    content.append(&sidebar(&list, &card, selection));
-}
-
-/// The list folds to a narrow rail; pointer, keyboard focus or the rail button opens it over the
-/// card, which keeps its place. While nothing is chosen it stays open: it is all there is to see.
-/// The button stays at the top in both states, so nothing else slides under the pointer.
-fn sidebar(list: &gtk::Box, card: &gtk::Box, selection: &Selection) -> gtk::Overlay {
-    let right = scroll(card);
-    right.set_vscrollbar_policy(gtk::PolicyType::External);
-    right.set_hexpand(true);
-    right.set_margin_start(68);
-    let left = scroll(list);
-    // Wheel and touch still scroll it; the bar would only crowd a narrow panel.
-    left.set_vscrollbar_policy(gtk::PolicyType::External);
-    left.set_size_request(300, -1);
-    let rail = gtk::Button::builder().child(&crate::icons::widget(crate::icons::Icon::Sidebar, 18)).build();
-    rail.add_css_class("sidebar-rail");
-    rail.set_tooltip_text(Some(&tr("Show the list")));
-    rail.update_property(&[gtk::accessible::Property::Label(&tr("Show the list"))]);
-    let title = single_line(&tr("Groups"), "sidebar-title");
-    let top = horizontal(4);
-    top.append(&rail);
-    top.append(&title);
-    let panel = vertical(0);
-    panel.add_css_class("sidebar");
-    panel.set_halign(gtk::Align::Start);
-    panel.append(&top);
-    panel.append(&left);
-    // Shown or hidden at once: an animated width leaves moments where the pointer is outside the
-    // panel it just entered, and the leave closes it again.
-    let place = {
-        let (left, title) = (left.downgrade(), title.downgrade());
-        move |open: bool| if let (Some(left), Some(title)) = (left.upgrade(), title.upgrade()) { left.set_visible(open); title.set_visible(open); }
-    };
-    place(selection.borrow().item.is_none());
-    // Closing waits a moment, and coming back in cancels it, so passing over an edge does not
-    // flicker. With nothing chosen it never closes.
-    let pending: Rc<RefCell<Option<glib::SourceId>>> = Rc::default();
-    let show = {
-        let (chosen, pending, place) = (selection.clone(), pending.clone(), Rc::new(place));
-        Rc::new(move |open: bool| {
-            if let Some(source) = pending.borrow_mut().take() { source.remove(); }
-            if open { place(true); return; }
-            if chosen.borrow().item.is_none() { return; }
-            let (slot, place) = (pending.clone(), place.clone());
-            *pending.borrow_mut() = Some(glib::timeout_add_local_once(std::time::Duration::from_millis(250), move || {
-                slot.borrow_mut().take();
-                place(false);
-            }));
-        })
-    };
-    // The button only opens: the pointer already opened the list on its way to the button, and a
-    // toggle would close it under the click.
-    let open = show.clone();
-    rail.connect_clicked(move |_| open(true));
-    let pointer = gtk::EventControllerMotion::new();
-    let open = show.clone();
-    pointer.connect_enter(move |_, _, _| open(true));
-    // Leaving closes it even with focus inside: a click on a row must not leave the list over the card.
-    let close = show.clone();
-    pointer.connect_leave(move |_| close(false));
-    panel.add_controller(pointer);
-    let focus = gtk::EventControllerFocus::new();
-    let open = show.clone();
-    focus.connect_enter(move |_| open(true));
-    focus.connect_leave(move |_| show(false));
-    panel.add_controller(focus);
-    let overlay = gtk::Overlay::builder().child(&right).hexpand(true).vexpand(true).build();
-    overlay.add_overlay(&panel);
-    overlay
+    let selected = selection.clone();
+    content.append(&sidebar(&scroll(&list), &scroll(&card), &tr("Groups"), move || selected.borrow().item.is_none()).0);
 }
 
 fn ago(at: i64, now: i64) -> String {
@@ -1264,19 +1196,6 @@ fn refresh(content: &glib::WeakRef<gtk::Box>, data: &Rc<Data>, selection: &Selec
 
 /// The page's top bar, like the terminal's: the title, and the window's buttons at the end. Dragging
 /// it moves the window.
-fn header() -> gtk::WindowHandle {
-    let heading = horizontal(20);
-    heading.add_css_class("arsenal-header");
-    let title = label(&tr("Arsenal"), "arsenal-title");
-    title.set_wrap(false);
-    title.set_hexpand(true);
-    heading.append(&title);
-    heading.append(&crate::console::window_buttons());
-    let handle = gtk::WindowHandle::new();
-    handle.set_child(Some(&heading));
-    handle
-}
-
 fn tool_selector(data: &Rc<Data>, content: &gtk::Box, selection: &Selection) -> Option<gtk::Box> {
     let tools: Vec<String> = data.arsenal.items.iter().flat_map(|item| item.tools.iter().cloned()).collect::<BTreeSet<_>>().into_iter().collect();
     if tools.len() < 2 { return None; }
@@ -1326,7 +1245,7 @@ fn render(root: &gtk::Box, data: Data) -> gtk::Box {
     let content = horizontal(24);
     content.add_css_class("content");
     content.set_vexpand(true);
-    root.append(&header());
+    root.append(&header("Arsenal"));
     let actions = horizontal(8);
     actions.add_css_class("arsenal-controls");
     let order_button = button(if data.has_order { t!("Order new entries") } else { t!("Order my arsenal") }, "action");

@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use wyss_console::native::launch_home::PluginDetail;
 use wyss_console::{
     agentconfig::{
         self, catalogue,
@@ -35,13 +36,12 @@ pub fn tabs(agent: &str) -> impl Iterator<Item = (&'static str, &'static str)> {
     [
         ("general", crate::t!("General")),
         ("skills", crate::t!("Skills")),
-        ("plugins", crate::t!("Plugins")),
         ("mcp", "MCP"),
         ("hooks", crate::t!("Hooks")),
         ("summary", crate::t!("Summary")),
     ]
     .into_iter()
-    .filter(move |(id, _)| !matches!(*id, "mcp" | "plugins") || matches!(agent, CLAUDE | CODEX))
+    .filter(move |(id, _)| *id != "mcp" || matches!(agent, CLAUDE | CODEX))
 }
 
 pub fn permission_label(id: &str) -> &'static str {
@@ -959,11 +959,11 @@ mod tests {
         let ids = |agent| tabs(agent).map(|(id, _)| id).collect::<Vec<_>>();
         assert_eq!(
             ids(CLAUDE),
-            ["general", "skills", "plugins", "mcp", "hooks", "summary"]
+            ["general", "skills", "mcp", "hooks", "summary"]
         );
         assert_eq!(
             ids(CODEX),
-            ["general", "skills", "plugins", "mcp", "hooks", "summary"]
+            ["general", "skills", "mcp", "hooks", "summary"]
         );
         assert_eq!(
             GENERAL_FIELDS,
@@ -1348,15 +1348,6 @@ pub fn set_plugin(draft: &mut Draft, id: &str, on: bool) {
     }
 }
 
-pub fn plugin_counts(draft: &Draft, claude: &Options, codex: &CodexOptions) -> (usize, usize) {
-    let details = plugin_details(&draft.agent, claude, codex);
-    let off = plugins_off(draft);
-    (
-        details.iter().filter(|detail| !off.contains(&detail.id)).count(),
-        details.len(),
-    )
-}
-
 pub fn codex_mcp_counts(spec: &CodexHomeSpec, options: &CodexOptions) -> (usize, usize) {
     (
         options
@@ -1381,6 +1372,7 @@ pub fn mcp_counts(spec: &HomeSpec, options: &Options) -> (usize, usize) {
 }
 
 pub struct Skills {
+    pub order: data::OrderFile,
     pub available: bool,
     rows: Vec<SkillRow>,
     library: Vec<arsenal::store::Summary>,
@@ -1409,6 +1401,7 @@ impl SkillRow {
 }
 
 pub struct SkillCategory<'a> {
+    pub packages: Vec<&'a PluginDetail>,
     pub label: &'static str,
     pub open: bool,
     pub entries: Vec<&'a SkillRow>,
@@ -1434,12 +1427,35 @@ fn skill_group_rank(area: &str) -> usize {
     tree::area_rank(area).unwrap_or(usize::MAX)
 }
 
+/// Where a plugin's package goes: its own placement, else where most of its skills are.
+fn package_place(plugin: &PluginDetail, order: &data::OrderFile) -> (&'static str, &'static str) {
+    let name = plugin.id.split('@').next().unwrap_or(&plugin.id);
+    if order.items.contains_key(&format!("plugin/{name}")) {
+        return placed_key(&format!("plugin/{name}"), order);
+    }
+    let mut votes = BTreeMap::<(&'static str, &'static str), usize>::new();
+    for skill in &plugin.skills {
+        let place = placed(skill, order);
+        if place.1 != crate::t!("Unsorted") {
+            *votes.entry(place).or_default() += 1;
+        }
+    }
+    votes
+        .into_iter()
+        .max_by_key(|(_, count)| *count)
+        .map_or((crate::t!("Unsorted"), crate::t!("Unsorted")), |(place, _)| place)
+}
+
 /// The area and group of a skill, from where the order file placed it.
 fn placed(name: &str, order: &data::OrderFile) -> (&'static str, &'static str) {
+    placed_key(&format!("skill/{name}"), order)
+}
+
+fn placed_key(key: &str, order: &data::OrderFile) -> (&'static str, &'static str) {
     let spanish = crate::i18n::lang() == crate::i18n::Lang::Es;
     order
         .items
-        .get(&format!("skill/{name}"))
+        .get(key)
         .and_then(|placement| tree::find(&placement.theme))
         .map_or((crate::t!("Unsorted"), crate::t!("Unsorted")), |(area, group)| {
             let area = &tree::TREE[area];
@@ -1457,18 +1473,41 @@ impl Skills {
             .filter(move |row| row.independent || row.plugin_on(draft))
     }
 
-    pub fn groups(&self, draft: &Draft, needle: &str) -> Vec<SkillGroup<'_>> {
-        let mut groups = BTreeMap::<_, BTreeMap<_, Vec<_>>>::new();
+    /// Loose skills and plugin packages by area and group. A package is listed whether its plugin
+    /// is on or off: its switch lives there.
+    pub fn groups<'a>(
+        &'a self,
+        _draft: &Draft,
+        needle: &str,
+        plugins: &'a [PluginDetail],
+    ) -> Vec<SkillGroup<'a>> {
+        type Entries<'a> = (Vec<&'a SkillRow>, Vec<&'a PluginDetail>);
+        let mut groups = BTreeMap::<_, BTreeMap<_, Entries<'a>>>::new();
         for row in self
-            .visible_rows(draft)
-            .filter(|row| row.name.to_lowercase().contains(needle))
+            .rows
+            .iter()
+            .filter(|row| row.independent && row.name.to_lowercase().contains(needle))
         {
             groups
                 .entry(row.section)
                 .or_default()
                 .entry(row.category)
                 .or_default()
+                .0
                 .push(row);
+        }
+        for plugin in plugins.iter().filter(|plugin| {
+            plugin.id.to_lowercase().contains(needle)
+                || plugin.skills.iter().any(|skill| skill.to_lowercase().contains(needle))
+        }) {
+            let (section, category) = package_place(plugin, &self.order);
+            groups
+                .entry(section)
+                .or_default()
+                .entry(category)
+                .or_default()
+                .1
+                .push(plugin);
         }
         let searching = !needle.is_empty();
         ordered_skill_groups(groups)
@@ -1481,9 +1520,11 @@ impl Skills {
                     open: searching,
                     categories: categories
                         .into_iter()
-                        .map(|(label, mut entries)| {
+                        .map(|(label, (mut entries, mut packages))| {
                             entries.sort_by_key(|row| row.name.to_lowercase());
+                            packages.sort_by_key(|plugin| plugin.id.clone());
                             SkillCategory {
+                                packages,
                                 label,
                                 open: searching,
                                 entries,
@@ -1520,6 +1561,7 @@ impl Skills {
             .map(|directory| arsenal::order::read_all(&directory))
             .unwrap_or_default();
         skills.rows = catalog_rows(&guide.0, &sources, draft, library, inventory, &account_root, &order);
+        skills.order = order;
         let relevant = skills
             .rows
             .iter()
@@ -1562,6 +1604,7 @@ impl Skills {
 
     pub fn unavailable(draft: &Draft, library: &[arsenal::store::Summary]) -> Self {
         Self {
+            order: Default::default(),
             available: false,
             rows: Vec::new(),
             library: library.to_vec(),
@@ -1640,7 +1683,7 @@ impl Skills {
     }
 
     pub fn counts(&self, draft: &Draft) -> (usize, usize) {
-        self.visible_rows(draft).fold((0, 0), |(on, total), row| {
+        self.rows.iter().fold((0, 0), |(on, total), row| {
             (on + usize::from(self.row_active(draft, row)), total + 1)
         })
     }
@@ -1871,7 +1914,7 @@ mod estimate_tests {
             Path::new("~/.codex/skills"), &placements);
         let names = |needle: &str| {
             skills
-                .groups(&draft, needle)
+                .groups(&draft, needle, &[])
                 .iter()
                 .map(|group| {
                     let categories: Vec<_> = group.categories.iter().map(|category| (category.label, category.open)).collect();
@@ -2000,10 +2043,20 @@ mod estimate_tests {
         assert_eq!(skills.counts(&draft), (3, 4));
         set_plugin(&mut draft, "package@two", false);
         assert_eq!(names(&skills, &draft), ["account", "own-link"]);
-        assert_eq!(skills.counts(&draft), (1, 2));
+        // The package row stays when off: it holds the switch that turns it back on.
+        let plugins = [PluginDetail { id: "package@two".into(), skills: vec!["plugin-on".into()], ..Default::default() }];
+        let listed: Vec<_> = skills
+            .groups(&draft, "", &plugins)
+            .iter()
+            .flat_map(|group| &group.categories)
+            .flat_map(|category| &category.packages)
+            .map(|plugin| plugin.id.clone())
+            .collect();
+        assert_eq!(listed, ["package@two"]);
+        assert_eq!(skills.counts(&draft), (1, 4));
         draft.set_account_skill("anthropic-skills:account", false);
         assert_eq!(names(&skills, &draft), ["account", "own-link"]);
-        assert_eq!(skills.counts(&draft), (0, 2));
+        assert_eq!(skills.counts(&draft), (0, 4));
         set_plugin(&mut draft, "package@two", true);
         assert_eq!(skills.counts(&draft), (2, 4));
         assert_eq!(

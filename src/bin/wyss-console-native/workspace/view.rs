@@ -7,6 +7,7 @@ use std::{
 };
 
 use gtk::{gio, prelude::*};
+use wyss_console::native::launch_home::PluginDetail;
 use wyss_console::{
     agentconfig::guide::{self, Guide, Places as GuidePlaces},
     arsenal::{
@@ -30,7 +31,7 @@ use super::{
 };
 use crate::{
     i18n::{tr, trf},
-    personalization::{clear, horizontal, scroll, vertical},
+    personalization::{clear, header, horizontal, scroll, sidebar, vertical},
     t,
 };
 
@@ -477,6 +478,7 @@ struct Screen {
     new: glib::WeakRef<gtk::MenuButton>,
     status: glib::WeakRef<gtk::Label>,
     selected: Rc<RefCell<Option<String>>>,
+    settle: Rc<dyn Fn()>,
     rows: Rc<RefCell<Rows>>,
     cache: Rc<RefCell<Option<Cache>>>,
     reload_id: Rc<Cell<u64>>,
@@ -832,6 +834,10 @@ impl Screen {
             current.add_css_class("on");
         }
         *selected = id.map(str::to_owned);
+        // The panel asks whether something is chosen, so the borrow ends first.
+        drop(selected);
+        drop(rows);
+        (self.settle)();
     }
 
     fn start_edit(&self) -> Option<(gtk::Box, u64)> {
@@ -1030,8 +1036,9 @@ pub fn build(
     try_launch: Option<Action>,
     recent: Option<crate::host::Host>,
 ) -> gtk::Box {
-    let root = horizontal(0);
+    let root = vertical(0);
     root.add_css_class("workspace");
+    root.append(&header("Workspace"));
     let Some(places) = Places::from_env() else {
         root.append(&label(&tr("Launch configuration is unavailable"), "notice"));
         return root;
@@ -1062,8 +1069,11 @@ pub fn build(
     let editor = vertical(0);
     editor.set_vexpand(true);
     right.append(&editor);
-    root.append(&side);
-    root.append(&right);
+    let selected: Rc<RefCell<Option<String>>> = Rc::default();
+    let chosen = selected.clone();
+    let (body, settle) = sidebar(&side, &right, &tr("Launches"), move || chosen.borrow().is_none());
+    body.add_css_class("workspace-body");
+    root.append(&body);
     let screen = Screen {
         window: window.downgrade(),
         editor: editor.downgrade(),
@@ -1073,7 +1083,8 @@ pub fn build(
         status: status.downgrade(),
         places: Arc::new(places),
         recent,
-        selected: Rc::default(),
+        selected,
+        settle,
         rows: Rc::default(),
         cache: Rc::default(),
         reload_id: Rc::default(),
@@ -1666,7 +1677,6 @@ fn agent_editor(
                         } else {
                             model::codex_mcp_counts(&draft.codex, codex)
                         }),
-                        "plugins" => Some(model::plugin_counts(&draft, claude, codex)),
                         "hooks" => Some(model::hook_tab_counts(&draft, claude, codex)),
                         _ => None,
                     };
@@ -1960,7 +1970,6 @@ fn agent_tab(
     let _timing = Timing::new(match id {
         "general" => "editor:general",
         "skills" => "editor:skills",
-        "plugins" => "editor:plugins",
         "mcp" => "editor:mcp",
         "hooks" => "editor:hooks",
         "summary" => "editor:summary",
@@ -1981,15 +1990,18 @@ fn agent_tab(
     }
     match id {
         "general" => general(screen, parent, draft, Some(catalog)),
-        "skills" => skills(parent, draft, data.unwrap()),
+        "skills" => {
+            let (claude, codex) = &catalog.inventory;
+            let agent = draft.borrow().agent.clone();
+            let plugins = Rc::new(model::plugin_details(&agent, claude, codex).to_vec());
+            // Only Claude Code plugins read a level from the session.
+            let modes = Rc::new(if agent == CLAUDE { claude.plugin_modes.clone() } else { Default::default() });
+            skills(parent, draft, data.unwrap(), plugins, modes);
+        }
         _ => {
             let (claude, codex) = &catalog.inventory;
             let is_claude = draft.borrow().agent == CLAUDE;
             match id {
-                "plugins" => {
-                    let agent = draft.borrow().agent.clone();
-                    plugins(parent, draft, model::plugin_details(&agent, claude, codex));
-                }
                 "mcp" if is_claude => mcp(parent, draft, claude),
                 "mcp" => codex_mcp(parent, draft, codex),
                 "hooks" => {
@@ -2555,33 +2567,154 @@ fn fold(parent: &gtk::Box, name: &str, open: bool, nested: bool) -> (gtk::Box, g
 }
 
 fn switch_count(controls: &[gtk::Switch], total: usize) -> gtk::Label {
-    switch_count_with_plugins(controls, total, 0)
+    let each: Vec<_> = controls.iter().map(|control| (control.clone(), 1)).collect();
+    switch_badge(&each, 0, total)
 }
 
-fn switch_count_with_plugins(controls: &[gtk::Switch], total: usize, plugins: usize) -> gtk::Label {
-    let active = plugins + controls.iter().filter(|item| item.is_active()).count();
-    let badge = label(&format!("{active}/{total}"), "hint");
+/// "on/total" for switches that each stand for some skills, plus `fixed` ones that are always on.
+fn switch_badge(controls: &[(gtk::Switch, usize)], fixed: usize, total: usize) -> gtk::Label {
+    let weak: Vec<_> = controls.iter().map(|(control, skills)| (control.downgrade(), *skills)).collect();
+    let text = move |weak: &[(gtk::glib::WeakRef<gtk::Switch>, usize)]| {
+        let on: usize = weak
+            .iter()
+            .filter(|(control, _)| control.upgrade().is_some_and(|control| control.is_active()))
+            .map(|(_, skills)| skills)
+            .sum();
+        format!("{}/{total}", fixed + on)
+    };
+    let badge = label(&text(&weak), "hint");
     badge.set_wrap(false);
-    let weak = controls
-        .iter()
-        .map(ObjectExt::downgrade)
-        .collect::<Vec<_>>();
-    for control in controls {
-        let weak = weak.clone();
-        let badge = badge.downgrade();
+    for (control, _) in controls {
+        let (weak, badge) = (weak.clone(), badge.downgrade());
         control.connect_active_notify(move |_| {
-            let active = plugins
-                + weak
-                    .iter()
-                    .filter_map(gtk::glib::WeakRef::upgrade)
-                    .filter(gtk::Switch::is_active)
-                    .count();
             if let Some(badge) = badge.upgrade() {
-                badge.set_text(&format!("{active}/{total}"));
+                badge.set_text(&text(&weak));
             }
         });
     }
     badge
+}
+
+/// The "same skill as" warnings of the packages on screen, by plugin id.
+type Warnings = Rc<RefCell<Vec<(String, gtk::Label)>>>;
+
+/// One plugin in the skill list: its switch, the level it starts with, and what it brings.
+fn package_row(
+    parent: &gtk::Box,
+    draft: &Editing,
+    plugin: &PluginDetail,
+    modes: &Rc<std::collections::BTreeMap<String, String>>,
+    warnings: &Warnings,
+    all: &Rc<Vec<PluginDetail>>,
+    update: Rc<impl Fn() + 'static>,
+) -> gtk::Switch {
+    let card = vertical(2);
+    let name = plugin.id.split('@').next().unwrap_or(&plugin.id).to_owned();
+    let on = !model::plugins_off(&draft.borrow()).contains(&plugin.id);
+    // A plugin without skills (a language server, say) is only named a package.
+    let mut hint = if plugin.skills.is_empty() {
+        tr(t!("Package"))
+    } else {
+        trf("Package · {count} inside", &[("count", &plugin.skills.len().to_string())])
+    };
+    if plugin.hook_events > 0 {
+        hint.push_str(&format!(" · ⚠ {}", tr(t!("Hooks"))));
+    }
+
+    let mode = modes.get(&name).filter(|_| !plugin.modes.is_empty()).map(|owner| {
+        let chosen = draft.borrow().claude.plugin_modes.get(&name).unwrap_or(owner).clone();
+        let mut levels = plugin.modes.clone();
+        // A level the plugin's table does not list stays selectable instead of being reset.
+        if !levels.iter().any(|(level, _)| *level == chosen) {
+            levels.push((chosen.clone(), String::new()));
+        }
+        let items: Vec<_> = levels.iter().map(|(level, _)| (level.as_str(), level.as_str())).collect();
+        let picker = select(&items, &chosen);
+        picker.widget.set_valign(gtk::Align::Center);
+        picker.widget.set_sensitive(on);
+        picker.widget.update_property(&[gtk::accessible::Property::Label(&name)]);
+        let what = levels.iter().find(|(level, _)| *level == chosen).map_or("", |(_, what)| what);
+        let line = label(what, "hint");
+        line.set_wrap(true);
+        line.add_css_class("package-extra");
+        let (draft, name, owner, described) = (draft.clone(), name.clone(), owner.clone(), line.clone());
+        let widget = picker.widget.downgrade();
+        picker.connect_changed(move |level| {
+            {
+                let mut draft = draft.borrow_mut();
+                if level == owner {
+                    draft.claude.plugin_modes.remove(&name);
+                } else {
+                    draft.claude.plugin_modes.insert(name.clone(), level.to_owned());
+                }
+            }
+            described.set_text(levels.iter().find(|(id, _)| id == level).map_or("", |(_, what)| what));
+            if let Some(widget) = widget.upgrade() {
+                refresh_save(&widget);
+                let _ = widget.activate_action("workspace-metrics.refresh", None);
+            }
+        });
+        (picker.widget.clone(), line)
+    });
+
+    let clashes = |draft: &Draft, all: &[PluginDetail], warnings: &Warnings| {
+        let off = model::plugins_off(draft);
+        let found = wyss_console::native::launch_home::plugin_clashes(all, off);
+        for (id, warning) in warnings.borrow().iter() {
+            let text = found.get(id).filter(|_| !off.contains(id)).map(|others| {
+                format!("⚠ {}: {}", tr(t!("Same skill as")), others.join(", "))
+            });
+            warning.set_visible(text.is_some());
+            warning.set_text(text.as_deref().unwrap_or(""));
+        }
+    };
+    let control = switch(&name, on, {
+        let (draft, id, all, warnings) = (draft.clone(), plugin.id.clone(), all.clone(), warnings.clone());
+        let picker = mode.as_ref().map(|(picker, _)| picker.downgrade());
+        move |on| {
+            model::set_plugin(&mut draft.borrow_mut(), &id, on);
+            if let Some(picker) = picker.as_ref().and_then(gtk::glib::WeakRef::upgrade) {
+                picker.set_sensitive(on);
+            }
+            clashes(&draft.borrow(), &all, &warnings);
+            update();
+        }
+    });
+
+    let line = horizontal(12);
+    line.add_css_class("tree-row");
+    let title = label(&name, "value");
+    title.set_hexpand(true);
+    title.set_wrap(false);
+    title.set_tooltip_text(Some(&plugin.description));
+    line.append(&title);
+    let meta = label(&hint, "hint");
+    meta.set_wrap(false);
+    line.append(&meta);
+    if let Some((picker, _)) = &mode {
+        line.append(picker);
+    }
+    line.append(&control);
+    card.append(&line);
+    if let Some((_, what)) = &mode {
+        card.append(what);
+    }
+    if !plugin.skills.is_empty() {
+        let inside = gtk::Expander::new(Some(&tr("See skills")));
+        inside.add_css_class("package-extra");
+        let names = label(&plugin.skills.join(", "), "hint");
+        names.set_wrap(true);
+        inside.set_child(Some(&names));
+        card.append(&inside);
+    }
+    let warning = label("", "hint");
+    warning.set_visible(false);
+    warning.add_css_class("package-extra");
+    card.append(&warning);
+    warnings.borrow_mut().push((plugin.id.clone(), warning));
+    clashes(&draft.borrow(), all, warnings);
+    parent.append(&card);
+    control
 }
 
 fn category_switch(name: &str, children: &[gtk::Switch]) -> gtk::Switch {
@@ -2652,7 +2785,13 @@ fn tools(
     parent.append(&bar);
 }
 
-fn skills(parent: &gtk::Box, draft: &Editing, data: Arc<model::Skills>) {
+fn skills(
+    parent: &gtk::Box,
+    draft: &Editing,
+    data: Arc<model::Skills>,
+    plugins: Rc<Vec<PluginDetail>>,
+    modes: Rc<std::collections::BTreeMap<String, String>>,
+) {
     let query = gtk::SearchEntry::new();
     query.set_placeholder_text(Some(&tr("Filter skills")));
     query.update_property(&[gtk::accessible::Property::Label(&tr("Filter skills"))]);
@@ -2684,21 +2823,20 @@ fn skills(parent: &gtk::Box, draft: &Editing, data: Arc<model::Skills>) {
                 }
             });
             update();
-            let current = draft.borrow();
-            for group in data.groups(&current, &needle) {
+            let current = draft.borrow().clone();
+            let warnings: Warnings = Default::default();
+            for group in data.groups(&current, &needle, &plugins) {
                 let (heading, rows) = fold(&list, &tr(group.label), group.open, false);
                 let mut all = Vec::new();
                 let mut group_total = 0;
-                let mut group_plugin_count = 0;
                 for category in group.categories {
                     let (header, children) = fold(&rows, &tr(category.label), category.open, true);
-                    let entries = category.entries;
-                    let total = entries.len();
-                    group_total += total;
+                    let mut total = category.entries.len();
                     let mut available = Vec::new();
-                    let mut counted = Vec::new();
-                    let mut plugin_count = 0;
-                    for row in entries {
+                    // Each switch with how many skills it stands for, and the ones a plugin keeps on.
+                    let mut counted: Vec<(gtk::Switch, usize)> = Vec::new();
+                    let mut fixed = 0;
+                    for row in category.entries {
                         let control = data.skill_on(&current, row).map(|on| {
                             let draft = draft.clone();
                             let data = data.clone();
@@ -2714,21 +2852,28 @@ fn skills(parent: &gtk::Box, draft: &Editing, data: Arc<model::Skills>) {
                         let hint = crate::i18n::incoming(data.skill_hint(row));
                         toggle_row(&children, &row.name, &hint, "value", control.as_ref());
                         if row.plugin_on(&current) {
-                            plugin_count += 1;
+                            fixed += 1;
                         } else {
-                            counted.extend(control.iter().cloned());
+                            counted.extend(control.iter().map(|control| (control.clone(), 1)));
                         }
                         available.extend(control);
                     }
+                    for plugin in category.packages {
+                        let control = package_row(&children, &draft, plugin, &modes, &warnings, &plugins, update.clone());
+                        total += plugin.skills.len();
+                        counted.push((control.clone(), plugin.skills.len()));
+                        available.push(control);
+                    }
                     let category = category_switch(&tr(category.label), &available);
-                    let badge = switch_count_with_plugins(&counted, total, plugin_count);
+                    let badge = switch_badge(&counted, fixed, total);
                     header.append(&badge);
                     header.append(&category);
-                    all.extend(counted);
-                    group_plugin_count += plugin_count;
+                    group_total += total;
+                    all.push((counted, fixed));
                 }
-                let badge = switch_count_with_plugins(&all, group_total, group_plugin_count);
-                heading.append(&badge);
+                let fixed = all.iter().map(|(_, fixed)| fixed).sum();
+                let counted: Vec<_> = all.into_iter().flat_map(|(counted, _)| counted).collect();
+                heading.append(&switch_badge(&counted, fixed, group_total));
             }
         }
     };
@@ -2859,113 +3004,6 @@ fn mcp(parent: &gtk::Box, draft: &Editing, options: &wyss_console::native::launc
 }
 
 /// What a plugin brings, in one line.
-fn plugin_parts(detail: &wyss_console::native::launch_home::PluginDetail) -> String {
-    let mut parts = Vec::new();
-    for (count, name) in [
-        (detail.skills.len(), tr(t!("Skills"))),
-        (detail.agents, tr(t!("Agents"))),
-        (detail.commands, tr(t!("Commands"))),
-    ] {
-        if count > 0 {
-            parts.push(format!("{count} {name}"));
-        }
-    }
-    if detail.mcp {
-        parts.push("MCP".to_owned());
-    }
-    parts.join(" · ")
-}
-
-fn plugins(
-    parent: &gtk::Box,
-    draft: &Editing,
-    details: &[wyss_console::native::launch_home::PluginDetail],
-) {
-    if details.is_empty() {
-        parent.append(&label(&tr("Nothing of this kind."), "hint"));
-        return;
-    }
-    let bar = horizontal(8);
-    let search = gtk::SearchEntry::new();
-    search.set_hexpand(true);
-    search.set_placeholder_text(Some(&tr(t!("Search plugin…"))));
-    let hooked = gtk::ToggleButton::with_label(&tr(t!("With hooks")));
-    bar.append(&search);
-    bar.append(&hooked);
-    parent.append(&bar);
-    let all = Arc::new(details.to_vec());
-    let warnings = std::rc::Rc::new(std::cell::RefCell::new(Vec::<(String, gtk::Label)>::new()));
-    let refresh = std::rc::Rc::new({
-        let (draft, all, warnings) = (draft.clone(), all.clone(), warnings.clone());
-        move || {
-            let current = draft.borrow();
-            let off = model::plugins_off(&current);
-            let clashes = wyss_console::native::launch_home::plugin_clashes(&all, off);
-            for (id, warning) in warnings.borrow().iter() {
-                let text = clashes.get(id).filter(|_| !off.contains(id)).map(|others| {
-                    format!("⚠ {}: {}", tr(t!("Same skill as")), others.join(", "))
-                });
-                warning.set_visible(text.is_some());
-                warning.set_text(text.as_deref().unwrap_or(""));
-            }
-        }
-    });
-    let mut rows = Vec::new();
-    let mut controls = Vec::new();
-    for detail in details {
-        let card = vertical(2);
-        let on = !model::plugins_off(&draft.borrow()).contains(&detail.id);
-        let control = switch(&detail.id, on, {
-            let (draft, id, refresh) = (draft.clone(), detail.id.clone(), refresh.clone());
-            let parent = parent.downgrade();
-            move |on| {
-                model::set_plugin(&mut draft.borrow_mut(), &id, on);
-                refresh();
-                if let Some(parent) = parent.upgrade() {
-                    let _ = parent.activate_action("workspace-metrics.plugins-changed", None);
-                }
-            }
-        });
-        let name = detail.id.split('@').next().unwrap_or(&detail.id);
-        let hooks = if detail.hook_events > 0 {
-            format!("⚠ {} {}", detail.hook_events, tr(t!("Hooks")))
-        } else {
-            String::new()
-        };
-        toggle_row(&card, name, &hooks, "value", Some(&control));
-        for text in [detail.description.as_str(), &plugin_parts(detail)] {
-            if !text.is_empty() {
-                let line = label(text, "hint");
-                line.set_wrap(true);
-                card.append(&line);
-            }
-        }
-        let warning = label("", "hint");
-        warning.set_visible(false);
-        card.append(&warning);
-        warnings.borrow_mut().push((detail.id.clone(), warning));
-        parent.append(&card);
-        let words = format!("{} {}", detail.id, detail.description).to_lowercase();
-        rows.push((card, words, detail.hook_events > 0));
-        controls.push(control);
-    }
-    refresh();
-    let filter = std::rc::Rc::new({
-        let (search, hooked) = (search.clone(), hooked.clone());
-        move || {
-            let wanted = search.text().to_lowercase();
-            for (card, words, has_hooks) in &rows {
-                card.set_visible(words.contains(&wanted) && (!hooked.is_active() || *has_hooks));
-            }
-        }
-    });
-    search.connect_search_changed({
-        let filter = filter.clone();
-        move |_| filter()
-    });
-    hooked.connect_toggled(move |_| filter());
-}
-
 fn hook_matchers(entries: &[HookOption]) -> String {
     let mut words = Vec::new();
     for tool in entries
@@ -3171,6 +3209,15 @@ fn summary(parent: &gtk::Box, draft: &Draft, inventory: &model::Inventory, data:
                 .join(", "),
             "value",
         );
+    }
+
+    let (claude_options, codex_options) = inventory;
+    for plugin in model::plugin_details(&draft.agent, claude_options, codex_options) {
+        let name = plugin.id.split('@').next().unwrap_or(&plugin.id);
+        let owner = claude_options.plugin_modes.get(name).filter(|_| is_claude && !plugin.modes.is_empty());
+        if let Some(owner) = owner.filter(|_| !model::plugins_off(draft).contains(&plugin.id)) {
+            fact(&skills, name, draft.claude.plugin_modes.get(name).unwrap_or(owner), "value");
+        }
     }
 
     let (_, mcp) = fold(parent, "MCP", false, false);

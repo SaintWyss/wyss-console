@@ -78,6 +78,10 @@ pub struct HomeSpec {
     /// (`anthropic-skills:<name>`).
     #[serde(default)]
     pub account_skills_off: Vec<String>,
+    /// The level a plugin with modes starts with in this launch, by plugin name. Absent keeps
+    /// the owner's.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub plugin_modes: std::collections::BTreeMap<String, String>,
 }
 
 fn yes() -> bool {
@@ -97,6 +101,7 @@ impl Default for HomeSpec {
             memory: true,
             agents: true,
             account_skills_off: Vec::new(),
+            plugin_modes: Default::default(),
         }
     }
 }
@@ -288,8 +293,38 @@ pub fn settings(owner: &Value, spec: &HomeSpec) -> Value {
             }
         }
     }
+    choose_plugin_modes(&mut settings, spec);
     set_plugin_modes(&mut settings);
     Value::Object(settings)
+}
+
+/// A level becomes an environment variable of the session: only a plain word is accepted.
+fn mode_ok(level: &str) -> bool {
+    !level.is_empty() && level.len() <= 20 && level.bytes().all(|b| b.is_ascii_lowercase() || b == b'-')
+}
+
+/// Writes the levels this launch chose. `set_plugin_modes` still turns a switched-off plugin off.
+fn choose_plugin_modes(settings: &mut Map<String, Value>, spec: &HomeSpec) {
+    for (name, variable, _) in PLUGIN_MODES {
+        let Some(level) = spec.plugin_modes.get(name).filter(|level| mode_ok(level)) else {
+            continue;
+        };
+        let env = settings.entry("env").or_insert_with(|| Value::Object(Map::new()));
+        if let Some(env) = env.as_object_mut() {
+            env.insert(variable.to_owned(), Value::String(level.clone()));
+        }
+    }
+}
+
+/// The level each plugin with modes starts with when a launch chooses none.
+fn owner_modes(owner: &Value) -> std::collections::BTreeMap<String, String> {
+    PLUGIN_MODES
+        .iter()
+        .map(|(name, variable, level)| {
+            let own = owner["env"][variable].as_str().filter(|own| mode_ok(own) && *own != "off");
+            ((*name).to_owned(), own.unwrap_or(level).to_owned())
+        })
+        .collect()
 }
 
 /// Plugins whose hook reads its starting mode from an environment variable, with the level a
@@ -741,6 +776,9 @@ pub struct Options {
     #[serde(skip)]
     pub mcp_plugin_servers: std::collections::BTreeMap<String, Vec<String>>,
     pub plugins: Vec<String>,
+    /// The level each plugin with modes starts with when a launch chooses none.
+    #[serde(skip)]
+    pub plugin_modes: std::collections::BTreeMap<String, String>,
     /// What each of `plugins` brings, read from its folder.
     #[serde(skip)]
     pub plugin_details: Vec<PluginDetail>,
@@ -770,6 +808,19 @@ pub struct PluginDetail {
     /// Events its hooks run on: these run without being called.
     pub hook_events: usize,
     pub mcp: bool,
+    /// The levels the plugin documents in its own skill, each with what it changes.
+    pub modes: Vec<(String, String)>,
+}
+
+/// The `| **level** | what it does |` rows of a plugin's own skill.
+fn mode_table(text: &str) -> Vec<(String, String)> {
+    text.lines()
+        .filter_map(|line| {
+            let (level, rest) = line.strip_prefix("| **")?.split_once("** |")?;
+            let what = rest.trim().trim_end_matches('|').trim();
+            (mode_ok(level) && !what.is_empty()).then(|| (level.to_owned(), what.replace(['`', '*'], "")))
+        })
+        .collect()
 }
 
 /// Reads what the plugin in `root` brings. `manifest` is its manifest, relative to `root`.
@@ -813,6 +864,11 @@ pub fn plugin_detail(id: &str, root: &Path, manifest: &str) -> PluginDetail {
         commands: files("commands"),
         hook_events,
         mcp: root.join(".mcp.json").is_file() || manifest.get("mcpServers").is_some(),
+        modes: PLUGIN_MODES
+            .iter()
+            .find(|(name, ..)| id.split('@').next() == Some(name))
+            .and_then(|(name, ..)| fs::read_to_string(root.join("skills").join(name).join("SKILL.md")).ok())
+            .map_or_else(Vec::new, |text| mode_table(&text)),
     }
 }
 
@@ -1137,6 +1193,7 @@ pub fn options(owner: &Owner) -> Options {
         mcp_groups,
         mcp_plugin_servers,
         plugins,
+        plugin_modes: owner_modes(&settings),
         plugin_details,
         rules,
         account_skills,
@@ -1794,5 +1851,28 @@ mod tests {
         assert!(!local.contains("gate.py"), "{local}");
         assert!(local.contains("kept.sh") && local.contains("Bash(ls)"), "{local}");
         fs::remove_dir_all(&root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod plugin_mode_tests {
+    use super::*;
+
+    #[test]
+    fn a_chosen_level_beats_the_owners_and_off_beats_both() {
+        let owner = serde_json::json!({"env": {"CAVEMAN_DEFAULT_MODE": "lite"}, "enabledPlugins": {"caveman@caveman": true}});
+        let mut spec = HomeSpec::default();
+        assert!(!serde_json::to_string(&spec).unwrap().contains("plugin_modes"));
+        spec.plugin_modes.insert("caveman".into(), "ultra".into());
+        assert_eq!(settings(&owner, &spec)["env"]["CAVEMAN_DEFAULT_MODE"], "ultra");
+        spec.plugins_off.push("caveman@caveman".into());
+        assert_eq!(settings(&owner, &spec)["env"]["CAVEMAN_DEFAULT_MODE"], "off");
+        assert_eq!(owner_modes(&owner)["caveman"], "lite");
+    }
+
+    #[test]
+    fn levels_are_read_from_the_plugins_table() {
+        let text = "| Level | What |\n|---|---|\n| **lite** | Keep `full` sentences |\n| **Bad One** | x |\n";
+        assert_eq!(mode_table(text), [("lite".to_owned(), "Keep full sentences".to_owned())]);
     }
 }

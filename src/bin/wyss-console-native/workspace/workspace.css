@@ -3,11 +3,10 @@
     color: @text;
 }
 .workspace .list {
-    background: @chrome;
-    border-right: 1px solid @line;
-    min-width: 224px;
-    padding: 12px 8px;
+    padding: 4px 8px 10px;
 }
+.workspace-body { margin: 0 12px 0 16px; }
+.workspace button.sidebar-rail { min-height: 40px; padding: 0; }
 
 /* The form controls share the 40px outer height of the approved layout. */
 .workspace entry,
@@ -235,3 +234,6 @@
 .workspace .foot { background: @bg; padding: 14px 32px; }
 .workspace .foot button.secondary { border-color: @line_strong; }
 .workspace .foot button.primary:disabled { opacity: 0.54; }
+
+/* What a package row adds lines up with its name. */
+.workspace .package-extra { margin-left: 32px; margin-bottom: 4px; }

@@ -5,8 +5,8 @@
 .arsenal .source { font-family: monospace; }
 .arsenal .library-bar { margin-right: 6px; }
 .arsenal .compact-action { padding: 1px 6px; min-height: 22px; }
-.arsenal .arsenal-header { margin: 8px 8px 8px 32px; min-height: 36px; }
-.arsenal .arsenal-title { font-size: 1.1em; font-weight: 600; }
+.arsenal .page-header, .workspace .page-header { margin: 8px 8px 8px 32px; min-height: 36px; }
+.arsenal .page-title, .workspace .page-title { font-size: 1.1em; font-weight: 600; }
 .arsenal .tool-selector { margin: 0; }
 .arsenal .tool-selector button { border-radius: 0; margin: 0; }
 .arsenal .tool-selector button:first-child { border-radius: 8px 0 0 8px; }
@@ -15,14 +15,14 @@
 .arsenal .arsenal-controls { margin: 0 32px 8px; }
 .arsenal .content { padding: 8px 32px 16px; }
 .arsenal .arsenal-row.off { opacity: 0.58; }
-.arsenal .sidebar-rail { background: none; box-shadow: none; border: none; border-radius: 6px; color: @muted; min-width: 40px; min-height: 40px; padding: 0; margin: 2px; }
-.arsenal .sidebar-rail:hover, .arsenal .sidebar-rail:focus-visible { color: @text; background: @surface_hover; }
+.arsenal .sidebar-rail, .workspace .sidebar-rail { background: none; box-shadow: none; border: none; border-radius: 6px; color: @muted; min-width: 40px; min-height: 40px; padding: 0; margin: 2px; }
+.arsenal .sidebar-rail:hover, .arsenal .sidebar-rail:focus-visible, .workspace .sidebar-rail:hover, .workspace .sidebar-rail:focus-visible { color: @text; background: @surface_hover; }
 .arsenal .theme-list { padding: 0 6px 6px 6px; }
 .arsenal expander-widget.theme-fold > box > title:hover { background: @surface_hover; }
 .arsenal .fold-content { padding: 2px 0 8px 0; }
 /* Arsenal list and card: hairlines, light weights, the accent used sparingly. */
-.arsenal .sidebar { background: @surface; border: 1px solid alpha(@text, 0.09); border-radius: 14px; box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55); }
-.arsenal .sidebar-title { color: @muted; font-weight: 600; font-size: 0.95em; }
+.arsenal .sidebar, .workspace .sidebar { background: @surface; border: 1px solid alpha(@text, 0.09); border-radius: 14px; box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55); }
+.arsenal .sidebar-title, .workspace .sidebar-title { color: @muted; font-weight: 600; font-size: 0.95em; }
 .arsenal expander-widget.theme-fold > box > title { min-height: 34px; padding: 0 10px; border-radius: 8px; }
 .arsenal expander-widget.theme-fold + expander-widget.theme-fold { border-top: 1px solid alpha(@text, 0.06); }
 .arsenal .fold-title { font-weight: 600; font-size: 1.05em; }

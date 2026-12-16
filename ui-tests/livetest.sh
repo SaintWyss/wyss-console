@@ -22,8 +22,10 @@ sleep 2
 timeout 3 xdotool windowsize "$W" 1200 800
 sleep 1
 go 24 56
-go 160 112
-go 411 88
+go 84 82                          # abre la lista de lanzamientos
+go 160 285                        # Prueba
+go 700 400                        # fuera de la lista: se pliega
+go 287 151                        # pestaña Skills
 shot antes
 before=$(reads)
 rm -rf "$HOME/.claude/skills/otra"
