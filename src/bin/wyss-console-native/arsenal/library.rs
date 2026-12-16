@@ -125,6 +125,46 @@ pub fn decide(offer: &store::Incoming, accept: bool) -> Decided {
     }
 }
 
+/// Reconcile off the GTK thread and return the current review inbox.
+pub struct SyncUpdate {
+    pub generation: u64,
+    pub incoming: Vec<store::Incoming>,
+}
+
+pub fn synchronize() -> Option<SyncUpdate> {
+    synchronize_at(&arsenal::sync::Paths::from_env()?)
+}
+
+fn synchronize_at(paths: &arsenal::sync::Paths) -> Option<SyncUpdate> {
+    let (mut store, _) = arsenal::open().ok()?;
+    let host = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
+    let status = arsenal::sync::reconcile(&mut store, paths, host.trim()).ok()?;
+    Some(SyncUpdate {
+        generation: status.generation,
+        incoming: arsenal::sync::incoming(&store).ok()?,
+    })
+}
+
+pub fn metadata_preview(offer: &store::Incoming) -> Option<arsenal::sync::MetadataPreview> {
+    let paths = arsenal::sync::Paths::from_env()?;
+    let store = arsenal::open_read_only().ok()?;
+    arsenal::sync::preview_metadata(&store, &paths, offer).ok()
+}
+
+pub fn sync_if_changed(
+    previous: Option<arsenal::sync::InputStamp>,
+) -> (Option<arsenal::sync::InputStamp>, Option<SyncUpdate>) {
+    let Some(paths) = arsenal::sync::Paths::from_env() else {
+        return (None, None);
+    };
+    let stamp = arsenal::sync::input_stamp(&paths).ok();
+    if previous.is_some() && previous == stamp {
+        return (previous, None);
+    }
+    let incoming = synchronize_at(&paths);
+    (stamp.filter(|_| incoming.is_some()), incoming)
+}
+
 fn publish(store: &mut Store) {
     if let Some(paths) = arsenal::sync::Paths::from_env() {
         let host = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();

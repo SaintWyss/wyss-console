@@ -160,7 +160,7 @@ DROP TABLE sync_incoming_v3;
 /// A change another computer published, held here until the owner decides.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Incoming {
-    /// `capability/<identity>`, `preset/<uuid>` or `selection/<uuid>`.
+    /// `capability/<identity>`, `preset/<uuid>`, `selection/<uuid>` or `metadata/<file>`.
     pub object: String,
     /// The version that would be applied.
     pub record: String,
@@ -170,7 +170,7 @@ pub struct Incoming {
     pub host: String,
     pub kind: String,
     pub name: String,
-    /// `new`, `revision`, `restore`, `changed` or `deleted`.
+    /// `new`, `revision`, `restore`, `changed`, `deleted` or `conflict_copy`.
     pub change: String,
     pub files: Vec<IncomingFile>,
     /// Whether any file is a script.
@@ -1093,6 +1093,16 @@ impl Store {
             .optional()?)
     }
 
+    /// A stale baseline invalidates only its approval. Refusals are bound to
+    /// the received version and must survive a local edit.
+    pub(super) fn forget_metadata_approval(&self, approval: &str) -> Result<(), Error> {
+        self.db.execute(
+            "DELETE FROM sync_decision WHERE record = ?1 AND accepted = 1",
+            [approval],
+        )?;
+        Ok(())
+    }
+
     /// Accepts or refuses what is held for `object`, every record it covers, and stops holding it.
     /// The current offer must cover exactly the record keys the owner saw.
     pub fn decide(&mut self, shown: &Incoming, accept: bool) -> Result<Incoming, Error> {
@@ -1109,7 +1119,14 @@ impl Store {
         if shown_keys != held_keys {
             return Err(Error::NotFound);
         }
-        for record in held_keys {
+        // Approval of a whole metadata file is bound to the local version shown.
+        // Refusing the remote version applies even when the local file changes later.
+        let decision_keys = if held.kind == "metadata" && !accept {
+            BTreeSet::from([&held.record])
+        } else {
+            held_keys
+        };
+        for record in decision_keys {
             tx.execute(
                 "INSERT INTO sync_decision (record, accepted, decided_at) VALUES (?1, ?2, ?3) \
                  ON CONFLICT(record) DO UPDATE SET accepted = excluded.accepted, \

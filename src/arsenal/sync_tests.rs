@@ -565,6 +565,7 @@ fn machine(shared: &Path, host: &'static str) -> Machine {
         paths: Paths {
             shared: shared.join("arsenal"),
             local,
+            metadata: None,
         },
         host,
     }
@@ -1145,6 +1146,7 @@ fn the_library_schema_is_version_4_with_only_the_received_tables_added() {
             paths: Paths {
                 shared: dir.join("arsenal"),
                 local: dir.join("local"),
+                metadata: None,
             },
             host: "fixture-node-a",
         };
@@ -3263,5 +3265,445 @@ fn false_sizes_hash_a_shared_blob_once_per_run_and_use_the_read_budget() {
                 .join(store::digest(bytes.as_bytes()))
                 .exists()
         );
+    }
+}
+
+fn metadata_machine(shared: &Path, tag: &'static str) -> Machine {
+    let mut machine = machine(shared, tag);
+    ACCEPT_ALL.with(|accept| accept.set(false));
+    let directory = machine.paths.local.join("arsenal-files");
+    make_dir(&directory).unwrap();
+    machine.paths.metadata = Some(directory);
+    machine
+}
+
+fn metadata_file(machine: &Machine, name: &str) -> PathBuf {
+    machine.paths.metadata.as_ref().unwrap().join(name)
+}
+
+fn sheets_file(title: &str, count: usize) -> Vec<u8> {
+    let sheets: BTreeMap<_, _> = (0..count)
+        .map(|number| {
+            (
+                format!("skill/fixture-{number}"),
+                serde_json::json!({
+                    "title": title,
+                    "group": "Testing",
+                    "sections": [{"heading": "About", "text": "synthetic fixture ".repeat(55)}]
+                }),
+            )
+        })
+        .collect();
+    serde_json::to_vec(&serde_json::json!({"version": 1, "sheets": sheets})).unwrap()
+}
+
+fn order_file(summary: &str) -> Vec<u8> {
+    serde_json::to_vec(&serde_json::json!({
+        "version": 1,
+        "items": {"skill/fixture": {"theme": "Testing", "task": "Check", "summary": summary}}
+    }))
+    .unwrap()
+}
+
+const SHEETS_FILE: &str = crate::arsenal::sheet::FILE;
+const ORDER_FILE: &str = crate::arsenal::order::FILE;
+
+#[test]
+fn metadata_publishes_large_sheets_and_order_waits_for_review_and_never_echoes() {
+    let dir = shared();
+    let mut first = metadata_machine(&dir, "fixture-a");
+    let mut second = metadata_machine(&dir, "fixture-b");
+    let sheets = sheets_file("Fixture reference", 400);
+    let order = order_file("Fixture order");
+    assert!(sheets.len() as u64 > MAX_RECORD_BYTES);
+    fs::write(metadata_file(&first, SHEETS_FILE), &sheets).unwrap();
+    fs::write(metadata_file(&first, ORDER_FILE), &order).unwrap();
+    assert_eq!(first.sync().published, 2);
+    assert!(
+        read_records(&first.paths).unwrap().0.is_empty(),
+        "a library-only reader sees no metadata records"
+    );
+    assert_eq!(first.sync().published, 2);
+
+    second.sync();
+    let offers = incoming(&second.store).unwrap();
+    assert_eq!(offers.len(), 2);
+    assert!(!metadata_file(&second, SHEETS_FILE).exists());
+    assert!(!metadata_file(&second, ORDER_FILE).exists());
+    assert_eq!(second.sync().published, 0);
+    assert_eq!(incoming(&second.store).unwrap(), offers);
+    let found = offers
+        .iter()
+        .find(|offer| offer.name == SHEETS_FILE)
+        .unwrap();
+    assert_eq!(found.kind, "metadata");
+    assert_eq!(found.files[0].size as usize, sheets.len());
+    assert!(!found.scripts);
+
+    for offer in &offers {
+        decide(&mut second.store, &second.paths, second.host, offer, true)
+            .unwrap()
+            .unwrap();
+    }
+    assert_eq!(
+        fs::read(metadata_file(&second, SHEETS_FILE)).unwrap(),
+        sheets
+    );
+    assert_eq!(fs::read(metadata_file(&second, ORDER_FILE)).unwrap(), order);
+    assert_eq!(second.sync().published, 0);
+    assert!(incoming(&second.store).unwrap().is_empty());
+    assert_eq!(first.sync().peers[0].applied_mine, 2);
+}
+
+#[test]
+fn refused_metadata_is_never_reoffered_after_a_local_edit() {
+    let dir = shared();
+    let mut first = metadata_machine(&dir, "fixture-a");
+    let mut second = metadata_machine(&dir, "fixture-b");
+    fs::write(metadata_file(&first, ORDER_FILE), order_file("Remote")).unwrap();
+    first.sync();
+    second.sync();
+    let offer = incoming(&second.store).unwrap().pop().unwrap();
+    decide(&mut second.store, &second.paths, second.host, &offer, false)
+        .unwrap()
+        .unwrap();
+    assert!(!metadata_file(&second, ORDER_FILE).exists());
+    fs::write(metadata_file(&second, ORDER_FILE), order_file("Local")).unwrap();
+    assert_eq!(second.sync().published, 1);
+    assert!(incoming(&second.store).unwrap().is_empty());
+}
+
+#[test]
+fn stale_approval_after_a_local_edit_requires_a_new_review_and_keeps_both_files() {
+    let dir = shared();
+    let mut first = metadata_machine(&dir, "fixture-a");
+    let mut second = metadata_machine(&dir, "fixture-b");
+    let remote = order_file("Remote");
+    let local = order_file("Local");
+    fs::write(metadata_file(&first, ORDER_FILE), &remote).unwrap();
+    first.sync();
+    second.sync();
+    let offer = incoming(&second.store).unwrap().pop().unwrap();
+
+    fs::write(metadata_file(&second, ORDER_FILE), &local).unwrap();
+    assert!(decide(&mut second.store, &second.paths, second.host, &offer, true).is_err());
+    assert_eq!(fs::read(metadata_file(&second, ORDER_FILE)).unwrap(), local);
+    let after_edit = incoming(&second.store).unwrap().pop().unwrap();
+    assert_eq!(after_edit.record, offer.record);
+    assert_ne!(after_edit.records, offer.records);
+    let status = decide(
+        &mut second.store,
+        &second.paths,
+        second.host,
+        &after_edit,
+        true,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        status.published, 1,
+        "the concurrent local edit got its own version"
+    );
+    let (active, archived) = if after_edit.change == "conflict_copy" {
+        (&local, &remote)
+    } else {
+        (&remote, &local)
+    };
+    assert_eq!(&fs::read(metadata_file(&second, ORDER_FILE)).unwrap(), active);
+    let backup_dir = second
+        .paths
+        .metadata
+        .as_ref()
+        .unwrap()
+        .join(".arsenal-sync-backups");
+    let backups: Vec<_> = fs::read_dir(backup_dir)
+        .unwrap()
+        .map(|entry| fs::read(entry.unwrap().path()).unwrap())
+        .collect();
+    assert_eq!(backups.as_slice(), std::slice::from_ref(archived));
+    assert_eq!(status.conflicts.len(), 1);
+    assert_eq!(second.sync().published, 1);
+    assert!(incoming(&second.store).unwrap().is_empty());
+    first.sync();
+    assert_eq!(incoming(&first.store).unwrap().len(), 1);
+    assert_eq!(fs::read(metadata_file(&first, ORDER_FILE)).unwrap(), remote);
+}
+
+#[test]
+fn metadata_deletion_requires_review_and_retains_the_previous_file() {
+    let dir = shared();
+    let mut first = metadata_machine(&dir, "fixture-a");
+    let mut second = metadata_machine(&dir, "fixture-b");
+    let bytes = order_file("Fixture");
+    fs::write(metadata_file(&first, ORDER_FILE), &bytes).unwrap();
+    first.sync();
+    second.sync();
+    let first_offer = incoming(&second.store).unwrap().pop().unwrap();
+    decide(
+        &mut second.store,
+        &second.paths,
+        second.host,
+        &first_offer,
+        true,
+    )
+    .unwrap()
+    .unwrap();
+
+    fs::remove_file(metadata_file(&first, ORDER_FILE)).unwrap();
+    first.sync();
+    second.sync();
+    assert_eq!(fs::read(metadata_file(&second, ORDER_FILE)).unwrap(), bytes);
+    let deletion = incoming(&second.store).unwrap().pop().unwrap();
+    assert_eq!(deletion.change, "deleted");
+    decide(
+        &mut second.store,
+        &second.paths,
+        second.host,
+        &deletion,
+        true,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(!metadata_file(&second, ORDER_FILE).exists());
+    assert_eq!(second.sync().published, 0);
+    let dir = second
+        .paths
+        .metadata
+        .as_ref()
+        .unwrap()
+        .join(".arsenal-sync-backups");
+    let backup = fs::read_dir(dir).unwrap().next().unwrap().unwrap();
+    assert_eq!(fs::read(backup.path()).unwrap(), bytes);
+}
+
+#[test]
+fn pending_metadata_never_blocks_library_acknowledgments() {
+    let dir = shared();
+    let mut first = metadata_machine(&dir, "fixture-a");
+    let mut old_reader = machine(&dir, "fixture-old");
+    fs::write(metadata_file(&first, ORDER_FILE), order_file("Metadata")).unwrap();
+    first.skill("fixture-skill", "# Fixture");
+    assert_eq!(first.sync().published, 2);
+    old_reader.sync();
+    assert_eq!(old_reader.names(), ["fixture-skill"]);
+    assert_eq!(acked(&old_reader, &first), 1);
+    let peers = first.sync().peers;
+    assert_eq!(peers[0].published_mine, 1);
+    assert_eq!(peers[0].applied_mine, 1);
+}
+
+#[test]
+fn malformed_or_unsafe_metadata_is_never_published_or_offered() {
+    let dir = shared();
+    let mut first = metadata_machine(&dir, "fixture-a");
+    let mut second = metadata_machine(&dir, "fixture-b");
+    fs::write(
+        metadata_file(&first, SHEETS_FILE),
+        br#"{"version":1,"sheets":{"skill/fixture":{"title":"Test","group":"Testing","sections":[{"heading":"Rows","rows":[[]]}]}}}"#,
+    )
+    .unwrap();
+    assert_eq!(first.sync().published, 0);
+    assert_eq!(first.sync().pending[0].detail, "invalid metadata file");
+
+    // A peer can bypass the exporter. The import must validate the blob too.
+    let bytes = br#"{"version":1,"items":{"skill/fixture":{"theme":"Test","task":"Check","summary":"https:\u002f\u002ffixture:dummy@example.invalid"},"skill/fixture":{"theme":"Test","task":"Check","summary":"Test fixture"}}}"#;
+    let blob = MetadataBlob {
+        sha256: store::digest(bytes),
+        size: bytes.len() as u64,
+    };
+    let paths = Paths {
+        shared: first.paths.shared.clone(),
+        local: first.paths.local.join("metadata"),
+        metadata: None,
+    };
+    write_blob(
+        &paths,
+        &Dir::open(&paths, &["v1", "blobs"], false).unwrap().unwrap(),
+        &blob.sha256,
+        bytes,
+    )
+    .unwrap();
+    let mut local = load_local(&paths).unwrap();
+    let journal = Dir::open(&paths, &["v1", METADATA_DEVICES, &local.device], false)
+        .unwrap()
+        .unwrap();
+    publish(
+        &paths,
+        &journal,
+        first.host,
+        &mut local,
+        &format!("metadata/{ORDER_FILE}"),
+        None,
+        Vec::new(),
+        Body::Metadata(Some(blob)),
+    )
+    .unwrap();
+    let status = second.sync();
+    assert!(
+        status
+            .rejected
+            .iter()
+            .any(|note| note.detail == "metadata may hold a credential")
+    );
+    assert!(incoming(&second.store).unwrap().is_empty());
+    assert!(!metadata_file(&second, ORDER_FILE).exists());
+}
+
+#[test]
+fn metadata_recovers_a_committed_conflict_replacement_after_interruption() {
+    let dir = shared();
+    let mut first = metadata_machine(&dir, "fixture-a");
+    let mut second = metadata_machine(&dir, "fixture-b");
+    let remote = order_file("Remote");
+    let local = order_file("Local");
+    fs::write(metadata_file(&first, ORDER_FILE), &remote).unwrap();
+    fs::write(metadata_file(&second, ORDER_FILE), &local).unwrap();
+    first.sync();
+    second.sync();
+    first.sync();
+    let (mut first, mut second, remote) =
+        if incoming(&second.store).unwrap()[0].change == "conflict_copy" {
+            (second, first, local)
+        } else {
+            (first, second, remote)
+        };
+    let offer = incoming(&second.store).unwrap().pop().unwrap();
+
+    // Crash window: the decision and the file replacement committed, but the
+    // receiver had not yet persisted its bookkeeping for the winning record.
+    second.store.decide(&offer, true).unwrap();
+    fs::write(metadata_file(&second, ORDER_FILE), &remote).unwrap();
+    fs::write(
+        metadata_file(&first, ORDER_FILE),
+        order_file("Newer remote"),
+    )
+    .unwrap();
+    first.sync();
+
+    let status = second.sync();
+    assert_eq!(status.published, 1, "the accepted conflict is not echoed");
+    assert_eq!(status.generation, 1);
+    assert_eq!(
+        fs::read(metadata_file(&second, ORDER_FILE)).unwrap(),
+        remote
+    );
+    let incoming = incoming(&second.store).unwrap();
+    assert_eq!(incoming.len(), 1);
+    assert_ne!(incoming[0].record, offer.record);
+}
+
+#[test]
+fn metadata_poll_detects_local_and_remote_files_without_reconciliation() {
+    let dir = shared();
+    let mut first = metadata_machine(&dir, "fixture-a");
+    let second = metadata_machine(&dir, "fixture-b");
+    first.sync();
+    let before = input_stamp(&first.paths).unwrap();
+    assert_eq!(before, input_stamp(&first.paths).unwrap());
+    fs::write(
+        metadata_file(&first, ORDER_FILE),
+        order_file("Poll locally"),
+    )
+    .unwrap();
+    assert_ne!(before, input_stamp(&first.paths).unwrap());
+    let before = input_stamp(&second.paths).unwrap();
+    first.sync();
+    assert_ne!(before, input_stamp(&second.paths).unwrap());
+}
+
+#[test]
+fn metadata_refuses_named_credentials_before_publishing() {
+    let dir = shared();
+    let mut first = metadata_machine(&dir, "fixture-a");
+    fs::write(metadata_file(&first, ORDER_FILE), order_file("password=synthetic-42")).unwrap();
+    let status = first.sync();
+    assert_eq!(status.published, 0);
+    assert_eq!(status.pending[0].detail, "metadata may hold a credential");
+    assert_eq!(fs::read_dir(first.paths.blobs()).unwrap().count(), 0);
+}
+
+#[test]
+fn validated_remote_metadata_can_replace_a_locally_unpublishable_file() {
+    let dir = shared();
+    let mut first = metadata_machine(&dir, "fixture-a");
+    let mut second = metadata_machine(&dir, "fixture-b");
+    let remote = order_file("Validated remote");
+    let local = br#"{"version":1,"items":{"skill/fixture":{"theme":"","task":"Check","summary":"Local invalid entry"}}}"#;
+    fs::write(metadata_file(&first, ORDER_FILE), &remote).unwrap();
+    fs::write(metadata_file(&second, ORDER_FILE), local).unwrap();
+    first.sync();
+    assert_eq!(second.sync().published, 0);
+    let offer = incoming(&second.store).unwrap().pop().unwrap();
+    let preview = preview_metadata(&second.store, &second.paths, &offer).unwrap();
+    assert_eq!(preview.changed, 1);
+    assert!(preview.entries.contains("Validated remote"));
+    assert!(!preview.entries.contains("Local invalid entry"));
+    decide(&mut second.store, &second.paths, second.host, &offer, true)
+        .unwrap()
+        .unwrap();
+    assert_eq!(fs::read(metadata_file(&second, ORDER_FILE)).unwrap(), remote);
+}
+
+#[test]
+fn metadata_preview_is_bounded_and_does_not_expose_local_secrets() {
+    let dir = shared();
+    let mut first = metadata_machine(&dir, "fixture-a");
+    let mut second = metadata_machine(&dir, "fixture-b");
+    let remote = sheets_file("Incoming fixture", 45);
+    fs::write(metadata_file(&first, SHEETS_FILE), &remote).unwrap();
+    fs::write(
+        metadata_file(&second, SHEETS_FILE),
+        sheets_file("password=synthetic-42", 1),
+    )
+    .unwrap();
+    first.sync();
+    second.sync();
+    let offer = incoming(&second.store).unwrap().pop().unwrap();
+    let preview = preview_metadata(&second.store, &second.paths, &offer).unwrap();
+    assert_eq!((preview.added, preview.changed, preview.removed), (44, 1, 0));
+    assert!(preview.omitted > 0);
+    assert!(preview.entries.len() <= 12 * 1024);
+    assert!(preview.entries.contains("Incoming fixture"));
+    assert!(!preview.entries.contains("synthetic-42"));
+    fs::write(
+        metadata_file(&second, SHEETS_FILE),
+        sheets_file("New local file", 1),
+    )
+    .unwrap();
+    assert!(preview_metadata(&second.store, &second.paths, &offer).is_err());
+}
+
+#[test]
+fn accepting_concurrent_metadata_on_both_computers_chooses_one_active_file() {
+    let dir = shared();
+    let mut first = metadata_machine(&dir, "fixture-a");
+    let mut second = metadata_machine(&dir, "fixture-b");
+    let first_bytes = order_file("First active edit");
+    let second_bytes = order_file("Second active edit");
+    fs::write(metadata_file(&first, ORDER_FILE), &first_bytes).unwrap();
+    fs::write(metadata_file(&second, ORDER_FILE), &second_bytes).unwrap();
+    first.sync();
+    second.sync();
+    first.sync();
+    let first_offer = incoming(&first.store).unwrap().pop().unwrap();
+    let second_offer = incoming(&second.store).unwrap().pop().unwrap();
+    let (winner, loser) = if first_offer.change == "conflict_copy" {
+        assert_eq!(second_offer.change, "changed");
+        (&first_bytes, &second_bytes)
+    } else {
+        assert_eq!(first_offer.change, "changed");
+        assert_eq!(second_offer.change, "conflict_copy");
+        (&second_bytes, &first_bytes)
+    };
+
+    decide(&mut first.store, &first.paths, first.host, &first_offer, true).unwrap().unwrap();
+    decide(&mut second.store, &second.paths, second.host, &second_offer, true).unwrap().unwrap();
+    for machine in [&mut first, &mut second] {
+        assert_eq!(machine.sync().published, 1);
+        assert!(incoming(&machine.store).unwrap().is_empty());
+        assert_eq!(&fs::read(metadata_file(machine, ORDER_FILE)).unwrap(), winner);
+        let backups = machine.paths.metadata.as_ref().unwrap().join(".arsenal-sync-backups");
+        let previous = fs::read_dir(backups).unwrap().next().unwrap().unwrap();
+        assert_eq!(&fs::read(previous.path()).unwrap(), loser);
     }
 }

@@ -1,6 +1,5 @@
 //! Skill categories and their display order in Workspace.
 use crate::t;
-use wyss_console::arsenal::store::Summary;
 
 const RULES: &[(&str, &str, &[&str])] = &[
     (
@@ -156,10 +155,6 @@ const RULES: &[(&str, &str, &[&str])] = &[
         ],
     ),
 ];
-pub fn category(item: &Summary) -> (&'static str, &'static str) {
-    classify(&item.name, &item.description)
-}
-
 pub fn classify(name: &str, description: &str) -> (&'static str, &'static str) {
     let name = name.to_lowercase();
     RULES

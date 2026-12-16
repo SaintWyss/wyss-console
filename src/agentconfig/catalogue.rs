@@ -361,6 +361,229 @@ fn claude_base_off(env: &Environment) -> std::collections::BTreeSet<String> {
         .collect()
 }
 
+/// The skill and plugin switches Workspace can verify for a launch.
+pub struct SkillSwitches {
+    claude: bool,
+    bundled: bool,
+    names: BTreeMap<String, bool>,
+    files: Vec<(PathBuf, bool)>,
+    plugins: BTreeMap<String, bool>,
+}
+
+impl SkillSwitches {
+    pub fn bundled_skills_enabled(&self) -> bool {
+        self.bundled
+    }
+
+    pub fn skill_enabled(&self, name: &str, file: &Path) -> bool {
+        if self.claude {
+            self.names.get(name).copied().unwrap_or(true)
+        } else {
+            codex_skill_enabled(&self.files, file)
+        }
+    }
+
+    pub fn plugin_enabled(&self, id: &str) -> bool {
+        self.plugins
+            .get(id)
+            .copied()
+            .unwrap_or_else(|| !self.claude || id.ends_with("@synced"))
+    }
+}
+
+/// Missing files have no overrides. Read or parse errors must not be treated as enabled skills.
+pub fn skill_switches_process(
+    provider: &str,
+    directory: &Path,
+) -> Result<SkillSwitches, SourceFailure> {
+    let mut env = Environment::from_process(None).ok_or(SourceFailure::Unreadable)?;
+    if directory != env.home {
+        env.project =
+            Some(super::project::validate(&env, directory).map_err(|_| SourceFailure::Unreadable)?);
+    }
+    skill_switches(&env, provider)
+}
+
+fn skill_switches(env: &Environment, provider: &str) -> Result<SkillSwitches, SourceFailure> {
+    use super::reader::{parse_json, parse_toml};
+    type ParseSettings = fn(&[u8], &Bounds) -> Result<Option<serde_json::Value>, SourceFailure>;
+    let read = |file: &Path, parse: ParseSettings| {
+        let parent = file.parent().ok_or(SourceFailure::Unreadable)?;
+        let roots =
+            ApprovedRoots::new([parent.to_path_buf()]).map_err(|_| SourceFailure::Unreadable)?;
+        let reader =
+            ConfigReader::new(roots, Bounds::PROPOSED).map_err(|_| SourceFailure::Unreadable)?;
+        match reader.read_file(file) {
+            Ok(read) => parse(read.bytes(), &Bounds::PROPOSED),
+            Err(SourceFailure::Missing) => Ok(None),
+            Err(error) => Err(error),
+        }
+    };
+    let mut switches = SkillSwitches {
+        claude: provider == "claude_code",
+        bundled: true,
+        names: BTreeMap::new(),
+        files: Vec::new(),
+        plugins: BTreeMap::new(),
+    };
+    if switches.claude {
+        let mut files = vec![env.claude_dir().join("settings.json")];
+        if let Some(project) = &env.project {
+            files.push(project.join(".claude/settings.json"));
+            files.push(project.join(".claude/settings.local.json"));
+        }
+        for file in files {
+            let Some(settings) = read(&file, parse_json)? else {
+                continue;
+            };
+            if !settings.is_object() {
+                return Err(SourceFailure::Malformed { line: 1, column: 1 });
+            }
+            if let Some(overrides) = settings["skillOverrides"].as_object() {
+                switches
+                    .names
+                    .extend(overrides.iter().filter_map(|(name, value)| {
+                        value.as_str().map(|state| (name.clone(), state != "off"))
+                    }));
+            }
+            if let Some(plugins) = settings["enabledPlugins"].as_object() {
+                switches.plugins.extend(
+                    plugins
+                        .iter()
+                        .filter_map(|(id, value)| value.as_bool().map(|on| (id.clone(), on))),
+                );
+            }
+        }
+    } else {
+        let user = read(&env.codex_dir().join("config.toml"), parse_toml)?.unwrap_or_default();
+        let mut apply = |config: &serde_json::Value| {
+            if let Some(enabled) = config
+                .pointer("/skills/bundled/enabled")
+                .and_then(serde_json::Value::as_bool)
+            {
+                switches.bundled = enabled;
+            }
+            if config.pointer("/skills/config").is_some() {
+                switches.files = codex_skill_entries(config);
+            }
+            if let Some(plugins) = config["plugins"].as_object() {
+                switches
+                    .plugins
+                    .extend(plugins.iter().filter_map(|(id, value)| {
+                        value["enabled"].as_bool().map(|on| (id.clone(), on))
+                    }));
+            }
+        };
+        apply(&user);
+        if let Some(project) = &env.project {
+            for directory in codex_project_layers(env, &user, project)? {
+                if let Some(config) = read(&directory.join(".codex/config.toml"), parse_toml)? {
+                    apply(&config);
+                }
+            }
+        }
+    }
+    Ok(switches)
+}
+
+/// Closest project layer wins for a key, and untrusted layers are never opened.
+fn codex_project_layers(
+    env: &Environment,
+    user: &serde_json::Value,
+    project: &Path,
+) -> Result<Vec<PathBuf>, SourceFailure> {
+    let malformed = SourceFailure::Malformed { line: 1, column: 1 };
+    let markers = match user.get("project_root_markers") {
+        None => vec![".git"],
+        Some(value) => value
+            .as_array()
+            .ok_or(malformed)?
+            .iter()
+            .map(|marker| {
+                marker
+                    .as_str()
+                    .filter(|marker| {
+                        matches!(
+                            Path::new(marker).components().next(),
+                            Some(std::path::Component::Normal(_))
+                        ) && Path::new(marker).components().count() == 1
+                    })
+                    .ok_or(malformed)
+            })
+            .collect::<Result<Vec<_>, _>>()?,
+    };
+    let mut ancestors = Vec::new();
+    let mut found_root = false;
+    for directory in project
+        .ancestors()
+        .take_while(|directory| *directory != env.home)
+    {
+        ancestors.push(directory);
+        for marker in &markers {
+            match std::fs::symlink_metadata(directory.join(marker)) {
+                Ok(_) => {
+                    found_root = true;
+                    break;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => return Err(SourceFailure::Unreadable),
+            }
+        }
+        if found_root || markers.is_empty() {
+            break;
+        }
+    }
+    if !found_root {
+        ancestors.truncate(1);
+    }
+
+    let mut trusted = false;
+    let mut layers = Vec::new();
+    for directory in ancestors.into_iter().rev() {
+        if let Some(trust) = user["projects"]
+            .get(directory.to_string_lossy().as_ref())
+            .and_then(|entry| entry.get("trust_level"))
+        {
+            trusted = match trust.as_str() {
+                Some("trusted") => true,
+                Some("untrusted") => false,
+                _ => return Err(malformed),
+            };
+        }
+        if trusted {
+            layers.push(directory.to_path_buf());
+        }
+    }
+    Ok(layers)
+}
+
+fn codex_skill_entries(config: &serde_json::Value) -> Vec<(PathBuf, bool)> {
+    config["skills"]["config"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            Some((
+                PathBuf::from(entry["path"].as_str()?),
+                entry["enabled"].as_bool()?,
+            ))
+        })
+        .collect()
+}
+
+fn codex_skill_enabled(entries: &[(PathBuf, bool)], file: &Path) -> bool {
+    if entries.is_empty() {
+        return true;
+    }
+    let real = std::fs::canonicalize(file).ok();
+    // The last entry naming this file, by either of its paths, decides.
+    entries
+        .iter()
+        .rev()
+        .find(|(path, _)| path == file || Some(path) == real.as_ref())
+        .is_none_or(|(_, on)| *on)
+}
+
 /// Installed Codex skills its `config.toml` switches off: a `[[skills.config]]` entry whose `path` is
 /// the skill's `SKILL.md` (through its folder or its resolved file) with `enabled = false`. A folder
 /// path is ignored, as Codex ignores it; the last entry for a file wins.
@@ -382,30 +605,13 @@ fn codex_base_off(
     let Ok(Some(config)) = super::reader::parse_toml(config.bytes(), &Bounds::PROPOSED) else {
         return Default::default();
     };
-    let entries: Vec<(PathBuf, bool)> = config["skills"]["config"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|entry| {
-            Some((
-                PathBuf::from(entry["path"].as_str()?),
-                entry["enabled"].as_bool()?,
-            ))
-        })
-        .collect();
+    let entries = codex_skill_entries(&config);
     skills
         .iter()
         .zip(files)
         .filter_map(|(skill, file)| {
             let file = file.as_ref()?;
-            let real = std::fs::canonicalize(file).ok();
-            // The last entry naming this file, by either of its paths, decides.
-            let off = entries
-                .iter()
-                .rev()
-                .find(|(path, _)| path == file || Some(path) == real.as_ref())
-                .is_some_and(|(_, on)| !on);
-            off.then(|| skill.name.clone())
+            (!codex_skill_enabled(&entries, file)).then(|| skill.name.clone())
         })
         .collect()
 }
@@ -1153,9 +1359,14 @@ pub(crate) fn unsafe_file(path: &str, bytes: &[u8]) -> Option<&'static str> {
     }
     match std::str::from_utf8(bytes) {
         Err(_) => Some("binary_file"),
-        Ok(text) if verdict(text).0 => Some("may_hold_secret"),
+        Ok(text) if credential_text(text) => Some("may_hold_secret"),
         Ok(_) => None,
     }
+}
+
+/// Whether untrusted display text carries a credential by its shape.
+pub(crate) fn credential_text(text: &str) -> bool {
+    verdict(text).0
 }
 
 /// A file that is credentials by its name. Narrow on purpose: design token files are not credentials,

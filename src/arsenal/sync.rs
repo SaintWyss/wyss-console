@@ -38,6 +38,12 @@ use crate::agentconfig::catalogue::{
 };
 
 pub const SCHEMA: &str = "wyss.arsenal.sync.v1";
+const METADATA_SCHEMA: &str = "wyss.arsenal.sync.metadata.v1";
+const LIBRARY_DEVICES: &str = "devices";
+const METADATA_DEVICES: &str = "metadata-devices";
+
+#[path = "sync_metadata.rs"]
+mod metadata;
 /// A record lists file digests, never contents.
 const MAX_RECORD_BYTES: u64 = 256 * 1024;
 const MAX_DEVICES: usize = 16;
@@ -104,6 +110,7 @@ pub enum Body {
     Capability(CapabilityBody),
     Preset(PresetBody),
     Selection(SelectionBody),
+    Metadata(Option<MetadataBlob>),
     Deleted,
 }
 
@@ -124,6 +131,13 @@ pub struct CapabilityBody {
 #[serde(deny_unknown_fields)]
 pub struct FileRef {
     pub path: String,
+    pub sha256: String,
+    pub size: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MetadataBlob {
     pub sha256: String,
     pub size: u64,
 }
@@ -219,6 +233,8 @@ pub struct Paths {
     pub shared: PathBuf,
     /// This computer's own bookkeeping, never synchronized.
     pub local: PathBuf,
+    /// The local Arsenal directory holding the two display metadata files.
+    pub metadata: Option<PathBuf>,
 }
 
 impl Paths {
@@ -242,12 +258,14 @@ impl Paths {
         Some(Self {
             shared: data.join("wyss-console-sync/arsenal"),
             local: state.join("wyss-console/arsenal-sync"),
+            metadata: super::environment::directory(),
         })
     }
 
     fn root(&self) -> PathBuf {
         self.shared.join("v1")
     }
+    #[cfg(test)]
     fn devices(&self) -> PathBuf {
         self.root().join("devices")
     }
@@ -283,6 +301,8 @@ struct Local {
     /// Sync initializes it from this device's journal.
     #[serde(default)]
     published: Option<BTreeMap<String, String>>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    metadata_seen: BTreeSet<String>,
 }
 
 impl Local {
@@ -360,6 +380,11 @@ fn reconcile_at(
         save_local(paths, &local)?;
     }
     let host = clean_host(host);
+    let metadata = metadata::reconcile(store, paths, &host, &local.device);
+    let metadata_offers = metadata
+        .as_ref()
+        .map(|(_, offers)| offers.as_slice())
+        .unwrap_or_default();
     let journal =
         Dir::open(paths, &["v1", "devices", &local.device], true)?.ok_or("folder: unavailable")?;
     let before = local.generation;
@@ -387,6 +412,7 @@ fn reconcile_at(
             &mut deferred,
             &mut held,
             &mut blob_reads,
+            metadata_offers.to_vec(),
         )?;
         at(Point::Applied);
         for (key, view) in &views {
@@ -432,13 +458,55 @@ fn reconcile_at(
     }
     local.last_success = Some(now());
     save_local(paths, &local)?;
-    Ok(status(
+    let mut status = status(
         paths,
         &host,
         &local,
         &records,
         deferred.into_values().collect(),
-    ))
+        LIBRARY_DEVICES,
+    );
+    metadata::merge_status(&mut status, metadata.map(|(status, _)| status));
+    Ok(status)
+}
+
+/// A cheap change detector for an open Arsenal view. Contents are validated
+/// by reconciliation, never by this probe.
+#[derive(Debug, PartialEq, Eq)]
+pub struct InputStamp(Vec<Option<FileStamp>>);
+
+pub fn input_stamp(paths: &Paths) -> Result<InputStamp, String> {
+    use std::os::unix::fs::MetadataExt;
+    let stamp = |meta: fs::Metadata| (meta.ino(), meta.len(), meta.mtime(), meta.mtime_nsec());
+    let mut stamps = Vec::new();
+    if let Some(directory) = &paths.metadata {
+        for name in metadata::FILES {
+            stamps.push(fs::symlink_metadata(directory.join(name)).ok().map(stamp));
+        }
+    }
+    for folder in ["blobs", LIBRARY_DEVICES, METADATA_DEVICES] {
+        let dir = Dir::open(paths, &["v1", folder], false)?;
+        stamps.push(
+            dir.as_ref()
+                .and_then(|dir| dir.file.metadata().ok())
+                .map(stamp),
+        );
+        if let Some(dir) = dir
+            && folder != "blobs"
+        {
+            let mut names = dir.names(MAX_DEVICE_ENTRIES)?;
+            names.sort();
+            for name in names.iter().filter(|name| device_ok(name)) {
+                let child = dir.child(name, false)?;
+                stamps.push(
+                    child
+                        .and_then(|child| child.file.metadata().ok())
+                        .map(stamp),
+                );
+            }
+        }
+    }
+    Ok(InputStamp(stamps))
 }
 
 /// The current status without changing anything, for a window that opens before the first run.
@@ -447,12 +515,15 @@ pub fn read_status(paths: &Paths, host: &str) -> Status {
     match load_local_existing(paths) {
         Some(local) => {
             let mut status = match read_records(paths) {
-                Ok((records, _)) => status(paths, &host, &local, &records, Vec::new()),
+                Ok((records, _)) => {
+                    status(paths, &host, &local, &records, Vec::new(), LIBRARY_DEVICES)
+                }
                 Err(error) => Status {
                     error: Some(error),
-                    ..status(paths, &host, &local, &[], Vec::new())
+                    ..status(paths, &host, &local, &[], Vec::new(), LIBRARY_DEVICES)
                 },
             };
+            metadata::merge_status(&mut status, metadata::read_status(paths, &host));
             status.last_run = None;
             status
         }
@@ -477,9 +548,9 @@ fn apply_and_publish(
     deferred: &mut BTreeMap<String, Note>,
     held: &mut BTreeSet<String>,
     blob_reads: &mut BlobReads,
+    mut offers: Vec<Incoming>,
 ) -> Result<u64, String> {
     let mut wrote = 0;
-    let mut offers = Vec::new();
     // Capabilities first: presets and selections refer to them.
     let mine = store.sync_capabilities().map_err(store_text)?;
     let by_identity: BTreeMap<String, SyncCapability> = mine
@@ -1013,6 +1084,20 @@ pub fn incoming(store: &Store) -> Result<Vec<Incoming>, String> {
     store.incoming().map_err(store_text)
 }
 
+/// A bounded preview of validated incoming display entries.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct MetadataPreview {
+    pub added: usize,
+    pub changed: usize,
+    pub removed: usize,
+    pub omitted: usize,
+    pub entries: String,
+}
+
+pub fn preview_metadata(store: &Store, paths: &Paths, offer: &Incoming) -> Result<MetadataPreview, String> {
+    metadata::preview(store, paths, offer)
+}
+
 /// Accepts or refuses what is held for `object`, then reconciles, so an accepted change is
 /// applied now. A refused one is never offered again; its sender sees it acknowledged.
 /// The displayed offer's record keys must still match those in the inbox.
@@ -1024,8 +1109,39 @@ pub fn decide(
     offer: &Incoming,
     accept: bool,
 ) -> Result<Result<Status, String>, String> {
+    if accept && offer.kind == "metadata" && !metadata::baseline_is_current(paths, offer)? {
+        let _ = reconcile(store, paths, host);
+        return Err("the local metadata changed; review the received version again".into());
+    }
     store.decide(offer, accept).map_err(store_text)?;
-    Ok(reconcile(store, paths, host))
+    let result = reconcile(store, paths, host);
+    if offer.kind == "metadata"
+        && let Ok(status) = &result
+    {
+        if let Some(error) = &status.error {
+            return Ok(Err(error.clone()));
+        }
+        if accept && !metadata::was_applied(paths, &offer.record) {
+            if let Some(note) = status
+                .pending
+                .iter()
+                .find(|note| note.kind == "metadata" && note.name == offer.name)
+            {
+                if note.detail == metadata::STALE {
+                    let _ = reconcile(store, paths, host);
+                    return Err(metadata::STALE.into());
+                }
+                return Ok(Err(note.detail.clone()));
+            }
+            for approval in &offer.records {
+                store.forget_metadata_approval(approval).map_err(store_text)?;
+            }
+            return Err(
+                "the local metadata or the received version changed; review it again".into(),
+            );
+        }
+    }
+    Ok(result)
 }
 
 /// Ends each conflict: the chosen head stays, every other head is kept (as an older revision of a
@@ -1260,7 +1376,7 @@ struct View {
 
 fn rank(record: &Record) -> (bool, i64, &str, u64) {
     (
-        record.body != Body::Deleted,
+        !matches!(record.body, Body::Deleted | Body::Metadata(None)),
         record.at,
         record.device.as_str(),
         record.seq,
@@ -1943,7 +2059,12 @@ fn publish(
     // A journal that already holds later records (bookkeeping restored from a backup) continues after them.
     let seq = local.next_seq.max(last_seq(journal)? + 1).max(1);
     let record = Record {
-        schema: SCHEMA.to_owned(),
+        schema: if matches!(body, Body::Metadata(_)) {
+            METADATA_SCHEMA
+        } else {
+            SCHEMA
+        }
+        .to_owned(),
         device: local.device.clone(),
         host: host.to_owned(),
         seq,
@@ -2104,9 +2225,18 @@ fn read_records(paths: &Paths) -> Result<Shared, String> {
 }
 
 fn read_records_cached(paths: &Paths, cache: &mut Cache) -> Result<Shared, String> {
+    read_channel_records(paths, cache, LIBRARY_DEVICES, SCHEMA)
+}
+
+fn read_channel_records(
+    paths: &Paths,
+    cache: &mut Cache,
+    channel: &str,
+    schema: &str,
+) -> Result<Shared, String> {
     let mut records = Vec::new();
     let mut refused = Vec::new();
-    let Some(devices) = Dir::open(paths, &["v1", "devices"], false)? else {
+    let Some(devices) = Dir::open(paths, &["v1", channel], false)? else {
         return Ok((records, refused));
     };
     let mut names: Vec<String> = devices
@@ -2126,7 +2256,7 @@ fn read_records_cached(paths: &Paths, cache: &mut Cache) -> Result<Shared, Strin
             Ok(None) => continue,
             Err(_) => {
                 refused.push((
-                    display(&paths.devices().join(&device)),
+                    display(&paths.root().join(channel).join(&device)),
                     "not a plain folder".to_owned(),
                 ));
                 continue;
@@ -2143,12 +2273,12 @@ fn read_records_cached(paths: &Paths, cache: &mut Cache) -> Result<Shared, Strin
             return Err("the shared folder holds more records than this version reads".into());
         }
         for (seq, name) in files {
-            match read_record(&dir, &name, &device, seq, &mut bytes, cache) {
+            match read_record(&dir, &name, &device, seq, &mut bytes, cache, schema) {
                 Ok(Some(record)) => records.push(record),
                 // A newer format: left for a newer version of the application.
                 Ok(None) => {}
                 Err(why) => refused.push((
-                    display(&paths.devices().join(&device).join(&name)),
+                    display(&paths.root().join(channel).join(&device).join(&name)),
                     why.to_owned(),
                 )),
             }
@@ -2167,6 +2297,7 @@ fn read_record(
     seq: u64,
     total: &mut u64,
     cache: &mut Cache,
+    schema: &str,
 ) -> Result<Option<Record>, &'static str> {
     use std::os::unix::fs::MetadataExt;
     let file = dir
@@ -2182,7 +2313,7 @@ fn read_record(
         *total += meta.len().min(MAX_RECORD_BYTES + 1);
         return result.clone();
     }
-    let result = parse_record(file, device, seq, total);
+    let result = parse_record(file, device, seq, total, schema);
     cache.insert(key, (stamp, result.clone()));
     result
 }
@@ -2192,6 +2323,7 @@ fn parse_record(
     device: &str,
     seq: u64,
     total: &mut u64,
+    schema: &str,
 ) -> Result<Option<Record>, &'static str> {
     let mut bytes = Vec::new();
     file.take(MAX_RECORD_BYTES + 1)
@@ -2202,7 +2334,7 @@ fn parse_record(
         return Err("not a record file");
     }
     let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| "not JSON")?;
-    if value.get("schema").and_then(|s| s.as_str()) != Some(SCHEMA) {
+    if value.get("schema").and_then(|s| s.as_str()) != Some(schema) {
         return Ok(None);
     }
     let record: Record = serde_json::from_value(value).map_err(|_| "malformed record")?;
@@ -2232,6 +2364,9 @@ pub fn check_record(record: &Record, device: &str, seq: u64) -> Result<(), &'sta
         return Err("bad reference");
     }
     let (kind, key) = record.object.split_once('/').ok_or("bad object")?;
+    if record.schema == METADATA_SCHEMA {
+        return metadata::check_record(key, kind, &record.body);
+    }
     match (&record.body, kind) {
         (Body::Capability(body), "capability") => check_capability(key, body),
         (Body::Preset(body), "preset") if store::uuid_ok(key) => {
@@ -2394,6 +2529,7 @@ fn status(
     local: &Local,
     records: &[Record],
     pending: Vec<Note>,
+    channel: &str,
 ) -> Status {
     let mine = records
         .iter()
@@ -2413,7 +2549,7 @@ fn status(
         peer.host = record.host.clone();
         peer.last_heard = peer.last_heard.max(Some(record.at));
     }
-    let devices = Dir::open(paths, &["v1", "devices"], false).ok().flatten();
+    let devices = Dir::open(paths, &["v1", channel], false).ok().flatten();
     let names = devices
         .as_ref()
         .and_then(|d| d.names(MAX_DEVICE_ENTRIES).ok())
@@ -2542,6 +2678,7 @@ fn note(kind: &str, name: &str, detail: &str) -> Note {
 
 fn object_name(record: &Record) -> String {
     match &record.body {
+        Body::Metadata(_) => record.object["metadata/".len()..].to_owned(),
         Body::Deleted => record.object.clone(),
         body => body_name(body),
     }
@@ -2552,7 +2689,7 @@ fn body_name(body: &Body) -> String {
         Body::Capability(c) => c.name.clone(),
         Body::Preset(p) => p.name.clone(),
         Body::Selection(s) => s.name.clone(),
-        Body::Deleted => String::new(),
+        Body::Metadata(_) | Body::Deleted => String::new(),
     }
 }
 

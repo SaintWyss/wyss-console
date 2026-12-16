@@ -117,11 +117,20 @@ pub struct GuideBody {
 #[derive(Debug, Clone, Default)]
 pub struct Places(BTreeMap<String, Place>);
 
+impl Places {
+    /// The provider's installation ID for a plugin-supplied skill. A link in the user's own
+    /// skills folder is a separate source, even when its target belongs to a plugin.
+    pub fn plugin_id(&self, entry: &str) -> Option<&str> {
+        self.0.get(entry)?.plugin.as_deref()
+    }
+}
+
 #[derive(Debug, Clone)]
 struct Place {
     /// The resolved folder of a skill, or the resolved file of an agent.
     path: PathBuf,
     skill: bool,
+    plugin: Option<String>,
 }
 
 /// Reads through the roots, after resolving a link to a place inside them.
@@ -256,11 +265,13 @@ fn argument_hint(bytes: &[u8]) -> Option<String> {
 
 /// Every skill and agent of both tools, and the sets they come from.
 pub fn scan(env: &Environment) -> (Guide, Places) {
+    checked_scan(env).unwrap_or_default()
+}
+
+fn checked_scan(env: &Environment) -> Option<(Guide, Places)> {
     let mut guide = Guide::default();
     let mut places = Places::default();
-    let Some(reader) = Reader::new(env) else {
-        return (guide, places);
-    };
+    let reader = Reader::new(env)?;
     let mut scan = Scan {
         reader: &reader,
         guide: &mut guide,
@@ -312,7 +323,7 @@ pub fn scan(env: &Environment) -> (Guide, Places) {
     }
     let sets = std::mem::take(&mut scan.sets);
     guide.sets = sets.into_values().collect();
-    (guide, places)
+    Some((guide, places))
 }
 
 /// The names in a skills folder that hold a skill: the ones each tool would list.
@@ -387,6 +398,7 @@ impl Scan<'_> {
         origin: &Path,
         resolved: Result<PathBuf, &'static str>,
         scope: Option<&'static str>,
+        plugin: Option<&str>,
     ) {
         let linked = std::fs::symlink_metadata(origin)
             .map(|meta| meta.file_type().is_symlink())
@@ -428,6 +440,7 @@ impl Scan<'_> {
                 Place {
                     path: path.clone(),
                     skill: kind == "skill",
+                    plugin: plugin.map(str::to_owned),
                 },
             );
         } else {
@@ -437,6 +450,7 @@ impl Scan<'_> {
                 Place {
                     path: PathBuf::new(),
                     skill: false,
+                    plugin: plugin.map(str::to_owned),
                 },
             );
         }
@@ -493,7 +507,7 @@ impl Scan<'_> {
                 }
                 continue;
             }
-            self.push(tool, "skill", set, &name, &origin, resolved, scope);
+            self.push(tool, "skill", set, &name, &origin, resolved, scope, None);
         }
     }
 
@@ -556,7 +570,7 @@ impl Scan<'_> {
             for (name, kind) in skills {
                 if kind == EntryKind::Directory {
                     self.set(&key, "claude_code", "account", "Claude account", "", "");
-                    self.directory_skill("claude_code", &key, &folder, &name);
+                    self.directory_skill("claude_code", &key, &folder, &name, None);
                 }
             }
         }
@@ -577,12 +591,12 @@ impl Scan<'_> {
             if kind != EntryKind::Directory {
                 continue;
             }
-            self.directory_skill("codex", &key, folder, &name);
+            self.directory_skill("codex", &key, folder, &name, None);
         }
     }
 
     /// The skills of one plugin folder (`<root>/skills/<name>/SKILL.md`).
-    fn plugin_skills(&mut self, tool: &'static str, key: &str, root: &Path) {
+    fn plugin_skills(&mut self, tool: &'static str, key: &str, root: &Path, plugin: &str) {
         let skills = root.join("skills");
         let Some((entries, cut)) = self.reader.list(&skills) else {
             return;
@@ -592,11 +606,18 @@ impl Scan<'_> {
             if kind != EntryKind::Directory {
                 continue;
             }
-            self.directory_skill(tool, key, &skills, &name);
+            self.directory_skill(tool, key, &skills, &name, Some(plugin));
         }
     }
 
-    fn directory_skill(&mut self, tool: &'static str, key: &str, folder: &Path, name: &str) {
+    fn directory_skill(
+        &mut self,
+        tool: &'static str,
+        key: &str,
+        folder: &Path,
+        name: &str,
+        plugin: Option<&str>,
+    ) {
         let origin = folder.join(name);
         let resolved = self.reader.resolve(&origin);
         self.push(
@@ -607,6 +628,7 @@ impl Scan<'_> {
             &origin,
             resolved,
             Some(if tool == "codex" { "codex" } else { "claude" }),
+            plugin,
         );
     }
 
@@ -620,18 +642,18 @@ impl Scan<'_> {
 
     fn claude_plugins(&mut self, env: &Environment) {
         let plugins = env.claude_dir().join("plugins");
-        let mut roots: Vec<PathBuf> = Vec::new();
+        let mut roots = Vec::new();
         if let Some(record) = self.reader.read(&plugins.join("installed_plugins.json"))
             && let Ok(record) = serde_json::from_slice::<serde_json::Value>(&record)
             && let Some(entries) = record["plugins"].as_object()
         {
-            for installs in entries.values() {
+            for (id, installs) in entries {
                 if let Some(path) = installs
                     .as_array()
                     .and_then(|all| all.last())
                     .and_then(|install| install["installPath"].as_str())
                 {
-                    roots.push(PathBuf::from(path));
+                    roots.push((PathBuf::from(path), Some(id.clone())));
                 }
             }
         }
@@ -645,13 +667,13 @@ impl Scan<'_> {
                 if let Some((found, _)) = self.reader.list(&synced.join(&account)) {
                     for (plugin, kind) in found {
                         if kind == EntryKind::Directory {
-                            roots.push(synced.join(&account).join(plugin));
+                            roots.push((synced.join(&account).join(plugin), None));
                         }
                     }
                 }
             }
         }
-        for root in roots {
+        for (root, id) in roots {
             let Ok(real) = self.reader.resolve(&root) else {
                 continue;
             };
@@ -664,7 +686,8 @@ impl Scan<'_> {
             let key = format!("plugin:claude_code:{name}");
             self.set(&key, "claude_code", "plugin", &name, &version, &description);
             self.plugin_dirs.push((real.clone(), key.clone()));
-            self.plugin_skills("claude_code", &key, &real);
+            let id = id.unwrap_or_else(|| format!("{name}@synced"));
+            self.plugin_skills("claude_code", &key, &real, &id);
         }
     }
 
@@ -683,6 +706,12 @@ impl Scan<'_> {
             };
             for (plugin, kind) in plugins {
                 if kind != EntryKind::Directory {
+                    continue;
+                }
+                // Codex loads the remote copy instead; the older cache is left behind and its
+                // `enabled = true` entry in config.toml can stay with it.
+                // ponytail: inferred from the cache layout, Codex keeps no local registry of it.
+                if cache.join(format!("{market}-remote")).join(&plugin).is_dir() {
                     continue;
                 }
                 let folder = cache.join(&market).join(&plugin);
@@ -712,7 +741,7 @@ impl Scan<'_> {
                 let key = format!("plugin:codex:{name}");
                 self.set(&key, "codex", "plugin", &name, &shown_version, &description);
                 self.plugin_dirs.push((real.clone(), key.clone()));
-                self.plugin_skills("codex", &key, &real);
+                self.plugin_skills("codex", &key, &real, &format!("{plugin}@{market}"));
             }
         }
     }
@@ -738,15 +767,7 @@ impl Scan<'_> {
                 }
                 Err(_) => "agents".to_owned(),
             };
-            self.push(
-                tool,
-                "agent",
-                set,
-                name,
-                &origin,
-                resolved,
-                None,
-            );
+            self.push(tool, "agent", set, name, &origin, resolved, None, None);
         }
     }
 }
@@ -915,7 +936,7 @@ pub fn body(env: &Environment, places: &Places, id: &str) -> Option<GuideBody> {
 
 /// The Guide of this process's account.
 pub fn scan_process() -> Option<(Guide, Places)> {
-    Environment::from_process(None).map(|env| scan(&env))
+    Environment::from_process(None).and_then(|env| checked_scan(&env))
 }
 
 pub fn body_process(places: &Places, id: &str) -> Option<GuideBody> {

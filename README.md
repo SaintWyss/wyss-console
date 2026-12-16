@@ -13,9 +13,17 @@ Aplicación GTK4 para Linux. Consola abre terminales en pestañas y paneles. Wor
 | Personalización → Credenciales | Claves por proveedor. La clave se pide en un diálogo propio y nunca se muestra; la lista enseña nombre y huella. Borrar pide escribir el nombre. |
 | Ajustes | Apariencia, idioma, pantalla de inicio, terminal (fuente, historial, cursor), qué pasa con las terminales al cerrar la ventana, Acerca de y Restablecer. |
 
-En los lanzamientos de Codex, la pestaña **MCP** permite elegir qué servidores del `config.toml` se usan al arrancar. **Skills → Entorno → Cuenta de Codex** toma las skills de `$CODEX_HOME/skills` o `~/.codex/skills`. Workspace guarda ambos ajustes con el lanzamiento. **Ediciones** usa `workspace-write` con aprobación `on-request`.
+En los lanzamientos de Codex, la pestaña **MCP** permite elegir qué servidores del `config.toml` se usan al arrancar. **Skills** muestra el catálogo vigente de Personalización → Arsenal para el agente elegido. Cada skill con una fuente habilitada aparece una vez. Las fuentes desactivadas en la configuración del proveedor o en un plugin quedan fuera del listado y del contador. Las skills visibles que Workspace no puede ajustar se muestran como solo lectura. **Skills → Entorno → Cuenta de Codex** incluye las skills del catálogo instaladas en `$CODEX_HOME/skills` o `~/.codex/skills`. Workspace guarda los ajustes de skills y MCP con el lanzamiento. **Ediciones** usa `workspace-write` con aprobación `on-request`.
 
 El host consulta la ayuda del ejecutable instalado de Codex o Claude Code. Si falta una opción del lanzamiento, la Consola avisa qué se omitió. **Acceso total** aparece cuando la ayuda anuncia su parámetro y conserva las comprobaciones de aprobación.
+
+## Sincronización de fichas y orden del Arsenal
+
+`arsenal-sheets.json` y `arsenal-order.json` se publican al abrir Arsenal, cuando se guarda el orden y al detectar cambios mientras la página está abierta. En la otra PC, abrí Arsenal y usá **Ver fichas u orden recibidos** en **Recibido de otra PC**. La vista previa muestra la cantidad de entradas nuevas, modificadas y eliminadas, y un extracto de las entradas recibidas. Al aceptar, la vista se actualiza con la versión recibida. Si el archivo local cambió desde que se mostró la propuesta, la Consola pide revisarla de nuevo. Un rechazo queda asociado a la versión recibida.
+
+Si hay cambios simultáneos, ambas PC ofrecen la misma versión para dejar activa. Las demás versiones se pueden guardar como copias privadas. Al reemplazar o borrar el archivo activo, la Consola conserva el anterior en `.arsenal-sync-backups/`, dentro del directorio local `wyss-console/arsenal` de datos. Para restaurarlo, copiá desde esa carpeta la versión elegida al nombre original del archivo. La restauración se publica como un cambio local.
+
+Syncthing replica el diario de estos archivos, `v1/metadata-devices`, dentro de la carpeta de sincronización de Arsenal. Los archivos validados viajan en los blobs por hash de `v1/blobs`. La base SQLite y las copias de recuperación se guardan localmente. Las versiones anteriores de la Consola siguen procesando el diario de capacidades, presets y selecciones. Para recibir las fichas y el orden, instalá una versión compatible en cada PC.
 
 ## Atajos de la Consola
 

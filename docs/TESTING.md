@@ -19,3 +19,5 @@ abi/check-abi.sh
 Las pruebas de teclado, selección, resize y reconexión usan Xvfb, un display dedicado y un bus de sesión aislado. Los pasos y sus dependencias están en [ui-tests](../ui-tests/README.md). Para un cambio de ABI, ejecutá el chequeo de headers junto con las pruebas Rust de Ghostty.
 
 La prueba `v3_upgrade_keeps_safe_offers_and_existing_decisions` verifica la migración de Arsenal de v3 a v4 y la vuelta a v3 mediante [arsenal-v4-to-v3.sql](../tools/arsenal-v4-to-v3.sql). La vuelta conserva las decisiones y las ofertas únicas por objeto. Sync reconstruye las demás ofertas desde el diario.
+
+La suite `arsenal::sync::tests` prueba la transferencia de fichas superiores a 256 KiB, revisión de archivos, rechazo persistente, vista previa acotada, cambios simultáneos, concurrencia durante el reemplazo, recuperación y compatibilidad con lectores del diario de biblioteca. Usa carpetas temporales, dos dispositivos sintéticos y bases SQLite en memoria.

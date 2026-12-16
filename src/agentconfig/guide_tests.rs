@@ -461,3 +461,29 @@ fn a_translation_beside_a_skill_is_shown_and_changes_nothing_else() {
     assert_eq!(entry.description_es, None);
     assert_eq!(body(&env(&home), &places, &entry.id).unwrap().text_es, None);
 }
+
+#[test]
+fn a_remote_codex_marketplace_supersedes_the_cached_copy_of_the_same_plugin() {
+    let home = std::env::temp_dir().join(format!("guide-remote-{}", uuid::Uuid::new_v4()));
+    for (market, name) in [
+        ("curated", "old"),
+        ("curated-remote", "new"),
+    ] {
+        let skill = home
+            .join(".codex/plugins/cache")
+            .join(market)
+            .join("tool/1/skills")
+            .join(name);
+        std::fs::create_dir_all(&skill).unwrap();
+        std::fs::write(skill.join("SKILL.md"), "---\ndescription: x\n---\n").unwrap();
+    }
+    let (guide, _) = scan(&env(&home));
+    let names = guide
+        .entries
+        .iter()
+        .filter(|entry| entry.tool == "codex" && entry.kind == "skill")
+        .map(|entry| entry.name.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["new"]);
+    std::fs::remove_dir_all(home).unwrap();
+}

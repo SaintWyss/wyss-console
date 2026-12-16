@@ -2,8 +2,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use wyss_console::{
+    agentconfig::{
+        self, catalogue,
+        guide::{Guide, Places as GuidePlaces},
+    },
     arsenal::{
-        self, environment,
+        self, data, environment,
         role_instructions::{self, Choice},
         roles,
         store::{Item, Selection, SelectionInput, Store},
@@ -322,6 +326,7 @@ impl Draft {
         launch: Option<&Launch>,
         agent: &str,
         store: Option<&Store>,
+        live_skills: &BTreeSet<String>,
     ) -> Result<Self, String> {
         let dir = environment::directory().ok_or("Arsenal directory unavailable")?;
         let selections = store
@@ -361,7 +366,7 @@ impl Draft {
             }
         }
         if draft.selection.is_none() {
-            draft.items = all_items(store, &draft.agent)?;
+            draft.items = all_items(store, &draft.agent, live_skills)?;
         }
         draft.initial_items.clone_from(&draft.items);
         draft.initial = Initial {
@@ -370,20 +375,35 @@ impl Draft {
             project: Some(draft.project.clone()),
         };
         draft.baseline = Some(Box::new(draft.clone()));
-        draft.include_new_skills(store);
+        draft.include_new_skills(store, live_skills);
         Ok(draft)
     }
 
-    pub fn include_new_skills(&mut self, store: Option<&Store>) {
+    pub fn include_new_skills(&mut self, store: Option<&Store>, live_skills: &BTreeSet<String>) {
         let (Some(selection), Some(store)) = (&self.selection, store) else {
             return;
         };
         if let Ok(items) = store.list() {
+            let selected = self
+                .items
+                .iter()
+                .map(|item| item.capability.as_str())
+                .collect::<BTreeSet<_>>();
+            let mut names = items
+                .iter()
+                .filter(|item| {
+                    item.provider == self.agent
+                        && item.kind == "skill"
+                        && selected.contains(item.id.as_str())
+                })
+                .map(|item| item.name.clone())
+                .collect::<BTreeSet<_>>();
             for item in items {
                 if item.provider == self.agent
-                    && item.kind == "skill"
+                    && live_skills.contains(&item.id)
                     && item.updated_at > selection.updated_at
                     && !self.new_skills.contains(&item.id)
+                    && !names.contains(&item.name)
                     && !self
                         .initial_items
                         .iter()
@@ -395,6 +415,7 @@ impl Draft {
                     })
                 {
                     set_skill(&mut self.items, &item.id, true);
+                    names.insert(item.name);
                     self.new_skills.insert(item.id);
                 }
             }
@@ -460,14 +481,103 @@ impl Draft {
     }
 }
 
-fn all_items(store: Option<&Store>, agent: &str) -> Result<Vec<Item>, String> {
+pub struct SkillSources(BTreeMap<String, Option<String>>);
+
+impl SkillSources {
+    pub fn read(
+        (guide, places): &(Guide, GuidePlaces),
+        agent: &str,
+        directory: &Path,
+        home: &Path,
+    ) -> Result<Self, &'static str> {
+        if !matches!(agent, CLAUDE | CODEX) {
+            return Ok(Self(BTreeMap::new()));
+        }
+        let switches =
+            catalogue::skill_switches_process(agent, directory).map_err(|error| error.as_str())?;
+        let entries = guide
+            .entries
+            .iter()
+            .filter(|entry| entry.tool == agent && entry.kind == "skill");
+        let sources = entries
+            .filter_map(|entry| {
+                if entry.set == "system:codex" && !switches.bundled_skills_enabled() {
+                    return None;
+                }
+                let origin = entry.origin.strip_prefix("~/").map_or_else(
+                    || std::path::PathBuf::from(&entry.origin),
+                    |relative| home.join(relative),
+                );
+                let file = origin.join("SKILL.md");
+                if let Some(plugin) = places.plugin_id(&entry.id) {
+                    return (switches.plugin_enabled(plugin)
+                        && (agent == CLAUDE || switches.skill_enabled(&entry.name, &file)))
+                    .then(|| (entry.id.clone(), Some(plugin.to_owned())));
+                }
+                let name = if entry.set == "account:claude_code" {
+                    format!(
+                        "{}{}",
+                        wyss_console::native::launch_home::ACCOUNT_PREFIX,
+                        entry.name
+                    )
+                } else {
+                    entry.name.clone()
+                };
+                switches
+                    .skill_enabled(&name, &file)
+                    .then(|| (entry.id.clone(), None))
+            })
+            .collect();
+        Ok(Self(sources))
+    }
+}
+
+pub fn live_skill_ids(
+    guide: &Guide,
+    sources: &SkillSources,
+    library: &[arsenal::store::Summary],
+) -> BTreeSet<String> {
+    let installed = guide
+        .entries
+        .iter()
+        .filter(|entry| {
+            entry.kind == "skill"
+                && entry.unreadable != Some("no_skill_file")
+                && matches!(sources.0.get(&entry.id), Some(None))
+        })
+        .map(|entry| (entry.tool, entry.name.as_str(), entry.origin.as_str()))
+        .collect::<BTreeSet<_>>();
+    library
+        .iter()
+        .filter(|item| {
+            item.kind == "skill"
+                && installed.contains(&(
+                    item.provider.as_str(),
+                    item.name.as_str(),
+                    item.origin.as_str(),
+                ))
+        })
+        .map(|item| item.id.clone())
+        .collect()
+}
+
+fn all_items(
+    store: Option<&Store>,
+    agent: &str,
+    live_skills: &BTreeSet<String>,
+) -> Result<Vec<Item>, String> {
+    let mut skill_names = BTreeSet::new();
     Ok(store
         .map(Store::list)
         .transpose()
         .map_err(|e| format!("{e:?}"))?
         .unwrap_or_default()
         .into_iter()
-        .filter(|item| item.provider == agent && matches!(item.kind.as_str(), "skill" | "agent"))
+        .filter(|item| {
+            item.provider == agent
+                && (item.kind == "agent"
+                    || (live_skills.contains(&item.id) && skill_names.insert(item.name.clone())))
+        })
         .map(|item| Item {
             capability: item.id,
             revision: None,
@@ -475,8 +585,13 @@ fn all_items(store: Option<&Store>, agent: &str) -> Result<Vec<Item>, String> {
         .collect())
 }
 
-pub fn change_agent(draft: &mut Draft, store: Option<&Store>, agent: &str) -> Result<(), String> {
-    let items = all_items(store, agent)?;
+pub fn change_agent(
+    draft: &mut Draft,
+    store: Option<&Store>,
+    agent: &str,
+    live_skills: &BTreeSet<String>,
+) -> Result<(), String> {
+    let items = all_items(store, agent, live_skills)?;
     draft.agent = agent.into();
     draft.new_skills.clear();
     draft.permission = draft
@@ -506,6 +621,40 @@ impl launch::Known for Known<'_> {
     }
 }
 
+fn selection_items(places: &Places, draft: &Draft) -> Result<Vec<Item>, String> {
+    if draft.selection.is_some() {
+        return Ok(draft.items.clone());
+    }
+    let guide = agentconfig::guide::scan_process()
+        .filter(|(guide, _)| !guide.truncated)
+        .ok_or(crate::t!("Could not check what can load."))?;
+    if draft.items.is_empty() {
+        return Ok(Vec::new());
+    }
+    let store = arsenal::open_read_only().map_err(|e| format!("{e:?}"))?;
+    let library = store.list().map_err(|e| format!("{e:?}"))?;
+    let sources = SkillSources::read(
+        &guide,
+        &draft.agent,
+        Path::new(&draft.directory),
+        &places.home,
+    )
+    .map_err(|_| crate::t!("Could not check what can load."))?;
+    let mut live = live_skill_ids(&guide.0, &sources, &library);
+    live.extend(
+        library
+            .into_iter()
+            .filter(|item| item.kind == "agent")
+            .map(|item| item.id),
+    );
+    Ok(draft
+        .items
+        .iter()
+        .filter(|item| live.contains(&item.capability))
+        .cloned()
+        .collect())
+}
+
 pub fn save(places: &Places, draft: &Draft) -> Result<Launch, String> {
     if draft.id.as_deref().is_some_and(launch::is_fixed) {
         return Err(launch::FIXED_REFUSAL.into());
@@ -521,10 +670,15 @@ pub fn save(places: &Places, draft: &Draft) -> Result<Launch, String> {
     if !replace && draft.id.is_some() && !draft.before.is_empty() {
         return Err("This launch has startup commands and cannot be renamed here".into());
     }
+    if matches!(draft.agent.as_str(), CLAUDE | CODEX) {
+        catalogue::skill_switches_process(&draft.agent, Path::new(&draft.directory))
+            .map_err(|_| crate::t!("Could not check what can load."))?;
+    }
     let directory = environment::directory().ok_or("Arsenal directory unavailable")?;
     let current = draft.selection.as_ref();
     let mut selections = Vec::new();
     let preset = if draft.needs_selection() {
+        let items = selection_items(places, draft)?;
         let (mut store, _) = arsenal::open().map_err(|e| format!("{e:?}"))?;
         let suffix = uuid::Uuid::new_v4().simple().to_string();
         let name = format!("Workspace-{id}-{}", &suffix[..12]);
@@ -541,7 +695,7 @@ pub fn save(places: &Places, draft: &Draft) -> Result<Launch, String> {
                 id: in_place.map(|selection| selection.id.clone()),
                 name: in_place.map_or(name, |selection| selection.name.clone()),
                 provider: draft.agent.clone(),
-                items: draft.items.clone(),
+                items,
                 composites: current
                     .map(|selection| selection.composites.clone())
                     .unwrap_or_default(),
@@ -881,16 +1035,27 @@ mod tests {
         std::fs::write(codex_home.join("AGENTS.md"), "global!!").unwrap();
         std::fs::write(places.home.join("AGENTS.md"), "project!").unwrap();
         let inventory = inventory(&places.home);
-        let mut codex = Draft::load(&places, None, CODEX, None).unwrap();
-        let skills = Skills {
-            library: vec![],
-            reasons: Default::default(),
-            copied: Default::default(),
-            project_bytes: 0,
+        let mut codex = Draft::load(&places, None, CODEX, None, &BTreeSet::new()).unwrap();
+        let guide = Guide {
+            entries: vec![super::estimate_tests::entry(
+                "demo",
+                CODEX,
+                &codex_home.join("skills/demo").to_string_lossy(),
+                "mine",
+            )],
+            ..Guide::default()
         };
-        let accounts = skills.groups(CODEX, &inventory.1.account_skills, "");
-        assert_eq!(accounts[0].categories[0].label, "Codex account");
-        assert_eq!(accounts[0].categories[0].entries, [("demo", "demo", true)]);
+        let rows = catalog_rows(
+            &guide,
+            &super::estimate_tests::fixture_sources(&guide),
+            &codex,
+            &[],
+            &inventory,
+            &codex_home.join("skills"),
+        );
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].category, "Codex account");
+        assert_eq!(rows[0].account.as_deref(), Some("demo"));
         let listing = inventory.1.account_listing_bytes["demo"].div_ceil(4);
         assert!(listing > 0);
         assert_eq!(estimate(&codex, &inventory, &[]), 4 + listing);
@@ -901,7 +1066,8 @@ mod tests {
             role: String::new(),
         };
         assert_eq!(estimate(&codex, &inventory, &[]), 0);
-        let mut estimate_draft = Draft::load(&places, None, CLAUDE, None).unwrap();
+        let mut estimate_draft =
+            Draft::load(&places, None, CLAUDE, None, &BTreeSet::new()).unwrap();
         estimate_draft.claude.rules_off.push("off".into());
         estimate_draft
             .claude
@@ -963,13 +1129,13 @@ mod tests {
                 .contains(&editable)
         );
 
-        let mut fixed = Draft::load(&places, None, CODEX, None).unwrap();
+        let mut fixed = Draft::load(&places, None, CODEX, None, &BTreeSet::new()).unwrap();
         fixed.id = Some("codex-global".into());
         fixed.name = "Renamed away".into();
         assert_eq!(save(&places, &fixed).unwrap_err(), launch::FIXED_REFUSAL);
         assert!(!places.folder.join("renamed-away.toml").exists());
 
-        let mut draft = Draft::load(&places, None, CODEX, None).unwrap();
+        let mut draft = Draft::load(&places, None, CODEX, None, &BTreeSet::new()).unwrap();
         assert!(draft.uses_global());
         assert!(!draft.dirty());
         assert!(!draft.can_save());
@@ -994,11 +1160,13 @@ mod tests {
             vec![&saved]
         );
         let store = arsenal::open_read_only().unwrap();
-        let read = Draft::load(&places, Some(&saved), CODEX, Some(&store)).unwrap();
+        let read =
+            Draft::load(&places, Some(&saved), CODEX, Some(&store), &BTreeSet::new()).unwrap();
         assert_eq!(read.permission, draft.permission);
         assert_eq!(read.project, draft.project);
         let selection = read.selection.as_ref().unwrap();
-        let mut second = Draft::load(&places, Some(&saved), CODEX, Some(&store)).unwrap();
+        let mut second =
+            Draft::load(&places, Some(&saved), CODEX, Some(&store), &BTreeSet::new()).unwrap();
         second.id = None;
         second.name = "Another launch".into();
         let copy = save(&places, &second).unwrap();
@@ -1010,7 +1178,8 @@ mod tests {
         // `saved` shares its preset with `copy`: the first edit makes a copy of the preset ...
         let edit = |launch: &Launch, role: &str| {
             let store = arsenal::open_read_only().unwrap();
-            let mut edited = Draft::load(&places, Some(launch), CODEX, Some(&store)).unwrap();
+            let mut edited =
+                Draft::load(&places, Some(launch), CODEX, Some(&store), &BTreeSet::new()).unwrap();
             edited.project = Choice::Role { role: role.into() };
             let saved = save(&places, &edited).unwrap();
             (saved, arsenal::open_read_only().unwrap().selections().unwrap())
@@ -1212,19 +1381,37 @@ pub fn mcp_counts(spec: &HomeSpec, options: &Options) -> (usize, usize) {
 }
 
 pub struct Skills {
-    pub library: Vec<arsenal::store::Summary>,
-    pub reasons: BTreeMap<String, String>,
-    /// Stored skills a session gets from the library, copied into its own folder.
-    pub copied: std::collections::BTreeSet<String>,
+    pub available: bool,
+    rows: Vec<SkillRow>,
+    library: Vec<arsenal::store::Summary>,
+    reasons: BTreeMap<String, String>,
+    copied: BTreeSet<String>,
     project_bytes: u64,
 }
 
-type SkillEntry<'a> = (&'a str, &'a str, bool);
+#[derive(Clone)]
+pub struct SkillRow {
+    pub name: String,
+    pub section: &'static str,
+    pub category: &'static str,
+    account: Option<String>,
+    stored: Option<String>,
+    other_selected: Vec<String>,
+    independent: bool,
+    plugins: Vec<String>,
+}
+
+impl SkillRow {
+    pub fn plugin_on(&self, draft: &Draft) -> bool {
+        let off = plugins_off(draft);
+        self.plugins.iter().any(|id| !off.contains(id))
+    }
+}
 
 pub struct SkillCategory<'a> {
     pub label: &'static str,
     pub open: bool,
-    pub entries: Vec<SkillEntry<'a>>,
+    pub entries: Vec<&'a SkillRow>,
 }
 
 pub struct SkillGroup<'a> {
@@ -1276,36 +1463,27 @@ fn skill_group_rank(group: &str) -> usize {
 }
 
 impl Skills {
-    pub fn groups<'a>(
+    pub fn visible_rows<'a, 'b>(
         &'a self,
-        provider: &str,
-        account_skills: &'a [String],
-        needle: &str,
-    ) -> Vec<SkillGroup<'a>> {
-        let mut groups = BTreeMap::<_, BTreeMap<_, Vec<SkillEntry<'a>>>>::new();
-        for item in self.library.iter().filter(|item| {
-            item.provider == provider
-                && item.kind == "skill"
-                && item.name.to_lowercase().contains(needle)
-        }) {
-            let (section, category) = super::categories::category(item);
-            groups
-                .entry(section)
-                .or_default()
-                .entry(category)
-                .or_default()
-                .push((&item.name, &item.id, false));
-        }
-        for name in account_skills
+        draft: &'b Draft,
+    ) -> impl Iterator<Item = &'a SkillRow> + use<'a, 'b> {
+        self.rows
             .iter()
-            .filter(|name| name.to_lowercase().contains(needle))
+            .filter(move |row| row.independent || row.plugin_on(draft))
+    }
+
+    pub fn groups(&self, draft: &Draft, needle: &str) -> Vec<SkillGroup<'_>> {
+        let mut groups = BTreeMap::<_, BTreeMap<_, Vec<_>>>::new();
+        for row in self
+            .visible_rows(draft)
+            .filter(|row| row.name.to_lowercase().contains(needle))
         {
             groups
-                .entry(crate::t!("Environment"))
+                .entry(row.section)
                 .or_default()
-                .entry(account_category(provider))
+                .entry(row.category)
                 .or_default()
-                .push((name, name, true));
+                .push(row);
         }
         let searching = !needle.is_empty();
         ordered_skill_groups(groups)
@@ -1321,7 +1499,7 @@ impl Skills {
                         .into_iter()
                         .enumerate()
                         .map(|(index, (label, mut entries))| {
-                            entries.sort_by_key(|(name, _, _)| name.to_lowercase());
+                            entries.sort_by_key(|row| row.name.to_lowercase());
                             SkillCategory {
                                 label,
                                 open: searching || (general && index == 0),
@@ -1338,31 +1516,70 @@ impl Skills {
         draft: &Draft,
         store: Option<&std::sync::Mutex<Store>>,
         library: &[arsenal::store::Summary],
+        inventory: &Inventory,
+        home: &Path,
+        guide: &(Guide, GuidePlaces),
         scans: &arsenal::library::InstalledScanCache,
     ) -> Self {
+        let mut skills = Self::unavailable(draft, library);
+        let codex_dir = CodexOwner::from_process(home).dir.join("skills");
+        let account_root = codex_dir.strip_prefix(home).map_or_else(
+            |_| codex_dir.clone(),
+            |relative| Path::new("~").join(relative),
+        );
+        let Ok(sources) =
+            SkillSources::read(guide, &draft.agent, Path::new(&draft.directory), home)
+        else {
+            return skills;
+        };
+        skills.available = true;
+        skills.rows = catalog_rows(&guide.0, &sources, draft, library, inventory, &account_root);
+        let relevant = skills
+            .rows
+            .iter()
+            .filter_map(|row| row.stored.as_deref())
+            .chain(draft.items.iter().map(|item| item.capability.as_str()))
+            .collect::<BTreeSet<_>>();
+        skills
+            .library
+            .retain(|item| item.kind != "skill" || relevant.contains(item.id.as_str()));
+        skills
+            .reasons
+            .retain(|id, _| relevant.contains(id.as_str()));
         let plan = store.and_then(|store| {
             let installed = scans.scan(&draft.agent, Path::new(&draft.directory))?;
             arsenal::library::installed_items(
                 &store.lock().unwrap(),
                 &draft.agent,
                 &draft.items,
-                library,
+                &skills.library,
                 &installed,
             )
         });
-        let copied = plan
-            .iter()
-            .flatten()
-            .filter(|item| item.state == "from_arsenal")
-            .map(|item| item.capability.clone())
-            .collect();
-        let reasons = match plan {
-            Some(items) => items
-                .into_iter()
-                .filter(|item| !matches!(item.state, "prepared" | "from_arsenal"))
-                .map(|item| (item.capability, item.reason))
-                .collect(),
-            None => library
+        if let Some(items) = plan {
+            skills.reasons.clear();
+            for item in items {
+                match item.state {
+                    "from_arsenal" => {
+                        skills.copied.insert(item.capability);
+                    }
+                    "prepared" => {}
+                    _ => {
+                        skills.reasons.insert(item.capability, item.reason);
+                    }
+                }
+            }
+        }
+        skills.project_bytes = project_bytes(draft);
+        skills
+    }
+
+    pub fn unavailable(draft: &Draft, library: &[arsenal::store::Summary]) -> Self {
+        Self {
+            available: false,
+            rows: Vec::new(),
+            library: library.to_vec(),
+            reasons: library
                 .iter()
                 .filter(|item| item.provider == draft.agent && item.kind == "skill")
                 .map(|item| {
@@ -1372,17 +1589,74 @@ impl Skills {
                     )
                 })
                 .collect(),
-        };
-        Self {
-            library: library.to_vec(),
-            reasons,
-            copied,
-            project_bytes: project_bytes(draft),
+            copied: BTreeSet::new(),
+            project_bytes: 0,
         }
     }
 
-    pub fn active(&self, draft: &Draft, id: &str) -> bool {
+    fn active(&self, draft: &Draft, id: &str) -> bool {
         !self.reasons.contains_key(id) && draft.items.iter().any(|item| item.capability == id)
+    }
+
+    pub fn skill_on(&self, draft: &Draft, row: &SkillRow) -> Option<bool> {
+        let can_use_library = row
+            .stored
+            .as_ref()
+            .is_some_and(|id| !self.reasons.contains_key(id));
+        if !can_use_library && row.account.is_none() {
+            return None;
+        }
+        let library_on = row
+            .stored
+            .iter()
+            .chain(&row.other_selected)
+            .any(|id| self.active(draft, id));
+        let account_on = row
+            .account
+            .as_ref()
+            .is_some_and(|key| !draft.account_skill_exclusions().contains(key));
+        Some(library_on || account_on)
+    }
+
+    pub fn set_row(&self, draft: &mut Draft, row: &SkillRow, on: bool) {
+        // An explicit edit controls this name as a whole. A preset can still carry old
+        // copies until its owner changes this row. Turning it back on uses the current copy.
+        for id in &row.other_selected {
+            draft.set_skill(id, false);
+        }
+        if let Some(id) = &row.stored {
+            draft.set_skill(id, on && !self.reasons.contains_key(id));
+        }
+        if let Some(key) = &row.account {
+            draft.set_account_skill(key, on);
+        }
+    }
+
+    pub fn skill_hint(&self, row: &SkillRow) -> &str {
+        match &row.stored {
+            Some(id) => self.reasons.get(id).map_or_else(
+                || {
+                    if self.copied.contains(id) {
+                        crate::t!("Copied to the session from Arsenal")
+                    } else {
+                        ""
+                    }
+                },
+                String::as_str,
+            ),
+            None if row.account.is_none() => crate::t!("Read only"),
+            None => "",
+        }
+    }
+
+    pub fn row_active(&self, draft: &Draft, row: &SkillRow) -> bool {
+        row.plugin_on(draft) || self.skill_on(draft, row) == Some(true)
+    }
+
+    pub fn counts(&self, draft: &Draft) -> (usize, usize) {
+        self.visible_rows(draft).fold((0, 0), |(on, total), row| {
+            (on + usize::from(self.row_active(draft, row)), total + 1)
+        })
     }
 
     pub fn estimate(&self, draft: &Draft, inventory: &Inventory) -> u64 {
@@ -1401,11 +1675,10 @@ impl Skills {
     }
 
     pub fn listings(&self, draft: &Draft) -> u64 {
-        self.library
-            .iter()
-            .filter(|item| {
-                item.provider == draft.agent && item.kind == "skill" && self.active(draft, &item.id)
-            })
+        self.visible_rows(draft)
+            .filter_map(|row| row.stored.as_deref())
+            .filter(|id| self.active(draft, id))
+            .filter_map(|id| self.library.iter().find(|item| item.id == id))
             .map(listing_tokens)
             .sum()
     }
@@ -1415,7 +1688,7 @@ fn listing_tokens(item: &arsenal::store::Summary) -> u64 {
     (item.name.len() as u64 + item.description.len() as u64 + 24).div_ceil(4)
 }
 
-pub fn account_category(agent: &str) -> &'static str {
+fn account_category(agent: &str) -> &'static str {
     if agent == CLAUDE {
         crate::t!("Claude account")
     } else {
@@ -1423,31 +1696,126 @@ pub fn account_category(agent: &str) -> &'static str {
     }
 }
 
-pub fn account_skills<'a>(agent: &str, inventory: &'a Inventory) -> &'a [String] {
-    if agent == CLAUDE {
-        &inventory.0.account_skills
-    } else {
-        &inventory.1.account_skills
+fn catalog_rows(
+    guide: &Guide,
+    sources: &SkillSources,
+    draft: &Draft,
+    library: &[arsenal::store::Summary],
+    (claude, codex): &Inventory,
+    codex_account_root: &Path,
+) -> Vec<SkillRow> {
+    // The guide is the skill source for Personalización → Arsenal. Its other inputs
+    // add hooks, MCP, display order and on/off badges without changing skill membership.
+    let inventory = agentconfig::Inventory {
+        sources: Vec::new(),
+        items: Vec::new(),
+        truncated: false,
+    };
+    let catalog = data::build(
+        guide,
+        &inventory,
+        &guide.sets,
+        &BTreeMap::new(),
+        &data::OrderFile::default(),
+        "en",
+    );
+    let mut locations = BTreeMap::<_, Vec<_>>::new();
+    for entry in guide.entries.iter().filter(|entry| {
+        entry.tool == draft.agent && entry.kind == "skill" && sources.0.contains_key(&entry.id)
+    }) {
+        locations
+            .entry(entry.name.as_str())
+            .or_default()
+            .push(entry);
     }
-}
-
-pub fn skill_counts(draft: &Draft, inventory: &Inventory, skills: &Skills) -> (usize, usize) {
-    let library = skills
-        .library
+    let mut stored_by_name = BTreeMap::<_, Vec<_>>::new();
+    for item in library
         .iter()
-        .filter(|item| item.provider == draft.agent && item.kind == "skill");
-    let account = account_skills(&draft.agent, inventory);
-    (
-        library
-            .clone()
-            .filter(|item| skills.active(draft, &item.id))
-            .count()
-            + account
+        .filter(|item| item.provider == draft.agent && item.kind == "skill")
+    {
+        stored_by_name
+            .entry(item.name.as_str())
+            .or_default()
+            .push(item);
+    }
+    catalog
+        .items
+        .into_iter()
+        .filter_map(|item| {
+            if item.kind != "skill" || !item.tools.contains(&draft.agent) {
+                return None;
+            }
+            let entries = locations.get(item.name.as_str())?;
+            let independent = entries
                 .iter()
-                .filter(|name| !draft.account_skill_exclusions().contains(name))
-                .count(),
-        library.count() + account.len(),
-    )
+                .filter(|entry| matches!(sources.0.get(&entry.id), Some(None)));
+            let plugins = entries
+                .iter()
+                .filter_map(|entry| sources.0.get(&entry.id)?.clone())
+                .collect();
+            let account = independent.clone().find_map(|entry| {
+                if entry.set == "account:claude_code" {
+                    let key = format!(
+                        "{}{}",
+                        wyss_console::native::launch_home::ACCOUNT_PREFIX,
+                        item.name
+                    );
+                    claude.account_skills.contains(&key).then_some(key)
+                } else if draft.agent == CODEX {
+                    let key = Path::new(&entry.origin)
+                        .strip_prefix(codex_account_root)
+                        .ok()?
+                        .to_str()?;
+                    codex
+                        .account_skills
+                        .iter()
+                        .find(|name| name.as_str() == key)
+                        .cloned()
+                } else {
+                    None
+                }
+            });
+            let entries_in_library = stored_by_name.get(item.name.as_str()).into_iter().flatten();
+            let is_selected = |id: &str| draft.items.iter().any(|item| item.capability == id);
+            let mut matches = entries_in_library.clone().filter(|stored| {
+                independent.clone().any(|entry| {
+                    stored.origin == entry.origin && entry.unreadable != Some("no_skill_file")
+                })
+            });
+            // Prefer a matching selection (including its pin). For an account skill without a
+            // selected library copy, its existing account control is enough to change the launch.
+            let stored = matches
+                .clone()
+                .find(|item| is_selected(&item.id))
+                .or_else(|| {
+                    if account.is_none() {
+                        matches.next()
+                    } else {
+                        None
+                    }
+                })
+                .map(|item| item.id.clone());
+            let other_selected = entries_in_library
+                .filter(|item| stored.as_ref() != Some(&item.id) && is_selected(&item.id))
+                .map(|item| item.id.clone())
+                .collect();
+            let (section, category) = if account.is_some() {
+                (crate::t!("Environment"), account_category(&draft.agent))
+            } else {
+                super::categories::classify(&item.name, &item.description)
+            };
+            Some(SkillRow {
+                name: item.name,
+                section,
+                category,
+                account,
+                stored,
+                other_selected,
+                independent: independent.count() != 0,
+                plugins,
+            })
+        })
+        .collect()
 }
 
 pub fn hook_tab_counts(draft: &Draft, options: &Options, codex: &CodexOptions) -> (usize, usize) {
@@ -1470,38 +1838,56 @@ pub fn hook_tab_counts(draft: &Draft, options: &Options, codex: &CodexOptions) -
 mod estimate_tests {
     use super::*;
 
+    pub(super) fn fixture_sources(guide: &Guide) -> SkillSources {
+        SkillSources(
+            guide
+                .entries
+                .iter()
+                .map(|entry| (entry.id.clone(), None))
+                .collect(),
+        )
+    }
+
     #[test]
     fn skill_groups_follow_workspace_order_and_open_general_with_its_first_category() {
-        let library = [
-            (CLAUDE, "skill", "frontend-design"),
-            (CLAUDE, "skill", "investigate"),
-            (CLAUDE, "skill", "firecrawl-scrape"),
-            (CODEX, "skill", "typescript"),
-            (CLAUDE, "agent", "graphify"),
-        ]
-        .into_iter()
-        .map(|(provider, kind, name)| arsenal::store::Summary {
-            id: name.into(),
-            provider: provider.into(),
-            source: String::new(),
-            kind: kind.into(),
-            name: name.into(),
-            description: String::new(),
-            origin: String::new(),
-            revision: 1,
-            revisions: 1,
-            tree_hash: String::new(),
-            updated_at: 0,
-        })
-        .collect();
-        let skills = Skills {
-            library,
-            reasons: BTreeMap::new(),
-            copied: Default::default(),
-            project_bytes: 0,
+        let mut agent = entry("graphify", CLAUDE, "~/.claude/agents/graphify.md", "agents");
+        agent.kind = "agent";
+        let guide = Guide {
+            entries: vec![
+                entry(
+                    "frontend-design",
+                    CLAUDE,
+                    "~/.claude/skills/frontend-design",
+                    "mine",
+                ),
+                entry(
+                    "investigate",
+                    CLAUDE,
+                    "~/.claude/skills/investigate",
+                    "mine",
+                ),
+                entry(
+                    "firecrawl-scrape",
+                    CLAUDE,
+                    "~/.claude/skills/firecrawl-scrape",
+                    "mine",
+                ),
+                entry("typescript", CODEX, "~/.agents/skills/typescript", "mine"),
+                agent,
+            ],
+            ..Guide::default()
         };
-
-        let groups = skills.groups(CLAUDE, &[], "");
+        let draft = Draft::basic(&places(), None, CLAUDE);
+        let mut skills = Skills::unavailable(&draft, &[]);
+        skills.rows = catalog_rows(
+            &guide,
+            &fixture_sources(&guide),
+            &draft,
+            &[],
+            &Inventory::default(),
+            Path::new("~/.codex/skills"),
+        );
+        let groups = skills.groups(&draft, "");
         assert_eq!(
             groups
                 .iter()
@@ -1520,13 +1906,431 @@ mod estimate_tests {
         assert_eq!(groups[0].categories[0].entries.len(), 1);
         assert_eq!(groups[1].categories[0].entries.len(), 1);
 
-        let work = skills.groups(CLAUDE, &[], "frontend");
+        let work = skills.groups(&draft, "frontend");
         assert_eq!(work.len(), 1);
         assert!(work[0].open && work[0].categories[0].open);
 
-        let general = skills.groups(CLAUDE, &[], "investigate");
+        let general = skills.groups(&draft, "investigate");
         assert_eq!(general[0].categories[0].label, "Fixing bugs");
         assert!(general[0].categories[0].open);
+    }
+
+    #[test]
+    fn workspace_uses_provider_switches_in_an_isolated_account() {
+        crate::personalization_round_trip(
+            "workspace-skill-switches",
+            "workspace::model::estimate_tests::skill_switches_child",
+        );
+    }
+
+    #[test]
+    fn skill_switches_child() {
+        use std::{fs, os::unix::fs::symlink};
+        let Some(root) = crate::personalization_child_root("workspace-skill-switches") else {
+            return;
+        };
+        let places = Places::from_env().unwrap();
+        assert_eq!(places.home, root.join("home"));
+        let claude = places.home.join(".claude");
+        let codex = root.join("codex");
+        let project = places.home.join("project");
+        fs::create_dir_all(project.join(".claude")).unwrap();
+        let skill = |path: &Path| {
+            fs::create_dir_all(path).unwrap();
+            fs::write(
+                path.join("SKILL.md"),
+                "---\ndescription: Fixture skill\n---\n",
+            )
+            .unwrap();
+        };
+        let installed = |market: &str, unique: &str| {
+            let root = claude.join(format!("plugins/cache/{market}/package/1"));
+            fs::create_dir_all(root.join(".claude-plugin")).unwrap();
+            fs::write(
+                root.join(".claude-plugin/plugin.json"),
+                r#"{"name":"package"}"#,
+            )
+            .unwrap();
+            skill(&root.join("skills/shared"));
+            skill(&root.join("skills").join(unique));
+            root
+        };
+        let disabled = installed("one", "plugin-off");
+        let enabled = installed("two", "plugin-on");
+        fs::write(
+            claude.join("plugins/installed_plugins.json"),
+            serde_json::to_vec(&serde_json::json!({"plugins":{
+                "package@one":[{"installPath": disabled}],
+                "package@two":[{"installPath": enabled}],
+            }}))
+            .unwrap(),
+        )
+        .unwrap();
+        skill(&claude.join("skills/provider-off"));
+        skill(&claude.join("skills/project-off"));
+        skill(&claude.join("skills/synced/acct/account"));
+        symlink(
+            disabled.join("skills/shared"),
+            claude.join("skills/own-link"),
+        )
+        .unwrap();
+        fs::write(
+            claude.join("settings.json"),
+            r#"{"skillOverrides":{"provider-off":"off"},"enabledPlugins":{"package@one":false,"package@two":true}}"#,
+        ).unwrap();
+        fs::write(
+            project.join(".claude/settings.local.json"),
+            r#"{"skillOverrides":{"project-off":"off"}}"#,
+        )
+        .unwrap();
+
+        skill(&codex.join("skills/twin"));
+        skill(&places.home.join(".agents/skills/twin"));
+        skill(&codex.join("skills/codex-off"));
+        skill(&codex.join("skills/.system/fixture-bundled"));
+        skill(&codex.join("plugins/cache/market/tool/1/skills/codex-plugin-off"));
+        let disable = |path: &Path| {
+            format!(
+                "[[skills.config]]\npath = {}\nenabled = false\n",
+                serde_json::to_string(path).unwrap()
+            )
+        };
+        let codex_config = format!(
+            "[skills.bundled]\nenabled = false\n[plugins.\"tool@market\"]\nenabled = false\n{}{}",
+            disable(&codex.join("skills/twin/SKILL.md")),
+            disable(&codex.join("skills/codex-off/SKILL.md")),
+        );
+        fs::write(codex.join("config.toml"), &codex_config).unwrap();
+        let guide = agentconfig::guide::scan_process().unwrap();
+        assert!(!guide.0.truncated);
+        let inventory = inventory(&places.home);
+        let scans = arsenal::library::InstalledScanCache::default();
+        let load = |draft: &Draft| {
+            Skills::load(draft, None, &[], &inventory, &places.home, &guide, &scans)
+        };
+        let names = |skills: &Skills, draft: &Draft| {
+            skills
+                .visible_rows(draft)
+                .map(|row| row.name.clone())
+                .collect::<Vec<_>>()
+        };
+        let mut draft = Draft::basic(&places, None, CLAUDE);
+        draft.directory = project.to_string_lossy().into_owned();
+        draft.items.push(Item {
+            capability: "pinned-fixture".into(),
+            revision: Some(3),
+        });
+        let skills = load(&draft);
+        assert!(skills.available);
+        assert_eq!(
+            names(&skills, &draft),
+            ["account", "own-link", "plugin-on", "shared"]
+        );
+        assert_eq!(skills.counts(&draft), (3, 4));
+        set_plugin(&mut draft, "package@two", false);
+        assert_eq!(names(&skills, &draft), ["account", "own-link"]);
+        assert_eq!(skills.counts(&draft), (1, 2));
+        draft.set_account_skill("anthropic-skills:account", false);
+        assert_eq!(names(&skills, &draft), ["account", "own-link"]);
+        assert_eq!(skills.counts(&draft), (0, 2));
+        set_plugin(&mut draft, "package@two", true);
+        assert_eq!(skills.counts(&draft), (2, 4));
+        assert_eq!(
+            draft.items,
+            [Item {
+                capability: "pinned-fixture".into(),
+                revision: Some(3)
+            }]
+        );
+
+        let draft = Draft::basic(&places, None, CODEX);
+        let skills = load(&draft);
+        assert!(skills.available);
+        assert_eq!(names(&skills, &draft), ["twin"]);
+        assert_eq!(skills.counts(&draft), (0, 1));
+        fs::write(
+            codex.join("config.toml"),
+            format!(
+                "{codex_config}{}",
+                disable(&places.home.join(".agents/skills/twin/SKILL.md")),
+            ),
+        )
+        .unwrap();
+        assert!(names(&load(&draft), &draft).is_empty());
+        let mut draft = draft;
+        let nested = project.join("nested");
+        fs::create_dir_all(project.join(".git")).unwrap();
+        fs::create_dir_all(project.join(".codex")).unwrap();
+        fs::create_dir_all(nested.join(".codex")).unwrap();
+        let project_path = serde_json::to_string(&project).unwrap();
+        let trusted =
+            format!("{codex_config}\n[projects.{project_path}]\ntrust_level = \"trusted\"\n");
+        fs::write(codex.join("config.toml"), &trusted).unwrap();
+        let both_twins_off = format!(
+            "{}{}",
+            disable(&codex.join("skills/twin/SKILL.md")),
+            disable(&places.home.join(".agents/skills/twin/SKILL.md")),
+        );
+        let owner_off = disable(&codex.join("skills/codex-off/SKILL.md"));
+        fs::write(
+            project.join(".codex/config.toml"),
+            format!("[skills.bundled]\nenabled = true\n[plugins.\"tool@market\"]\nenabled = true\n{both_twins_off}{owner_off}",),
+        )
+        .unwrap();
+        draft.directory = project.to_string_lossy().into_owned();
+        assert_eq!(
+            names(&load(&draft), &draft),
+            ["codex-plugin-off", "fixture-bundled"]
+        );
+        fs::write(
+            nested.join(".codex/config.toml"),
+            format!(
+                "[skills.bundled]\nenabled = false\n[plugins.\"tool@market\"]\nenabled = false\n{owner_off}{}",
+                disable(&places.home.join(".agents/skills/twin/SKILL.md")),
+            ),
+        )
+        .unwrap();
+        draft.directory = nested.to_string_lossy().into_owned();
+        assert_eq!(names(&load(&draft), &draft), ["twin"]);
+
+        fs::write(nested.join(".codex/config.toml"), "[").unwrap();
+        assert!(!load(&draft).available);
+        fs::write(codex.join("config.toml"), &codex_config).unwrap();
+        assert_eq!(
+            names(&load(&draft), &draft),
+            ["twin"],
+            "untrusted project settings are skipped"
+        );
+
+        let link = places.home.join("project-link");
+        symlink(&project, &link).unwrap();
+        draft.directory = link.to_string_lossy().into_owned();
+        assert!(
+            !load(&draft).available,
+            "an unverifiable launch path cannot use the account-only state"
+        );
+        draft.directory = places.home.to_string_lossy().into_owned();
+        fs::write(codex.join("config.toml"), "[").unwrap();
+        assert!(!load(&draft).available);
+        assert!(draft.items.is_empty());
+    }
+
+    fn places() -> Places {
+        Places {
+            home: "/fixture-home".into(),
+            folder: "/fixture-home/config/launch".into(),
+            os_release: "/fixture-os-release".into(),
+        }
+    }
+
+    pub(super) fn entry(
+        name: &str,
+        provider: &'static str,
+        origin: &str,
+        set: &str,
+    ) -> agentconfig::guide::GuideEntry {
+        agentconfig::guide::GuideEntry {
+            id: format!("{provider}/skill/{set}/{name}"),
+            tool: provider,
+            kind: "skill",
+            name: name.into(),
+            description: "Fixture description".into(),
+            argument_hint: None,
+            set: set.into(),
+            origin: origin.into(),
+            linked_to: None,
+            scope: None,
+            codex_differs: false,
+            unreadable: None,
+            description_cut: false,
+            description_es: None,
+        }
+    }
+
+    #[test]
+    fn current_catalog_deduplicates_accounts_and_ignores_historical_skills() {
+        use arsenal::store::{NewCapability, identity};
+        let mut store = Store::open(rusqlite::Connection::open_in_memory().unwrap()).unwrap();
+        let mut import = |name: &str, source: &str, origin: &str| {
+            store
+                .import(&NewCapability {
+                    identity: identity(CODEX, "skill", source, name),
+                    provider: CODEX.into(),
+                    source: source.into(),
+                    kind: "skill".into(),
+                    name: name.into(),
+                    description: String::new(),
+                    origin: origin.into(),
+                    files: vec![("SKILL.md".into(), b"Fixture skill".to_vec())],
+                })
+                .unwrap()
+                .capability
+        };
+        let current = import("shared", "codex_home_skills", "~/.codex/skills/shared");
+        let stale = import("shared", "codex_user_skills", "~/.agents/skills/shared");
+        let gone = import("gone", "codex_user_skills", "~/.agents/skills/gone");
+        let missing_file = import("empty", "codex_user_skills", "~/.agents/skills/empty");
+        let mut empty = entry("empty", CODEX, "~/.agents/skills/empty", "mine");
+        empty.unreadable = Some("no_skill_file");
+        let guide = Guide {
+            entries: vec![
+                entry("shared", CODEX, "~/.codex/skills/shared", "mine"),
+                entry(
+                    "shared",
+                    CODEX,
+                    "~/.codex/plugins/cache/fixture/skills/shared",
+                    "plugin:codex:fixture",
+                ),
+                entry("fresh", CODEX, "~/.agents/skills/fresh", "mine"),
+                empty,
+                entry("other-tool", CLAUDE, "~/.claude/skills/other-tool", "mine"),
+            ],
+            ..Guide::default()
+        };
+        let library = store.list().unwrap();
+        let live = live_skill_ids(&guide, &fixture_sources(&guide), &library);
+        assert_eq!(live, BTreeSet::from([current.clone()]));
+        let mut draft = Draft::basic(&places(), None, CLAUDE);
+        change_agent(&mut draft, Some(&store), CODEX, &live).unwrap();
+        assert_eq!(
+            draft.items,
+            [Item {
+                capability: current.clone(),
+                revision: None
+            }]
+        );
+
+        let mut preset = Draft::basic(&places(), None, CODEX);
+        let pin = |capability| Item {
+            capability,
+            revision: Some(1),
+        };
+        preset.items = vec![
+            pin(current.clone()),
+            pin(stale.clone()),
+            pin(gone),
+            pin(missing_file),
+        ];
+        preset.selection = Some(Selection {
+            id: "fixture".into(),
+            name: "Fixture".into(),
+            provider: CODEX.into(),
+            items: preset.items.clone(),
+            composites: Vec::new(),
+            created_at: 0,
+            updated_at: 0,
+        });
+        let inventory = (
+            Options::default(),
+            CodexOptions {
+                account_skills: vec!["shared".into()],
+                ..CodexOptions::default()
+            },
+        );
+        let mut skills = Skills::unavailable(&preset, &library);
+        skills.reasons.clear();
+        skills.rows = catalog_rows(
+            &guide,
+            &fixture_sources(&guide),
+            &preset,
+            &library,
+            &inventory,
+            Path::new("~/.codex/skills"),
+        );
+        assert_eq!(
+            skills
+                .rows
+                .iter()
+                .map(|row| row.name.as_str())
+                .collect::<Vec<_>>(),
+            ["empty", "fresh", "shared"]
+        );
+        for row in &skills.rows[..2] {
+            assert_eq!(skills.skill_on(&preset, row), None);
+            assert_eq!(skills.skill_hint(row), "Read only");
+        }
+        let shared = &skills.rows[2];
+        assert_eq!(shared.account.as_deref(), Some("shared"));
+        assert_eq!(shared.stored.as_deref(), Some(current.as_str()));
+        let saved = preset.selection.as_ref().unwrap().items.clone();
+        assert_eq!(preset.items, saved);
+        assert_eq!(skills.counts(&preset), (1, 3));
+        skills.set_row(&mut preset, shared, false);
+        assert_eq!(skills.counts(&preset), (0, 3));
+        assert_eq!(preset.account_skill_exclusions(), ["shared"]);
+        assert!(
+            preset
+                .items
+                .iter()
+                .all(|item| item.capability != current && item.capability != stale)
+        );
+        skills.set_row(&mut preset, shared, true);
+        assert_eq!(skills.counts(&preset), (1, 3));
+        assert!(preset.account_skill_exclusions().is_empty());
+        assert_eq!(preset.items.len(), saved.len() - 1);
+        assert!(
+            saved
+                .iter()
+                .filter(|item| item.capability != stale)
+                .all(|item| preset.items.contains(item))
+        );
+        assert_eq!(preset.selection.as_ref().unwrap().items, saved);
+        assert_eq!(store.list().unwrap(), library);
+
+        skills
+            .reasons
+            .insert(current.clone(), "Missing revision".into());
+        let shared = &skills.rows[2];
+        assert_eq!(skills.skill_on(&preset, shared), Some(true));
+        skills.set_row(&mut preset, shared, false);
+        assert_eq!(skills.skill_on(&preset, shared), Some(false));
+        skills.set_row(&mut preset, shared, true);
+        assert_eq!(skills.skill_on(&preset, shared), Some(true));
+        assert!(!preset.items.iter().any(|item| item.capability == current));
+    }
+
+    #[test]
+    fn claude_account_row_uses_provider_override_key() {
+        let guide = Guide {
+            entries: vec![
+                entry(
+                    "fixture",
+                    CLAUDE,
+                    "~/.claude/skills/synced/account/fixture",
+                    "account:claude_code",
+                ),
+                entry("fixture", CODEX, "~/.agents/skills/fixture", "mine"),
+            ],
+            ..Guide::default()
+        };
+        let mut draft = Draft::basic(&places(), None, CLAUDE);
+        let inventory = (
+            Options {
+                account_skills: vec!["anthropic-skills:fixture".into()],
+                ..Options::default()
+            },
+            CodexOptions::default(),
+        );
+        let mut skills = Skills::unavailable(&draft, &[]);
+        skills.rows = catalog_rows(
+            &guide,
+            &fixture_sources(&guide),
+            &draft,
+            &[],
+            &inventory,
+            Path::new("~/.codex/skills"),
+        );
+        assert_eq!(skills.rows.len(), 1);
+        let row = &skills.rows[0];
+        assert_eq!(row.name, "fixture");
+        assert_eq!(row.category, "Claude account");
+        assert_eq!(skills.skill_on(&draft, row), Some(true));
+        skills.set_row(&mut draft, row, false);
+        assert_eq!(
+            draft.account_skill_exclusions(),
+            ["anthropic-skills:fixture"]
+        );
+        assert_eq!(skills.skill_on(&draft, row), Some(false));
     }
 
     #[test]

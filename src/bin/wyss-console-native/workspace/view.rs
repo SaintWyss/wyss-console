@@ -8,6 +8,7 @@ use std::{
 
 use gtk::{gio, prelude::*};
 use wyss_console::{
+    agentconfig::guide::{self, Guide, Places as GuidePlaces},
     arsenal::{
         self, environment,
         library::InstalledScanCache,
@@ -280,9 +281,13 @@ thread_local! {
     static SKILL_LOADS: Cell<usize> = const { Cell::new(0) };
 }
 
+const CATALOG_UNAVAILABLE: &str = t!("Could not check what can load.");
+
 struct Catalog {
     store: Option<Mutex<Store>>,
     library: Vec<Summary>,
+    guide: Option<(Guide, GuidePlaces)>,
+    home: std::path::PathBuf,
     inventory: model::Inventory,
     bypass: [bool; 2],
     distributors: Option<distributors::List>,
@@ -298,6 +303,10 @@ impl Catalog {
                 .and_then(|store| store.list().ok())
                 .unwrap_or_default();
             (store, library)
+        };
+        let guide = {
+            let _timing = Timing::new("editor:disk:guide");
+            guide::scan_process().filter(|(guide, _)| !guide.truncated)
         };
         let inventory = {
             let _timing = Timing::new("editor:disk:inventory");
@@ -325,6 +334,8 @@ impl Catalog {
         Self {
             store: store.map(Mutex::new),
             library,
+            guide,
+            home: places.home.clone(),
             inventory,
             bypass,
             distributors,
@@ -335,18 +346,44 @@ impl Catalog {
         #[cfg(test)]
         SKILL_LOADS.set(SKILL_LOADS.get() + 1);
         let _timing = Timing::new("editor:disk:skill-availability");
+        let Some(guide) = &self.guide else {
+            return Arc::new(model::Skills::unavailable(draft, &self.library));
+        };
         Arc::new(model::Skills::load(
             draft,
             self.store.as_ref(),
             &self.library,
+            &self.inventory,
+            &self.home,
+            guide,
             scans,
         ))
     }
 
+    fn live_skills(
+        &self,
+        agent: &str,
+        directory: &std::path::Path,
+    ) -> Result<BTreeSet<String>, String> {
+        let guide = self.guide.as_ref().ok_or(CATALOG_UNAVAILABLE)?;
+        let sources = model::SkillSources::read(guide, agent, directory, &self.home)
+            .map_err(|_| CATALOG_UNAVAILABLE)?;
+        Ok(model::live_skill_ids(&guide.0, &sources, &self.library))
+    }
+
     fn prepare(&self, places: &Places, launch: Option<&Launch>) -> Result<Draft, String> {
         let _timing = Timing::new("editor:draft-load");
+        let (agent, directory) = match launch {
+            Some(Launch {
+                kind: Kind::Session { agent, .. },
+                directory,
+                ..
+            }) => (agent.as_str(), std::path::Path::new(directory)),
+            _ => (CLAUDE, places.home.as_path()),
+        };
+        let live = self.live_skills(agent, directory)?;
         let store = self.store.as_ref().map(|store| store.lock().unwrap());
-        Draft::load(places, launch, CLAUDE, store.as_deref())
+        Draft::load(places, launch, CLAUDE, store.as_deref(), &live)
     }
 }
 
@@ -1391,6 +1428,15 @@ fn command_options(
 
 type Editing = Rc<RefCell<Draft>>;
 
+fn verified_skills(
+    catalog_ready: bool,
+    checked_directory: Option<&str>,
+    directory: &str,
+    available: Option<bool>,
+) -> bool {
+    catalog_ready && checked_directory == Some(directory) && available == Some(true)
+}
+
 fn current_skill_result<T>(
     current_edit: u64,
     requested_edit: u64,
@@ -1511,11 +1557,14 @@ fn agent_editor(
                 return;
             }
             let catalog = catalog.borrow().clone();
-            if skills_directory.borrow().as_deref() != Some(draft.borrow().directory.as_str()) {
+            if catalog.guide.is_some()
+                && skills_directory.borrow().as_deref() != Some(draft.borrow().directory.as_str())
+            {
                 let current = draft.borrow().clone();
                 let directory = current.directory.clone();
                 skills_directory.replace(Some(directory.clone()));
                 data.take();
+                let _ = stack.activate_action("workspace-metrics.check-save", None);
                 for tab in ["skills", "summary"] {
                     if let Some(page) = tab_content(stack, tab) {
                         clear(&page);
@@ -1557,14 +1606,13 @@ fn agent_editor(
                         return;
                     }
                     let skills = result.unwrap_or_else(|_| {
-                        Arc::new(model::Skills::load(
+                        Arc::new(model::Skills::unavailable(
                             &draft.borrow(),
-                            None,
                             &catalog.library,
-                            &screen.scans,
                         ))
                     });
                     data.replace(Some(skills));
+                    let _ = stack.activate_action("workspace-metrics.check-save", None);
                     if let Some(id) = stack.visible_child_name()
                         && matches!(id.as_str(), "skills" | "summary")
                         && let Some(page) = tab_content(&stack, &id)
@@ -1592,8 +1640,8 @@ fn agent_editor(
             let (claude, codex) = &catalog.inventory;
             let data = data.borrow();
             let draft = draft.borrow();
-            meter.set_visible(data.is_some());
-            if let Some(data) = data.as_ref() {
+            meter.set_visible(data.as_ref().is_some_and(|data| data.available));
+            if let Some(data) = data.as_ref().filter(|data| data.available) {
                 let tokens = data.estimate(&draft, &catalog.inventory);
                 context_label.set_text(&format!(
                     "{} {}",
@@ -1611,7 +1659,8 @@ fn agent_editor(
                     let text = match *id {
                         "skills" => data
                             .as_ref()
-                            .map(|data| model::skill_counts(&draft, &catalog.inventory, data)),
+                            .filter(|data| data.available)
+                            .map(|data| data.counts(&draft)),
                         "mcp" => Some(if draft.agent == CLAUDE {
                             model::mcp_counts(&draft.claude, claude)
                         } else {
@@ -1651,9 +1700,20 @@ fn agent_editor(
         let screen = screen.clone();
         let draft = draft.clone();
         let action = screen.try_launch.clone();
+        let catalog = catalog.clone();
+        let data = data.clone();
+        let skills_directory = skills_directory.clone();
         move || {
             let Some(action) = &action else { return };
             let current = draft.borrow().clone();
+            if !verified_skills(
+                catalog.borrow().guide.is_some(),
+                skills_directory.borrow().as_deref(),
+                &current.directory,
+                data.borrow().as_ref().map(|data| data.available),
+            ) {
+                return;
+            }
             if let Some(id) = current.id.as_deref().filter(|_| !current.dirty()) {
                 action(id);
             } else if current.can_save() {
@@ -1667,8 +1727,19 @@ fn agent_editor(
     let (save, try_button) = foot(editor, delete, Some(test), {
         let screen = screen.clone();
         let draft = draft.clone();
+        let catalog = catalog.clone();
+        let data = data.clone();
+        let skills_directory = skills_directory.clone();
         move || {
             let current = draft.borrow().clone();
+            if !verified_skills(
+                catalog.borrow().guide.is_some(),
+                skills_directory.borrow().as_deref(),
+                &current.directory,
+                data.borrow().as_ref().map(|data| data.available),
+            ) {
+                return;
+            }
             screen.write(
                 move |places| model::save(places, &current).map(Written::Saved),
                 None,
@@ -1680,21 +1751,68 @@ fn agent_editor(
     let weak_stack = stack.downgrade();
     let summary = tab_content(&stack, "summary").map(|page| page.downgrade());
     let check = gio::SimpleAction::new("check-save", None);
-    check.connect_activate(move |_, _| {
-        // Summary is a snapshot of the draft. Refresh it on the next visit after an edit.
-        if let Some(page) = summary.as_ref().and_then(glib::WeakRef::upgrade) {
-            clear(&page);
-        }
-        let current = draft.borrow();
-        save.set_sensitive(current.dirty() && current.can_save());
-        if let Some(try_button) = &try_button {
-            try_button.set_sensitive(
-                can_test && (current.can_save() || (current.id.is_some() && !current.dirty())),
+    check.connect_activate({
+        let catalog = catalog.clone();
+        let data = data.clone();
+        let skills_directory = skills_directory.clone();
+        move |_, _| {
+            // Summary is a snapshot of the draft. Refresh it on the next visit after an edit.
+            if let Some(page) = summary.as_ref().and_then(glib::WeakRef::upgrade) {
+                clear(&page);
+            }
+            let current = draft.borrow();
+            let ready = verified_skills(
+                catalog.borrow().guide.is_some(),
+                skills_directory.borrow().as_deref(),
+                &current.directory,
+                data.borrow().as_ref().map(|data| data.available),
             );
+            save.set_sensitive(ready && current.dirty() && current.can_save());
+            if let Some(try_button) = &try_button {
+                try_button.set_sensitive(
+                    ready
+                        && can_test
+                        && (current.can_save() || (current.id.is_some() && !current.dirty())),
+                );
+            }
         }
     });
     actions.add_action(&check);
     check.activate(None);
+
+    let directory_changed = gio::SimpleAction::new("directory-changed", None);
+    directory_changed.connect_activate({
+        let stack = stack.downgrade();
+        let show_page = show_page.clone();
+        let generation = Rc::new(Cell::new(0u64));
+        move |_, _| {
+            let request = generation.get().wrapping_add(1);
+            generation.set(request);
+            let (stack, show_page, generation) =
+                (stack.clone(), show_page.clone(), generation.clone());
+            glib::timeout_add_local_once(std::time::Duration::from_millis(180), move || {
+                if generation.get() == request
+                    && let Some(stack) = stack.upgrade()
+                {
+                    show_page(&stack);
+                }
+            });
+        }
+    });
+    actions.add_action(&directory_changed);
+
+    let plugins_changed = gio::SimpleAction::new("plugins-changed", None);
+    plugins_changed.connect_activate({
+        let stack = stack.downgrade();
+        move |_, _| {
+            let Some(stack) = stack.upgrade() else { return };
+            if let Some(page) = tab_content(&stack, "skills") {
+                clear(&page);
+            }
+            let _ = stack.activate_action("workspace-metrics.refresh", None);
+        }
+    });
+    actions.add_action(&plugins_changed);
 
     let reload = gio::SimpleAction::new("reload", Some(gtk::glib::VariantTy::STRING));
     reload.connect_activate(move |_, parameter| {
@@ -1711,6 +1829,8 @@ fn agent_editor(
             return;
         }
         stack.set_sensitive(false);
+        data.take();
+        refresh_save(&page);
         skills_request.set(skills_request.get().wrapping_add(1));
         let (stack, page, places, screen, draft, skills_directory, data, catalog, show_page) = (
             stack.downgrade(),
@@ -1728,10 +1848,15 @@ fn agent_editor(
             let scans = screen.scans.clone();
             let loaded = gio::spawn_blocking(move || {
                 let mut current = current;
-                let fresh = Arc::new(Catalog::load(&places));
-                let store = fresh.store.as_ref().map(|store| store.lock().unwrap());
-                current.include_new_skills(store.as_deref());
-                drop(store);
+                let mut fresh = Catalog::load(&places);
+                match fresh.live_skills(&current.agent, std::path::Path::new(&current.directory)) {
+                    Ok(live) => {
+                        let store = fresh.store.as_ref().map(|store| store.lock().unwrap());
+                        current.include_new_skills(store.as_deref(), &live);
+                    }
+                    Err(_) => fresh.guide = None,
+                }
+                let fresh = Arc::new(fresh);
                 scans.invalidate();
                 (current, fresh)
             })
@@ -1751,6 +1876,12 @@ fn agent_editor(
                     draft.items = current.items;
                     draft.new_skills = current.new_skills;
                 }
+                let message = if fresh.guide.is_none() {
+                    tr(CATALOG_UNAVAILABLE)
+                } else {
+                    String::new()
+                };
+                screen.message(&message);
                 catalog.replace(fresh);
                 for (id, _) in model::tabs(&current.agent) {
                     if let Some(content) = tab_content(&stack, id) {
@@ -1790,13 +1921,22 @@ fn agent_tab(
         "summary" => "editor:summary",
         _ => return,
     });
-    if matches!(id, "skills" | "summary") && data.is_none() {
-        parent.append(&label(&tr(t!("Checking what can load…")), "hint"));
+    if matches!(id, "skills" | "summary") && data.as_ref().is_none_or(|skills| !skills.available) {
+        if catalog.guide.is_none() || data.is_some() {
+            let warning = label(&tr(CATALOG_UNAVAILABLE), "hint");
+            if id == "skills" {
+                tools(parent, "skills", &warning, None);
+            } else {
+                parent.append(&warning);
+            }
+        } else {
+            parent.append(&label(&tr(t!("Checking what can load…")), "hint"));
+        }
         return;
     }
     match id {
         "general" => general(screen, parent, draft, Some(catalog)),
-        "skills" => skills(parent, draft, data.unwrap(), catalog),
+        "skills" => skills(parent, draft, data.unwrap()),
         _ => {
             let (claude, codex) = &catalog.inventory;
             let is_claude = draft.borrow().agent == CLAUDE;
@@ -1942,6 +2082,7 @@ fn general(screen: &Screen, parent: &gtk::Box, draft: &Editing, catalog: Option<
         move |entry| {
             draft.borrow_mut().directory = entry.text().into();
             refresh_save(entry);
+            let _ = entry.activate_action("workspace-metrics.directory-changed", None);
         }
     });
     browse.connect_clicked({
@@ -2033,7 +2174,9 @@ fn general(screen: &Screen, parent: &gtk::Box, draft: &Editing, catalog: Option<
             let application = application.to_owned();
             screen.prepare_agent(edit_id, catalog.clone(), move |catalog| {
                 let store = catalog.store.as_ref().map(|store| store.lock().unwrap());
-                model::change_agent(&mut current, store.as_deref(), &application)?;
+                let live =
+                    catalog.live_skills(&application, std::path::Path::new(&current.directory))?;
+                model::change_agent(&mut current, store.as_deref(), &application, &live)?;
                 Ok(current)
             });
         }
@@ -2367,7 +2510,11 @@ fn fold(parent: &gtk::Box, name: &str, open: bool, nested: bool) -> (gtk::Box, g
 }
 
 fn switch_count(controls: &[gtk::Switch], total: usize) -> gtk::Label {
-    let active = controls.iter().filter(|item| item.is_active()).count();
+    switch_count_with_plugins(controls, total, 0)
+}
+
+fn switch_count_with_plugins(controls: &[gtk::Switch], total: usize, plugins: usize) -> gtk::Label {
+    let active = plugins + controls.iter().filter(|item| item.is_active()).count();
     let badge = label(&format!("{active}/{total}"), "hint");
     badge.set_wrap(false);
     let weak = controls
@@ -2378,11 +2525,12 @@ fn switch_count(controls: &[gtk::Switch], total: usize) -> gtk::Label {
         let weak = weak.clone();
         let badge = badge.downgrade();
         control.connect_active_notify(move |_| {
-            let active = weak
-                .iter()
-                .filter_map(gtk::glib::WeakRef::upgrade)
-                .filter(gtk::Switch::is_active)
-                .count();
+            let active = plugins
+                + weak
+                    .iter()
+                    .filter_map(gtk::glib::WeakRef::upgrade)
+                    .filter(gtk::Switch::is_active)
+                    .count();
             if let Some(badge) = badge.upgrade() {
                 badge.set_text(&format!("{active}/{total}"));
             }
@@ -2459,7 +2607,7 @@ fn tools(
     parent.append(&bar);
 }
 
-fn skills(parent: &gtk::Box, draft: &Editing, data: Arc<model::Skills>, catalog: &Arc<Catalog>) {
+fn skills(parent: &gtk::Box, draft: &Editing, data: Arc<model::Skills>) {
     let query = gtk::SearchEntry::new();
     query.set_placeholder_text(Some(&tr("Filter skills")));
     query.update_property(&[gtk::accessible::Property::Label(&tr("Filter skills"))]);
@@ -2467,7 +2615,6 @@ fn skills(parent: &gtk::Box, draft: &Editing, data: Arc<model::Skills>, catalog:
     tools(parent, "skills", &query, Some(&count));
     let list = vertical(0);
     parent.append(&list);
-    let catalog = catalog.clone();
     let render = {
         let list = list.downgrade();
         let count = count.downgrade();
@@ -2481,12 +2628,11 @@ fn skills(parent: &gtk::Box, draft: &Editing, data: Arc<model::Skills>, catalog:
             let update = Rc::new({
                 let draft = draft.clone();
                 let count = count.downgrade();
-                let catalog = catalog.clone();
                 let data = data.clone();
                 move || {
                     let Some(count) = count.upgrade() else { return };
                     let draft = draft.borrow();
-                    let (on, total) = model::skill_counts(&draft, &catalog.inventory, &data);
+                    let (on, total) = data.counts(&draft);
                     let mut text = count_text(on, total);
                     text.push_str(&format!(" · ~{}", model::k_tokens(data.listings(&draft))));
                     count.set_text(&text);
@@ -2494,69 +2640,49 @@ fn skills(parent: &gtk::Box, draft: &Editing, data: Arc<model::Skills>, catalog:
             });
             update();
             let current = draft.borrow();
-            for group in data.groups(
-                &current.agent,
-                model::account_skills(&current.agent, &catalog.inventory),
-                &needle,
-            ) {
+            for group in data.groups(&current, &needle) {
                 let (heading, rows) = fold(&list, &tr(group.label), group.open, false);
                 let mut all = Vec::new();
                 let mut group_total = 0;
+                let mut group_plugin_count = 0;
                 for category in group.categories {
                     let (header, children) = fold(&rows, &tr(category.label), category.open, true);
                     let entries = category.entries;
                     let total = entries.len();
                     group_total += total;
                     let mut available = Vec::new();
-                    for (name, id, account) in entries {
-                        if let Some(reason) = (!account).then(|| data.reasons.get(id)).flatten() {
-                            toggle_row(
-                                &children,
-                                name,
-                                &crate::i18n::incoming(reason),
-                                "hint",
-                                None,
-                            );
-                            continue;
-                        }
-                        let on = if account {
-                            !current
-                                .account_skill_exclusions()
-                                .iter()
-                                .any(|key| key == id)
-                        } else {
-                            data.active(&current, id)
-                        };
-                        let control = switch(name, on, {
+                    let mut counted = Vec::new();
+                    let mut plugin_count = 0;
+                    for row in entries {
+                        let control = data.skill_on(&current, row).map(|on| {
                             let draft = draft.clone();
-                            let id = id.to_owned();
+                            let data = data.clone();
                             let update = update.clone();
-                            move |on| {
-                                let mut current = draft.borrow_mut();
-                                if account {
-                                    current.set_account_skill(&id, on);
-                                } else {
-                                    current.set_skill(&id, on);
+                            switch(&row.name, on, {
+                                let row = row.clone();
+                                move |on| {
+                                    data.set_row(&mut draft.borrow_mut(), &row, on);
+                                    update();
                                 }
-                                drop(current);
-                                update();
-                            }
+                            })
                         });
-                        let hint = if !account && data.copied.contains(id) {
-                            tr(crate::t!("Copied to the session from Arsenal"))
+                        let hint = crate::i18n::incoming(data.skill_hint(row));
+                        toggle_row(&children, &row.name, &hint, "value", control.as_ref());
+                        if row.plugin_on(&current) {
+                            plugin_count += 1;
                         } else {
-                            String::new()
-                        };
-                        toggle_row(&children, name, &hint, "value", Some(&control));
-                        available.push(control);
+                            counted.extend(control.iter().cloned());
+                        }
+                        available.extend(control);
                     }
                     let category = category_switch(&tr(category.label), &available);
-                    let badge = switch_count(&available, total);
+                    let badge = switch_count_with_plugins(&counted, total, plugin_count);
                     header.append(&badge);
                     header.append(&category);
-                    all.extend(available);
+                    all.extend(counted);
+                    group_plugin_count += plugin_count;
                 }
-                let badge = switch_count(&all, group_total);
+                let badge = switch_count_with_plugins(&all, group_total, group_plugin_count);
                 heading.append(&badge);
             }
         }
@@ -2746,9 +2872,13 @@ fn plugins(
         let on = !model::plugins_off(&draft.borrow()).contains(&detail.id);
         let control = switch(&detail.id, on, {
             let (draft, id, refresh) = (draft.clone(), detail.id.clone(), refresh.clone());
+            let parent = parent.downgrade();
             move |on| {
                 model::set_plugin(&mut draft.borrow_mut(), &id, on);
                 refresh();
+                if let Some(parent) = parent.upgrade() {
+                    let _ = parent.activate_action("workspace-metrics.plugins-changed", None);
+                }
             }
         });
         let name = detail.id.split('@').next().unwrap_or(&detail.id);
@@ -2973,25 +3103,14 @@ fn summary(parent: &gtk::Box, draft: &Draft, inventory: &model::Inventory, data:
 
     let (_, skills) = fold(parent, &tr("Skills"), false, false);
     let mut groups = BTreeMap::<_, Vec<_>>::new();
-    for item in data
-        .library
-        .iter()
-        .filter(|item| item.provider == draft.agent && item.kind == "skill")
+    for row in data
+        .visible_rows(draft)
+        .filter(|row| data.row_active(draft, row))
     {
-        let (group, category) = super::categories::category(item);
-        let names = groups.entry(group).or_default();
-        if data.active(draft, &item.id) {
-            names.push((category, item.name.as_str()));
-        }
-    }
-    let account_skills = model::account_skills(&draft.agent, inventory);
-    if !account_skills.is_empty() {
-        groups.entry(t!("Environment")).or_default().extend(
-            account_skills
-                .iter()
-                .filter(|name| !draft.account_skill_exclusions().contains(name))
-                .map(|name| (model::account_category(&draft.agent), name.as_str())),
-        );
+        groups
+            .entry(row.section)
+            .or_default()
+            .push((row.category, row.name.as_str()));
     }
     for (group, mut names) in model::ordered_skill_groups(groups) {
         names.sort_by_key(|(category, name)| {
@@ -3207,6 +3326,35 @@ mod tests {
     }
 
     #[test]
+    fn launch_actions_wait_for_the_current_directories_skill_scan() {
+        assert!(verified_skills(
+            true,
+            Some("/latest"),
+            "/latest",
+            Some(true)
+        ));
+        assert!(!verified_skills(
+            true,
+            Some("/previous"),
+            "/latest",
+            Some(true)
+        ));
+        assert!(!verified_skills(true, Some("/latest"), "/latest", None));
+        assert!(!verified_skills(
+            true,
+            Some("/latest"),
+            "/latest",
+            Some(false)
+        ));
+        assert!(!verified_skills(
+            false,
+            Some("/latest"),
+            "/latest",
+            Some(true)
+        ));
+    }
+
+    #[test]
     fn skills_results_from_previous_editor_are_discarded() {
         assert_eq!(current_skill_result(4, 4, 1, 1, "current"), Some("current"));
         assert_eq!(current_skill_result(4, 4, 2, 1, "superseded"), None);
@@ -3247,6 +3395,21 @@ mod tests {
                     let entries = &cache.listing.as_ref().unwrap().entries.launches;
                     let details = Details::load(places, entries);
                     assert!(details.agents["fixture"].is_ok());
+                    let claude = places.home.join(".claude");
+                    std::os::unix::fs::symlink("/", &claude).unwrap();
+                    assert!(
+                        Catalog::load(places).prepare(places, None).is_err(),
+                        "an unreadable catalog must block draft preparation"
+                    );
+                    fs::remove_file(&claude).unwrap();
+                    fs::create_dir(&claude).unwrap();
+                    let outside = places.home.join("outside");
+                    fs::create_dir(&outside).unwrap();
+                    std::os::unix::fs::symlink(&outside, claude.join("skills")).unwrap();
+                    assert!(
+                        Catalog::load(places).prepare(places, None).is_err(),
+                        "an incomplete catalog must block draft preparation"
+                    );
                     assert_eq!(
                         SKILL_LOADS.get(),
                         0,

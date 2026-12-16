@@ -8,7 +8,7 @@ use serde::Deserialize;
 use crate::native::store;
 
 pub const FILE: &str = "arsenal-sheets.json";
-const MAX_BYTES: u64 = 2 * 1024 * 1024;
+pub(super) const MAX_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_TEXT: usize = 600;
 const MAX_LIST: usize = 80;
 
@@ -63,9 +63,14 @@ fn valid(sheet: &Sheet) -> bool {
                 && section.text.as_deref().is_none_or(|text| short(text, MAX_TEXT * 2))
                 && [&section.items, &section.steps, &section.columns].iter().all(|list| list.len() <= MAX_LIST && list.iter().all(|t| short(t, MAX_TEXT)))
                 && section.rows.len() <= MAX_LIST
-                && section.rows.iter().all(|row| row.len() == width && !row[0].trim().is_empty())
+                && section.rows.iter().all(|row| row.len() == width && row.first().is_some_and(|cell| !cell.trim().is_empty()))
                 && cells(&section.rows)
         })
+}
+
+pub(super) fn valid_file(bytes: &[u8]) -> bool {
+    serde_json::from_slice::<File>(bytes)
+        .is_ok_and(|file| file.version == 1 && file.sheets.values().all(valid))
 }
 
 /// The sheets in `directory`. A missing or unreadable file, another version, or a sheet that

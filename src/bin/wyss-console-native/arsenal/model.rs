@@ -40,9 +40,35 @@ pub fn incoming_change(incoming: &Incoming) -> &'static str {
         ("capability", "new") => t!("New capability"),
         ("capability", "revision") => t!("New revision of a capability you have"),
         ("capability", "restore") => t!("Goes back to an older revision you have"),
+        ("metadata", "conflict_copy") => t!("Concurrent version available as a private copy"),
+        ("metadata", "new") => t!("New Arsenal display file"),
+        ("metadata", "deleted") => t!("Removes an Arsenal display file"),
+        ("metadata", _) => t!("Replaces an Arsenal display file"),
         (_, "new") => t!("New launch settings"),
         (_, "deleted") => t!("Deletes launch settings"),
         (_, _) => t!("Changes launch settings"),
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum SyncRefresh {
+    None,
+    Inbox,
+    Arsenal,
+}
+
+pub fn sync_refresh(
+    previous_generation: u64,
+    generation: u64,
+    previous: &[Incoming],
+    current: &[Incoming],
+) -> SyncRefresh {
+    if previous_generation != generation {
+        SyncRefresh::Arsenal
+    } else if previous != current {
+        SyncRefresh::Inbox
+    } else {
+        SyncRefresh::None
     }
 }
 
@@ -132,6 +158,12 @@ mod tests {
         incoming.kind = "selection".into();
         incoming.change = "changed".into();
         assert_eq!(incoming_change(&incoming), "Changes launch settings");
+        incoming.kind = "metadata".into();
+        assert_eq!(incoming_change(&incoming), "Replaces an Arsenal display file");
+        incoming.change = "new".into();
+        assert_eq!(incoming_change(&incoming), "New Arsenal display file");
+        incoming.change = "deleted".into();
+        assert_eq!(incoming_change(&incoming), "Removes an Arsenal display file");
         let file = IncomingFile {
             path: "scripts/run.sh".into(),
             size: 12,
@@ -139,6 +171,12 @@ mod tests {
         };
         assert_eq!(incoming_file(&file), (true, "scripts/run.sh · 12 B".into()));
     }
+    #[test]
+    fn a_later_retry_that_applies_a_file_refreshes_the_arsenal() {
+        assert_eq!(sync_refresh(0, 1, &[], &[]), SyncRefresh::Arsenal);
+        assert_eq!(sync_refresh(1, 1, &[], &[]), SyncRefresh::None);
+    }
+
     #[test]
     fn distinguishes_pending_acknowledgments_and_recent_notes() {
         let mut status = Status::default();

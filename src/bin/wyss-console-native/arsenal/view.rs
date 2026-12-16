@@ -49,6 +49,7 @@ thread_local! {
 
 struct Data {
     device: String,
+    sync_generation: u64,
     incoming: Vec<Incoming>,
     library: Option<Library>,
     arsenal: Arsenal,
@@ -63,6 +64,7 @@ struct Data {
 impl Data {
     fn load() -> Self {
         let started = Instant::now();
+        let sync = read_sync();
         let store = arsenal::open_read_only();
         // Las tres lecturas de disco van a la vez: son casi todo lo que tarda en abrir.
         let (library, entries, off) = std::thread::scope(|scope| {
@@ -105,7 +107,8 @@ impl Data {
             sheets,
             cases: use_cases,
             chosen,
-            device: read_sync().device,
+            device: sync.device,
+            sync_generation: sync.generation,
             library,
             guide: entries,
             arsenal: arsenal_data,
@@ -787,6 +790,64 @@ fn synchronization(sync: &Status) -> Option<gtk::Box> {
     Some(status)
 }
 
+fn metadata_preview(offer: &Incoming) -> gtk::Expander {
+    let preview = gtk::Expander::new(Some(&tr("Preview received metadata")));
+    let offer = offer.clone();
+    preview.connect_expanded_notify(move |preview| {
+        if !preview.is_expanded() {
+            return;
+        }
+        let content = vertical(4);
+        content.append(&label(&tr("Reading…"), "hint"));
+        preview.set_child(Some(&content));
+        let weak = content.downgrade();
+        let offer = offer.clone();
+        glib::spawn_future_local(async move {
+            let result = gio::spawn_blocking(move || library::metadata_preview(&offer)).await;
+            let Some(content) = weak.upgrade() else { return; };
+            clear(&content);
+            let Ok(Some(details)) = result else {
+                content.append(&label(&tr("The preview changed or could not be read. Refresh the Arsenal and try again."), "notice"));
+                return;
+            };
+            content.append(&label(
+                &trf(
+                    "{added} added · {changed} changed · {removed} removed",
+                    &[
+                        ("added", &details.added.to_string()),
+                        ("changed", &details.changed.to_string()),
+                        ("removed", &details.removed.to_string()),
+                    ],
+                ),
+                "hint",
+            ));
+            if !details.entries.is_empty() {
+                let text = gtk::TextView::builder()
+                    .editable(false)
+                    .cursor_visible(false)
+                    .monospace(true)
+                    .wrap_mode(gtk::WrapMode::WordChar)
+                    .build();
+                text.update_property(&[gtk::accessible::Property::Label(&tr("Received metadata entries"))]);
+                text.buffer().set_text(&details.entries);
+                let scroll = gtk::ScrolledWindow::builder()
+                    .child(&text)
+                    .propagate_natural_height(true)
+                    .max_content_height(180)
+                    .build();
+                content.append(&scroll);
+            }
+            if details.omitted > 0 {
+                content.append(&label(
+                    &trf("{count} more entries in the file", &[("count", &details.omitted.to_string())]),
+                    "hint",
+                ));
+            }
+        });
+    });
+    preview
+}
+
 /// "Received from another computer": each change another computer sent, what it does, its
 /// files with scripts marked, and Accept / Refuse. Nothing of it is usable until accepted.
 fn received(
@@ -854,11 +915,18 @@ fn received(
             expander.set_child(Some(&files));
             card.append(&expander);
         }
+        if change.kind == "metadata" {
+            card.append(&metadata_preview(change));
+        }
         let actions = horizontal(8);
-        for (key, accept) in [(t!("Accept"), true), (t!("Refuse"), false)] {
+        let copy = change.kind == "metadata" && change.change == "conflict_copy";
+        let accept_label = if copy { t!("Keep private copy") } else { t!("Accept") };
+        for (key, accept) in [(accept_label, true), (t!("Refuse"), false)] {
             let action = button(key, "compact-action");
             action.update_property(&[gtk::accessible::Property::Label(&trf(
-                if accept {
+                if accept && copy {
+                    t!("Keep a private copy of {name} from {host}")
+                } else if accept {
                     t!("Accept {name} from {host}")
                 } else {
                     t!("Refuse {name} from {host}")
@@ -919,6 +987,62 @@ fn read_sync() -> Status {
     };
     let host = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
     sync::read_status(&paths, host.trim())
+}
+
+fn watch_incoming(root: &gtk::Box, inbox: &gtk::Box, device: String, generation: u64) {
+    let (root, inbox) = (root.downgrade(), inbox.downgrade());
+    glib::spawn_future_local(async move {
+        let mut stamp = None;
+        loop {
+            glib::timeout_future_seconds(15).await;
+            let (Some(page), Some(_)) = (root.upgrade(), inbox.upgrade()) else {
+                break;
+            };
+            if !page.is_mapped() {
+                continue;
+            }
+            drop(page);
+            let Ok((next_stamp, changes)) =
+                gio::spawn_blocking(move || library::sync_if_changed(stamp.take())).await
+            else {
+                break;
+            };
+            stamp = next_stamp;
+            let Some(update) = changes else { continue; };
+            let (Some(page), Some(slot)) = (root.upgrade(), inbox.upgrade()) else {
+                break;
+            };
+            let refresh = SHOWN.with(|shown| {
+                let mut shown = shown.borrow_mut();
+                let Some(shown) = shown.as_mut() else { return model::SyncRefresh::None; };
+                let refresh = model::sync_refresh(
+                    generation, update.generation, &shown.incoming, &update.incoming,
+                );
+                if refresh == model::SyncRefresh::Inbox {
+                    shown.incoming = update.incoming.clone();
+                }
+                refresh
+            });
+            match refresh {
+                model::SyncRefresh::Arsenal => {
+                    let result = gio::spawn_blocking(Data::load).await;
+                    if slot.parent().is_some()
+                        && let Ok(data) = result
+                    {
+                        render(&page, data);
+                        break;
+                    }
+                }
+                model::SyncRefresh::Inbox => {
+                    clear(&slot);
+                    if let Some(section) = received(&page, &update.incoming, &device) {
+                        slot.append(&section);
+                    }
+                }
+                model::SyncRefresh::None => {}
+            }
+        }
+    });
 }
 
 fn watch_sync(root: &gtk::Box, stripe: &gtk::Box, mut previous: Status) {
@@ -1067,7 +1191,13 @@ fn start_order(root: &gtk::Box, data: &Rc<Data>, status: &gtk::Box, button: &gtk
     let language = if i18n::lang() == Lang::Es { "es" } else { "en" };
     let root = root.downgrade();
     glib::spawn_future_local(async move {
-        let result = gio::spawn_blocking(move || order::run(&directory, &arsenal, language, &cancel, &ClaudeRunner { executable })).await;
+        let result = gio::spawn_blocking(move || {
+            let result = order::run(&directory, &arsenal, language, &cancel, &ClaudeRunner { executable });
+            if result.is_ok() {
+                let _ = library::synchronize();
+            }
+            result
+        }).await;
         let Some(root) = root.upgrade() else { return };
         let (data, failure) = match result {
             Ok(Ok(_)) => (Data::load(), None),
@@ -1180,9 +1310,12 @@ fn render(root: &gtk::Box, data: Data) -> gtk::Box {
     actions.append(&order_button);
     if !data.has_order { actions.append(&single_line(&tr("Uses your agent."), "hint")); }
     root.append(&actions);
+    let inbox = vertical(0);
     if let Some(section) = received(root, &data.incoming, &data.device) {
-        root.append(&section);
+        inbox.append(&section);
     }
+    root.append(&inbox);
+    watch_incoming(root, &inbox, data.device.clone(), data.sync_generation);
     root.append(&status);
     fill(&content, &data, &selection);
     root.append(&content);
@@ -1196,7 +1329,10 @@ pub fn build() -> gtk::Box {
     root.append(&label(&tr("Reading…"), "hint"));
     let weak = root.downgrade();
     glib::spawn_future_local(async move {
-        match gio::spawn_blocking(Data::load).await {
+        match gio::spawn_blocking(|| {
+            let _ = library::synchronize();
+            Data::load()
+        }).await {
             Ok(data) => {
                 if let Some(root) = weak.upgrade() {
                     render(&root, data);
@@ -1303,7 +1439,7 @@ mod tests {
                 data::Theme { name: "Backend".into(), bands: vec![band(vec![2, 3])] },
             ],
         };
-        let data = Data { device: String::new(), incoming: Vec::new(), library: None, arsenal, guide: None, order_directory: None, sheets: BTreeMap::new(), cases: Vec::new(), chosen: RefCell::default(), has_order: true };
+        let data = Data { device: String::new(), sync_generation: 0, incoming: Vec::new(), library: None, arsenal, guide: None, order_directory: None, sheets: BTreeMap::new(), cases: Vec::new(), chosen: RefCell::default(), has_order: true };
         let names = |tool| rows(&data, tool).into_iter().map(|(theme, list)| (theme, list.into_iter().map(|row| row.name).collect::<Vec<_>>())).collect::<Vec<_>>();
         assert_eq!(names(None), [("Backend".to_owned(), vec!["pack".to_owned()]), ("UX".to_owned(), vec!["a".to_owned(), "b".to_owned()])]);
         assert_eq!(rows(&data, None)[0].1[0].members, [1, 2, 3]);
