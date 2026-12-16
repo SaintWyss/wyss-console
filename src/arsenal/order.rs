@@ -57,7 +57,7 @@ pub fn read(directory: &Path, installed: &BTreeSet<String>) -> OrderFile {
 }
 
 /// The whole file, with what is installed only on another computer.
-fn read_all(directory: &Path) -> OrderFile {
+pub fn read_all(directory: &Path) -> OrderFile {
     let empty = OrderFile {
         version: 1,
         items: BTreeMap::new(),

@@ -196,9 +196,12 @@ pub fn plan(input: Input<'_>) -> TerminalPlan {
                 ("from_arsenal", reason)
             };
             match installed_hash.get(item.name.as_str()) {
-                None => copy(format!(
-                    "Not installed for this provider: revision {revision} is copied to this session from Arsenal."
-                )),
+                // Removing a skill removes it from every preset: it is not brought back from the
+                // library. The preset keeps the entry, so installing it again restores it.
+                None => (
+                    "absent",
+                    "Not installed for this provider: it is not added to this session.".to_owned(),
+                ),
                 Some(copies) if copies.iter().any(|hash| hash.as_deref() == Some(item.tree_hash.as_str())) => {
                     kept.insert(item.name.clone());
                     (
@@ -730,7 +733,7 @@ mod tests {
         let states: Vec<&str> = plan.items.iter().map(|i| i.state).collect();
         assert_eq!(
             states,
-            ["from_arsenal", "from_arsenal", "unsupported", "unsupported"]
+            ["from_arsenal", "absent", "unsupported", "unsupported"]
         );
         assert_eq!(plan.status, "partial");
         assert!(plan.can_apply);
@@ -741,25 +744,18 @@ mod tests {
             .iter()
             .map(|m| (m.name.as_str(), m.revision))
             .collect();
-        assert_eq!(copies, [("design", 1), ("absent", 1)]);
+        assert_eq!(copies, [("design", 1)]);
     }
 
     #[test]
-    fn a_skill_not_installed_is_prepared_from_arsenal_with_the_current_revision() {
+    fn a_skill_not_installed_stays_out_of_the_session_without_blocking_it() {
         let installed = scan(Vec::new(), Vec::new());
         let sel = selection(&[]);
-        let mut tutor = item("tutor", b"t");
-        tutor.revision = Some(3);
-        let plan = plan(input(&sel, vec![tutor], &installed, Some(EVIDENCE)));
-        assert_eq!(plan.items[0].state, "from_arsenal");
-        assert!(plan.items[0].reason.contains("revision 3 is copied"), "{}", plan.items[0].reason);
+        let plan = plan(input(&sel, vec![item("tutor", b"t")], &installed, Some(EVIDENCE)));
+        assert_eq!(plan.items[0].state, "absent");
+        assert!(plan.materialize.is_empty());
         assert_eq!(plan.status, "ready");
         assert!(plan.can_apply);
-        assert_eq!(plan.materialize.len(), 1);
-        assert_eq!(
-            (plan.materialize[0].capability.as_str(), plan.materialize[0].revision, plan.materialize[0].name.as_str()),
-            ("cap-tutor", 3, "tutor")
-        );
     }
 
     #[test]

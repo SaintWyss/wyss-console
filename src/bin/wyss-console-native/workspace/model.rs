@@ -7,6 +7,7 @@ use wyss_console::{
         guide::{Guide, Places as GuidePlaces},
     },
     arsenal::{
+        tree,
         self, data, environment,
         role_instructions::{self, Choice},
         roles,
@@ -1051,10 +1052,9 @@ mod tests {
             &codex,
             &[],
             &inventory,
-            &codex_home.join("skills"),
-        );
+            &codex_home.join("skills"), &Default::default());
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].category, "Codex account");
+        assert_eq!(rows[0].category, "Unsorted");
         assert_eq!(rows[0].account.as_deref(), Some("demo"));
         let listing = inventory.1.account_listing_bytes["demo"].div_ceil(4);
         assert!(listing > 0);
@@ -1421,27 +1421,7 @@ pub struct SkillGroup<'a> {
 }
 
 pub fn skill_category_rank(category: &str) -> usize {
-    [
-        "Research",
-        "Decisions",
-        "Planning and method",
-        "Building",
-        "Design and interface",
-        "Animation and video",
-        "Content and SEO",
-        "Docs and writing",
-        "Review and testing",
-        "Fixing bugs",
-        "Security",
-        "System and setup",
-        "Study and knowledge",
-        "Other",
-        "Claude account",
-        "Codex account",
-    ]
-    .iter()
-    .position(|name| *name == category)
-    .unwrap_or(usize::MAX)
+    tree::group_rank(category).unwrap_or(usize::MAX)
 }
 
 pub fn ordered_skill_groups<T>(groups: BTreeMap<&str, T>) -> Vec<(&str, T)> {
@@ -1450,16 +1430,21 @@ pub fn ordered_skill_groups<T>(groups: BTreeMap<&str, T>) -> Vec<(&str, T)> {
     groups
 }
 
-fn skill_group_rank(group: &str) -> usize {
-    [
-        crate::t!("General"),
-        crate::t!("By type of work"),
-        crate::t!("Environment"),
-        crate::t!("Own topics"),
-    ]
-    .iter()
-    .position(|section| *section == group)
-    .unwrap_or(usize::MAX)
+fn skill_group_rank(area: &str) -> usize {
+    tree::area_rank(area).unwrap_or(usize::MAX)
+}
+
+/// The area and group of a skill, from where the order file placed it.
+fn placed(name: &str, order: &data::OrderFile) -> (&'static str, &'static str) {
+    let spanish = crate::i18n::lang() == crate::i18n::Lang::Es;
+    order
+        .items
+        .get(&format!("skill/{name}"))
+        .and_then(|placement| tree::find(&placement.theme))
+        .map_or((crate::t!("Unsorted"), crate::t!("Unsorted")), |(area, group)| {
+            let area = &tree::TREE[area];
+            if spanish { (area.es, group.es) } else { (area.en, group.en) }
+        })
 }
 
 impl Skills {
@@ -1489,20 +1474,18 @@ impl Skills {
         ordered_skill_groups(groups)
             .into_iter()
             .map(|(label, categories)| {
-                let general = label == crate::t!("General");
                 let mut categories = categories.into_iter().collect::<Vec<_>>();
                 categories.sort_by_key(|(category, _)| skill_category_rank(category));
                 SkillGroup {
                     label,
-                    open: general || searching,
+                    open: searching,
                     categories: categories
                         .into_iter()
-                        .enumerate()
-                        .map(|(index, (label, mut entries))| {
+                        .map(|(label, mut entries)| {
                             entries.sort_by_key(|row| row.name.to_lowercase());
                             SkillCategory {
                                 label,
-                                open: searching || (general && index == 0),
+                                open: searching,
                                 entries,
                             }
                         })
@@ -1533,7 +1516,10 @@ impl Skills {
             return skills;
         };
         skills.available = true;
-        skills.rows = catalog_rows(&guide.0, &sources, draft, library, inventory, &account_root);
+        let order = arsenal::environment::directory()
+            .map(|directory| arsenal::order::read_all(&directory))
+            .unwrap_or_default();
+        skills.rows = catalog_rows(&guide.0, &sources, draft, library, inventory, &account_root, &order);
         let relevant = skills
             .rows
             .iter()
@@ -1563,7 +1549,7 @@ impl Skills {
                     "from_arsenal" => {
                         skills.copied.insert(item.capability);
                     }
-                    "prepared" => {}
+                    "prepared" | "absent" => {}
                     _ => {
                         skills.reasons.insert(item.capability, item.reason);
                     }
@@ -1688,14 +1674,6 @@ fn listing_tokens(item: &arsenal::store::Summary) -> u64 {
     (item.name.len() as u64 + item.description.len() as u64 + 24).div_ceil(4)
 }
 
-fn account_category(agent: &str) -> &'static str {
-    if agent == CLAUDE {
-        crate::t!("Claude account")
-    } else {
-        crate::t!("Codex account")
-    }
-}
-
 fn catalog_rows(
     guide: &Guide,
     sources: &SkillSources,
@@ -1703,6 +1681,7 @@ fn catalog_rows(
     library: &[arsenal::store::Summary],
     (claude, codex): &Inventory,
     codex_account_root: &Path,
+    order: &data::OrderFile,
 ) -> Vec<SkillRow> {
     // The guide is the skill source for Personalización → Arsenal. Its other inputs
     // add hooks, MCP, display order and on/off badges without changing skill membership.
@@ -1799,11 +1778,7 @@ fn catalog_rows(
                 .filter(|item| stored.as_ref() != Some(&item.id) && is_selected(&item.id))
                 .map(|item| item.id.clone())
                 .collect();
-            let (section, category) = if account.is_some() {
-                (crate::t!("Environment"), account_category(&draft.agent))
-            } else {
-                super::categories::classify(&item.name, &item.description)
-            };
+            let (section, category) = placed(&item.name, order);
             Some(SkillRow {
                 name: item.name,
                 section,
@@ -1849,7 +1824,7 @@ mod estimate_tests {
     }
 
     #[test]
-    fn skill_groups_follow_workspace_order_and_open_general_with_its_first_category() {
+    fn skill_groups_follow_the_tree_and_open_only_while_searching() {
         let mut agent = entry("graphify", CLAUDE, "~/.claude/agents/graphify.md", "agents");
         agent.kind = "agent";
         let guide = Guide {
@@ -1879,40 +1854,36 @@ mod estimate_tests {
         };
         let draft = Draft::basic(&places(), None, CLAUDE);
         let mut skills = Skills::unavailable(&draft, &[]);
+        let placement = |group: &str| data::Placement { theme: group.into(), task: group.into(), summary: "x".into() };
+        let placements = data::OrderFile {
+            version: 1,
+            items: BTreeMap::from([
+                ("skill/investigate".into(), placement("debugging")),
+                ("skill/firecrawl-scrape".into(), placement("research")),
+            ]),
+        };
         skills.rows = catalog_rows(
             &guide,
             &fixture_sources(&guide),
             &draft,
             &[],
             &Inventory::default(),
-            Path::new("~/.codex/skills"),
-        );
-        let groups = skills.groups(&draft, "");
-        assert_eq!(
-            groups
+            Path::new("~/.codex/skills"), &placements);
+        let names = |needle: &str| {
+            skills
+                .groups(&draft, needle)
                 .iter()
-                .map(|group| (group.label, group.open))
-                .collect::<Vec<_>>(),
-            [("General", true), ("By type of work", false)]
-        );
-        assert_eq!(
-            groups[0]
-                .categories
-                .iter()
-                .map(|category| (category.label, category.open))
-                .collect::<Vec<_>>(),
-            [("Research", true), ("Fixing bugs", false)]
-        );
-        assert_eq!(groups[0].categories[0].entries.len(), 1);
-        assert_eq!(groups[1].categories[0].entries.len(), 1);
-
-        let work = skills.groups(&draft, "frontend");
-        assert_eq!(work.len(), 1);
-        assert!(work[0].open && work[0].categories[0].open);
-
-        let general = skills.groups(&draft, "investigate");
-        assert_eq!(general[0].categories[0].label, "Fixing bugs");
-        assert!(general[0].categories[0].open);
+                .map(|group| {
+                    let categories: Vec<_> = group.categories.iter().map(|category| (category.label, category.open)).collect();
+                    (group.label, group.open, categories)
+                })
+                .collect::<Vec<_>>()
+        };
+        let all = names("");
+        let labels: Vec<_> = all.iter().map(|group| group.0).collect();
+        assert!(labels.iter().position(|label| *label == "Quality") < labels.iter().position(|label| *label == "Knowledge and content"));
+        assert!(all.iter().all(|group| !group.1 && group.2.iter().all(|category| !category.1)));
+        assert_eq!(names("investigate"), [("Quality", true, vec![("Debugging", true)])]);
     }
 
     #[test]
@@ -2235,8 +2206,7 @@ mod estimate_tests {
             &preset,
             &library,
             &inventory,
-            Path::new("~/.codex/skills"),
-        );
+            Path::new("~/.codex/skills"), &Default::default());
         assert_eq!(
             skills
                 .rows
@@ -2318,12 +2288,11 @@ mod estimate_tests {
             &draft,
             &[],
             &inventory,
-            Path::new("~/.codex/skills"),
-        );
+            Path::new("~/.codex/skills"), &Default::default());
         assert_eq!(skills.rows.len(), 1);
         let row = &skills.rows[0];
         assert_eq!(row.name, "fixture");
-        assert_eq!(row.category, "Claude account");
+        assert_eq!(row.category, "Unsorted");
         assert_eq!(skills.skill_on(&draft, row), Some(true));
         skills.set_row(&mut draft, row, false);
         assert_eq!(

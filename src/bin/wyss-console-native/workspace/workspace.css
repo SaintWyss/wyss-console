@@ -191,6 +191,7 @@
     padding-right: 6px;
 }
 .workspace .tree-category { border-bottom: 1px solid @line; }
+.workspace .tree-category button.fold-trigger label { color: @muted; font-weight: 500; }
 .workspace button.fold-trigger {
     min-height: 46px;
     padding: 0;

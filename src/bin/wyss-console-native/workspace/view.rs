@@ -1748,6 +1748,8 @@ fn agent_editor(
     });
     let draft_for_reload = draft.clone();
     let screen_for_reload = screen.clone();
+    let watch_home = screen.places.home.clone();
+    let watch_directory = draft.borrow().directory.clone();
     let weak_stack = stack.downgrade();
     let summary = tab_content(&stack, "summary").map(|page| page.downgrade());
     let check = gio::SimpleAction::new("check-save", None);
@@ -1894,6 +1896,48 @@ fn agent_editor(
         });
     });
     actions.add_action(&reload);
+    watch_skills(&stack, &watch_home, &watch_directory);
+}
+
+/// Rereads the launch shortly after a skill is installed or removed. The monitors live as long as
+/// the editor's stack does.
+fn watch_skills(stack: &gtk::Stack, home: &std::path::Path, directory: &str) {
+    let watched = [
+        home.join(".claude/skills"),
+        home.join(".agents/skills"),
+        home.join(".codex/skills"),
+        home.join(".claude/plugins/installed_plugins.json"),
+        std::path::Path::new(directory).join(".claude/skills"),
+    ];
+    let changes = Rc::new(Cell::new(0u64));
+    let monitors: Vec<gio::FileMonitor> = watched
+        .iter()
+        .filter_map(|path| {
+            let monitor = gio::File::for_path(path)
+                .monitor(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE)
+                .ok()?;
+            let (stack, changes) = (stack.downgrade(), changes.clone());
+            monitor.connect_changed(move |_, _, _, _| {
+                let change = changes.get().wrapping_add(1);
+                changes.set(change);
+                let (stack, changes) = (stack.clone(), changes.clone());
+                glib::timeout_add_local_once(std::time::Duration::from_millis(700), move || {
+                    if changes.get() == change
+                        && let Some(stack) = stack.upgrade()
+                        && let Some(id) = stack.visible_child_name()
+                    {
+                        let _ = stack.activate_action("workspace-metrics.reload", Some(&id.as_str().to_variant()));
+                    }
+                });
+            });
+            Some(monitor)
+        })
+        .collect();
+    stack.connect_destroy(move |_| {
+        for monitor in &monitors {
+            monitor.cancel();
+        }
+    });
 }
 
 fn tab_content(stack: &gtk::Stack, id: &str) -> Option<gtk::Box> {

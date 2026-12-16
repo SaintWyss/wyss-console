@@ -76,6 +76,16 @@ pub fn find(id: &str) -> Option<(usize, &'static Group)> {
     })
 }
 
+/// Where an area goes, by either of its names.
+pub fn area_rank(name: &str) -> Option<usize> {
+    TREE.iter().position(|area| area.en == name || area.es == name)
+}
+
+/// Where a group goes, by either of its names.
+pub fn group_rank(name: &str) -> Option<usize> {
+    TREE.iter().flat_map(|area| area.groups).position(|group| group.en == name || group.es == name)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
