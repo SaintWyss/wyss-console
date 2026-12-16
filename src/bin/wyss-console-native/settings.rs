@@ -707,6 +707,10 @@ pub(super) fn build(
     widths.add_widget(&field(&terminal_fields, t!("Cursor"), &cursor, None));
     field(&terminal_fields, t!("Blinking cursor"), &blink, None);
 
+    if let Some(host) = host.clone() {
+        build_host_stop(&general, window, host);
+    }
+
     let lifecycle_input = Cell::new(Some(host));
     sessions.connect_map(move |panel| {
         if let Some(host) = lifecycle_input.take() {
@@ -848,6 +852,53 @@ impl Sections {
             }
         });
     }
+}
+
+/// Stops the terminal host, which closes every terminal, and then this window: the next start
+/// brings up the installed host. Works on any older host: `shutdown` has always been there.
+fn build_host_stop(panel: &gtk::Box, window: &gtk::ApplicationWindow, host: Host) {
+    let section = vertical(3);
+    section.add_css_class("settings-reset");
+    section.append(&label(&tr("Terminal host"), "lbl"));
+    let hint = label(&tr("Closes every terminal and this window. Use it after an update."), "hint");
+    section.append(&hint);
+    let stop = button(t!("Close sessions and host…"), "danger");
+    stop.set_halign(gtk::Align::Start);
+    stop.update_relation(&[gtk::accessible::Relation::DescribedBy(&[hint.upcast_ref()])]);
+    section.append(&stop);
+    let failure = label("", "settings-notice");
+    failure.add_css_class("settings-error");
+    failure.set_visible(false);
+    section.append(&failure);
+    panel.append(&section);
+
+    let window = window.downgrade();
+    stop.connect_clicked(move |_| {
+        let Some(window) = window.upgrade() else { return };
+        let dialog = gtk::AlertDialog::builder()
+            .modal(true)
+            .message(tr("Close every session and stop the host?"))
+            .detail(tr("Running agents and commands stop. Open Wyss Console again to continue."))
+            .buttons([tr("Cancel"), tr("Close sessions and host")])
+            .default_button(0)
+            .cancel_button(0)
+            .build();
+        let (host, failure, parent) = (host.clone(), failure.clone(), window.clone());
+        dialog.choose(Some(&window), gio::Cancellable::NONE, move |answer| {
+            if answer != Ok(1) {
+                return;
+            }
+            glib::spawn_future_local(async move {
+                match gio::spawn_blocking(move || host.call("shutdown", serde_json::json!({}))).await {
+                    Ok(Ok(_)) => parent.close(),
+                    _ => {
+                        failure.set_text(&tr("The host could not be stopped."));
+                        failure.set_visible(true);
+                    }
+                }
+            });
+        });
+    });
 }
 
 fn build_lifecycle(panel: &gtk::Box, host: Option<Host>) {

@@ -451,7 +451,7 @@
     "The skills on disk could not be read.": "No se pudieron leer las skills del disco.",
     "The start was not checked first. Choose the permission again and start.": "El inicio no se comprobó antes. Elegí el permiso de nuevo e iniciá.",
     "The terminal host is not answering. Nothing was sent; nothing changed.": "El host de terminales no responde. No se envió nada; no cambió nada.",
-    "The terminal host is older than this window, so nothing was started. Close every terminal and Wyss Console, then restart the computer (or wait ten minutes) and open it again.": "El host de terminales es más viejo que esta ventana, así que no se inició nada. Cerrá todas las terminales y Wyss Console, reiniciá la compu (o esperá diez minutos) y abrilo de nuevo.",
+    "The terminal host is older than this window, so nothing was started. Use Settings → General → Close sessions and host, then open Wyss Console again.": "El host de terminales es más viejo que esta ventana, así que no se inició nada. Usá Ajustes → General → Cerrar sesiones y host y volvé a abrir Wyss Console.",
     "The terminal limit (16) is reached. Close one to start another.": "Se alcanzó el límite de terminales (16). Cerrá una para abrir otra.",
     "The view shown when Wyss Console starts.": "La vista que se muestra cuando arranca Wyss Console.",
     "There are too many keys (100).": "Hay demasiadas claves (100).",
@@ -687,6 +687,13 @@
     "Command": "Comando",
     "Delivers": "Entrega",
     "Use": "Usar",
-    "Use {name} for this": "Usar {name} para esto"
+    "Use {name} for this": "Usar {name} para esto",
+    "Terminal host": "Host de terminales",
+    "Closes every terminal and this window. Use it after an update.": "Cierra todas las terminales y esta ventana. Usalo después de actualizar.",
+    "Close sessions and host…": "Cerrar sesiones y host…",
+    "Close every session and stop the host?": "¿Cerrar todas las sesiones y detener el host?",
+    "Running agents and commands stop. Open Wyss Console again to continue.": "Los agentes y comandos en marcha se detienen. Volvé a abrir Wyss Console para seguir.",
+    "Close sessions and host": "Cerrar sesiones y host",
+    "The host could not be stopped.": "No se pudo detener el host."
   }
 }

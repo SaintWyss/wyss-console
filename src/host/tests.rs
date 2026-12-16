@@ -112,6 +112,35 @@ fn parser_of(client: &Remote, id: &str) -> Value {
         .unwrap_or(Value::Null)
 }
 
+/// Settings → General stops the host this way: its terminals' processes go with it.
+#[test]
+fn stopping_the_host_stops_what_runs_in_its_terminals() {
+    let host = Host::start(Duration::from_secs(600));
+    let client = host.client();
+    let created = client.call("term_create", json!({"size": {"rows": 24, "cols": 80}})).unwrap();
+    let pid_file = host.dirs.2.join("pid");
+    let typed = format!("echo $$ > '{}'; exec sleep 300\n", pid_file.display());
+    client
+        .call("term_write", json!({"terminal_id": created["terminal_id"], "data": typed.into_bytes()}))
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let pid = loop {
+        if let Some(pid) = fs::read_to_string(&pid_file).ok().and_then(|s| s.trim().parse::<u32>().ok()) {
+            break pid;
+        }
+        assert!(Instant::now() < deadline, "the terminal never ran the command");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    client.call("shutdown", Value::Null).unwrap();
+    let running = || {
+        fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| !stat.contains(") Z "))
+    };
+    while running() {
+        assert!(Instant::now() < deadline, "the process outlived the host");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// Settings → Sessions asks for this; without it the page says the host cannot be read.
 #[test]
 fn the_host_says_what_happens_to_its_terminals() {

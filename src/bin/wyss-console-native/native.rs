@@ -257,7 +257,7 @@ pub fn failure_text(code: &str) -> String {
         "request_invalid" => tr(t!("The request was not valid.")),
         "host_unavailable" => tr(t!("The terminal host is not answering. Nothing was sent; nothing changed.")),
         "host_lost" => tr(t!("The terminal host stopped answering and the terminals no longer update. Close Wyss Console and open it again.")),
-        "host_outdated" => tr(t!("The terminal host is older than this window, so nothing was started. Close every terminal and Wyss Console, then restart the computer (or wait ten minutes) and open it again.")),
+        "host_outdated" => tr(t!("The terminal host is older than this window, so nothing was started. Use Settings → General → Close sessions and host, then open Wyss Console again.")),
         _ => trf(t!("The terminal host answered “{code}”. Nothing was started."), &[("code", code)]),
     }
 }
