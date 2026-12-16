@@ -3,7 +3,7 @@
 use super::*;
 use crate::native::store::write_atomic;
 
-pub(super) const FILES: [&str; 9] = [
+pub(super) const FILES: [&str; 11] = [
     super::super::sheet::FILE,
     super::super::order::FILE,
     // The owner's settings. A file is one unit: edits of the same file on two computers before
@@ -16,6 +16,9 @@ pub(super) const FILES: [&str; 9] = [
     "roles.json",
     "arsenal-cases.json",
     "arsenal-choices.json",
+    // Nothing reads these two any more; they stay so that records already published are not refused.
+    "groups.json",
+    "arsenal-themes.json",
 ];
 const MAX_SETTINGS_BYTES: u64 = 2 * 1024 * 1024;
 const BACKUPS: &str = ".arsenal-sync-backups";
@@ -124,6 +127,10 @@ fn valid(name: &str, bytes: &[u8]) -> Result<(), &'static str> {
         "roles.json" => super::super::roles::valid_file(bytes),
         "arsenal-cases.json" | "arsenal-choices.json" => {
             super::super::cases::valid_file(name, bytes)
+        }
+        "groups.json" | "arsenal-themes.json" => {
+            serde_json::from_slice::<serde_json::Value>(bytes)
+                .is_ok_and(|value| value.is_object() || value.is_array())
         }
         _ => false,
     };

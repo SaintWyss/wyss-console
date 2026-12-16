@@ -1216,7 +1216,13 @@ fn inherit_settings(directory: &Path, id: &str, copy: &str) -> Result<(), String
                     .then(|| (format!("{copy}{rest}"), value.clone()))
             })
             .collect();
-        if added.is_empty() {
+        // Past its cap a reader refuses the whole file: the copy goes without rather than break it.
+        let cap = if field == "choices" {
+            super::project_instructions::MAX_CHOICES
+        } else {
+            super::environment::MAX_PRESETS
+        };
+        if added.is_empty() || entries.len() + added.len() > cap {
             continue;
         }
         entries.extend(added);

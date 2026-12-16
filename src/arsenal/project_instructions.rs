@@ -15,7 +15,7 @@ use crate::native::store;
 
 const FILE: &str = "project-instructions.json";
 const MAX_STATE: u64 = 1024 * 1024;
-const MAX_CHOICES: usize = 1024;
+pub(super) const MAX_CHOICES: usize = 1024;
 const MAX_SECTIONS: usize = 256;
 const MAX_INPUT: usize = 512 * 1024;
 const MAX_FILE: usize = 128 * 1024;
