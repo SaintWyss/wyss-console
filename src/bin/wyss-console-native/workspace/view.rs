@@ -1908,6 +1908,7 @@ fn watch_skills(stack: &gtk::Stack, home: &std::path::Path, directory: &str) {
         home.join(".codex/skills"),
         home.join(".claude/plugins/installed_plugins.json"),
         std::path::Path::new(directory).join(".claude/skills"),
+        std::path::Path::new(directory).join(".agents/skills"),
     ];
     let changes = Rc::new(Cell::new(0u64));
     let monitors: Vec<gio::FileMonitor> = watched
