@@ -2230,11 +2230,14 @@ fn general(screen: &Screen, parent: &gtk::Box, draft: &Editing, catalog: Option<
             let edit_id = screen.edit_id.get();
             let mut current = draft.borrow().clone();
             let application = application.to_owned();
+            let places = screen.places.clone();
             screen.prepare_agent(edit_id, catalog.clone(), move |catalog| {
                 let store = catalog.store.as_ref().map(|store| store.lock().unwrap());
                 let live =
                     catalog.live_skills(&application, std::path::Path::new(&current.directory))?;
-                model::change_agent(&mut current, store.as_deref(), &application, &live)?;
+                let directory = std::path::PathBuf::from(&current.directory);
+                let installed = model::installed_skills(&places, &application, &directory)?;
+                model::change_agent(&mut current, store.as_deref(), &application, &live, installed)?;
                 Ok(current)
             });
         }

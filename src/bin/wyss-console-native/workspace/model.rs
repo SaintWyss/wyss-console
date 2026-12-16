@@ -579,6 +579,7 @@ pub fn change_agent(
     store: Option<&Store>,
     agent: &str,
     live_skills: &BTreeSet<String>,
+    installed: BTreeSet<String>,
 ) -> Result<(), String> {
     let items = all_items(store, agent, live_skills)?;
     draft.agent = agent.into();
@@ -593,6 +594,10 @@ pub fn change_agent(
     draft.codex = CodexHomeSpec::default();
     draft.project = Choice::Load;
     draft.initial = Initial::default();
+    // The other agent loads everything it has installed, the same as a launch just opened.
+    *draft.kept_mut() = installed.into_iter().collect();
+    draft.initial.claude = draft.claude.clone();
+    draft.initial.codex = draft.codex.clone();
     Ok(())
 }
 
@@ -2249,7 +2254,8 @@ mod estimate_tests {
         let live = live_skill_ids(&guide, &fixture_sources(&guide), &library);
         assert_eq!(live, BTreeSet::from([current.clone()]));
         let mut draft = Draft::basic(&places(), None, CLAUDE);
-        change_agent(&mut draft, Some(&store), CODEX, &live).unwrap();
+        change_agent(&mut draft, Some(&store), CODEX, &live, BTreeSet::from(["fresh".to_owned()])).unwrap();
+        assert_eq!(draft.kept(), ["fresh"], "switching agent keeps what that agent has installed");
         assert_eq!(
             draft.items,
             [Item {
