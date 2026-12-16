@@ -525,6 +525,7 @@ fn fill(content: &gtk::Box, data: &Rc<Data>, selection: &Selection) {
     let themes = Rc::new(rows(data, tool.as_deref()));
     let list = vertical(0);
     list.add_css_class("theme-list");
+    if let Some(filter) = agent_filter(content, data, selection) { list.append(&filter); }
     let card = vertical(8);
     card.add_css_class("detail");
     let current: Rc<RefCell<Option<glib::WeakRef<gtk::Button>>>> = Rc::default();
@@ -1204,10 +1205,8 @@ fn refresh(content: &glib::WeakRef<gtk::Box>, data: &Rc<Data>, selection: &Selec
 
 /// The page's top bar, like the terminal's: the title, and the window's buttons at the end. Dragging
 /// it moves the window.
-/// The two views of the Arsenal as tabs: everything by group, or what to use for each task. The
-/// agent filter belongs to the first.
+/// The two views of the Arsenal as tabs: everything by group, or what to use for each task.
 fn view_tabs(data: &Rc<Data>, content: &gtk::Box, selection: &Selection) -> gtk::Box {
-    let tools: Vec<String> = data.arsenal.items.iter().flat_map(|item| item.tools.iter().cloned()).collect::<BTreeSet<_>>().into_iter().collect();
     let row = horizontal(0);
     let by_task = selection.borrow().arsenal;
     let everything = gtk::ToggleButton::with_label(&tr("Everything"));
@@ -1219,35 +1218,49 @@ fn view_tabs(data: &Rc<Data>, content: &gtk::Box, selection: &Selection) -> gtk:
     }
     tasks.set_active(by_task);
     everything.set_active(!by_task);
-    let filter = horizontal(8);
-    filter.add_css_class("agent-filter");
-    filter.set_visible(!by_task && tools.len() > 1);
-    // Which agent's entries the library shows: all, or one.
-    filter.append(&single_line(&tr("Agent"), "hint"));
-    let names: Vec<String> = std::iter::once(tr("All")).chain(tools.iter().map(|tool| tool_name(tool).to_owned())).collect();
-    let picker = gtk::DropDown::from_strings(&names.iter().map(String::as_str).collect::<Vec<_>>());
-    picker.set_valign(gtk::Align::Center);
-    let current = selection.borrow().tool.as_ref().and_then(|tool| tools.iter().position(|t| t == tool)).map_or(0, |at| at + 1);
-    picker.set_selected(current as u32);
-    filter.append(&picker);
-    row.append(&filter);
-    let several = tools.len() > 1;
-    {
-        let (content, data, selection) = (content.downgrade(), data.clone(), selection.clone());
-        picker.connect_selected_notify(move |picker| {
-            let at = picker.selected() as usize;
-            selection.borrow_mut().tool = at.checked_sub(1).and_then(|at| tools.get(at).cloned());
-            refresh(&content, &data, &selection);
-        });
-    }
-    let (content, data, selection, filter) = (content.downgrade(), data.clone(), selection.clone(), filter.downgrade());
+    let (content, data, selection) = (content.downgrade(), data.clone(), selection.clone());
     tasks.connect_toggled(move |tab| {
         if selection.borrow().arsenal == tab.is_active() { return; }
         selection.borrow_mut().arsenal = tab.is_active();
-        if let Some(filter) = filter.upgrade() { filter.set_visible(several && !tab.is_active()); }
         refresh(&content, &data, &selection);
     });
     row
+}
+
+/// Which agent's entries the list shows: all, or one. Buttons rather than a menu: a menu opens
+/// outside the list and would fold it.
+fn agent_filter(content: &gtk::Box, data: &Rc<Data>, selection: &Selection) -> Option<gtk::Box> {
+    let tools: BTreeSet<String> = data.arsenal.items.iter().flat_map(|item| item.tools.iter().cloned()).collect();
+    if tools.len() < 2 { return None; }
+    let row = horizontal(0);
+    row.add_css_class("linked");
+    row.add_css_class("agent-filter");
+    row.set_homogeneous(true);
+    let current = selection.borrow().tool.clone();
+    let mut first: Option<gtk::ToggleButton> = None;
+    for tool in std::iter::once(None).chain(tools.into_iter().map(Some)) {
+        let button = gtk::ToggleButton::with_label(&tool.as_deref().map_or_else(|| tr("All"), |tool| tool_name(tool).to_owned()));
+        match &first {
+            Some(first) => button.set_group(Some(first)),
+            None => first = Some(button.clone()),
+        }
+        button.set_active(tool == current);
+        let (content, data, selection) = (content.downgrade(), data.clone(), selection.clone());
+        button.connect_toggled(move |button| {
+            if !button.is_active() { return; }
+            {
+                let mut view = selection.borrow_mut();
+                view.tool = tool.clone();
+                // The list stays open to show what the filter left.
+                view.item = None;
+            }
+            // After this click: the rebuild drops the button being handled.
+            let (content, data, selection) = (content.clone(), data.clone(), selection.clone());
+            glib::idle_add_local_once(move || refresh(&content, &data, &selection));
+        });
+        row.append(&button);
+    }
+    Some(row)
 }
 
 fn render(root: &gtk::Box, data: Data) -> gtk::Box {

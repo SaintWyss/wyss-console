@@ -176,7 +176,7 @@
 .workspace button.tab.on { font-weight: 600; }
 .workspace .agent-body { padding: 0 32px 22px; }
 .workspace .agent-body .row { padding: 18px 0; }
-.workspace .agent-body .row:first-child { padding-top: 0; }
+.workspace .agent-body .row:first-child { padding-top: 28px; }
 .workspace .agent-body .row:last-child { border-bottom-width: 0; }
 .workspace .hint, .workspace .flag { font-size: 14px; }
 .workspace dropdown > button,
