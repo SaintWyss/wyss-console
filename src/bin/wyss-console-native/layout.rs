@@ -190,6 +190,8 @@ pub fn cycle(root: &Node, from: &str, step: i32) -> Option<String> {
 pub struct SavedTab {
     /// The number in "Terminal N".
     pub n: u64,
+    /// The name of the launch it was opened from; `None` shows "Terminal N".
+    pub title: Option<String>,
     pub root: Node,
     /// The terminal that had the focus.
     pub focus: String,
@@ -226,7 +228,7 @@ pub fn to_json(l: &SavedLayout) -> Value {
         "version": LAYOUT_VERSION,
         "active": l.active,
         "project": {"open": l.project.open, "width": l.project.width},
-        "tabs": l.tabs.iter().map(|t| json!({"n": t.n, "focus": t.focus, "root": node_json(&t.root)})).collect::<Vec<_>>(),
+        "tabs": l.tabs.iter().map(|t| json!({"n": t.n, "title": t.title, "focus": t.focus, "root": node_json(&t.root)})).collect::<Vec<_>>(),
     })
 }
 
@@ -272,7 +274,8 @@ pub fn read_layout(v: &Value) -> Option<SavedLayout> {
             return None;
         }
         let focus = t["focus"].as_str().filter(|f| has(&root, f)).map(str::to_owned).unwrap_or_else(|| leaves(&root)[0].clone());
-        tabs.push(SavedTab { n: t["n"].as_u64().filter(|n| *n > 0).unwrap_or(i as u64 + 1), root, focus });
+        let title = t["title"].as_str().filter(|t| !t.trim().is_empty()).map(str::to_owned);
+        tabs.push(SavedTab { n: t["n"].as_u64().filter(|n| *n > 0).unwrap_or(i as u64 + 1), title, root, focus });
     }
     let active = v["active"].as_u64().map(|a| a as usize).filter(|a| *a < tabs.len()).unwrap_or(0);
     let panel = &v["project"];
@@ -302,7 +305,7 @@ pub fn restore(saved: Option<&SavedLayout>, alive: &[String]) -> (SavedLayout, u
                 if i == s.active {
                     active_id = Some(tabs.len());
                 }
-                tabs.push(SavedTab { n: t.n, root, focus });
+                tabs.push(SavedTab { n: t.n, title: t.title.clone(), root, focus });
             }
         }
     }
@@ -312,7 +315,7 @@ pub fn restore(saved: Option<&SavedLayout>, alive: &[String]) -> (SavedLayout, u
         if tabs.len() >= MAX_TABS {
             break;
         }
-        tabs.push(SavedTab { n: next_n, root: leaf(id), focus: id.clone() });
+        tabs.push(SavedTab { n: next_n, title: None, root: leaf(id), focus: id.clone() });
         next_n += 1;
     }
     let active = active_id.unwrap_or(0).min(tabs.len().saturating_sub(1));
@@ -457,7 +460,7 @@ mod tests {
 
     fn saved() -> SavedLayout {
         SavedLayout {
-            tabs: vec![SavedTab { n: 1, root: resize(&three(), "", 0.3), focus: "b".into() }, SavedTab { n: 4, root: leaf("d"), focus: "d".into() }],
+            tabs: vec![SavedTab { n: 1, title: Some("Agro ERP".into()), root: resize(&three(), "", 0.3), focus: "b".into() }, SavedTab { n: 4, title: None, root: leaf("d"), focus: "d".into() }],
             active: 1,
             project: SavedPanel { open: true, width: Some(390) },
         }
@@ -467,6 +470,15 @@ mod tests {
     fn a_layout_survives_writing_and_reading() {
         let l = saved();
         assert_eq!(read_layout(&to_json(&l)), Some(l));
+    }
+
+    #[test]
+    fn a_tab_keeps_its_launch_name_and_older_layouts_have_none() {
+        let (l, _) = restore(Some(&saved()), &ids(&["a", "d", "x"]));
+        assert_eq!(l.tabs.iter().map(|t| t.title.as_deref()).collect::<Vec<_>>(), [Some("Agro ERP"), None, None]);
+        let mut old = to_json(&saved());
+        old["tabs"][0].as_object_mut().unwrap().remove("title");
+        assert_eq!(read_layout(&old).unwrap().tabs[0].title, None);
     }
 
     #[test]

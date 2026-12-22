@@ -107,8 +107,12 @@ struct Pane {
     life: Cell<Option<native::Lifecycle>>,
 }
 
+/// The longest tab name shown whole.
+const TAB_NAME_CHARS: usize = 28;
+
 struct Tab {
     n: u64,
+    title: Option<String>,
     tree: Node,
     focus: String,
     body: gtk::Box,
@@ -397,12 +401,19 @@ impl Ui {
 
     // ---- tabs -----------------------------------------------------------------------------
 
-    fn add_tab(self: &Rc<Self>, n: u64, tree: Node, focus: String) {
+    fn add_tab(self: &Rc<Self>, n: u64, title: Option<String>, tree: Node, focus: String) {
         let head = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         head.add_css_class("tab");
         head.set_valign(gtk::Align::Fill);
-        let tab_name = format!("{} {n}", tr("Terminal"));
+        let tab_name = title.clone().unwrap_or_else(|| format!("{} {n}", tr("Terminal")));
         let name = label(&tab_name, "tab-name");
+        // A long launch name is cut, not left to push the other tabs away.
+        if tab_name.chars().count() > TAB_NAME_CHARS {
+            name.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            name.set_width_chars(TAB_NAME_CHARS as i32);
+            name.set_max_width_chars(TAB_NAME_CHARS as i32);
+            name.set_tooltip_text(Some(&tab_name));
+        }
         let ram = label("", "tab-ram");
         let count = label("", "tab-panes");
         ram.set_visible(false);
@@ -446,7 +457,7 @@ impl Ui {
         body.add_css_class("body");
         self.stack.add_named(&body, Some(&format!("t{n}")));
         self.tab_strip.append(&head);
-        self.tabs.borrow_mut().push(Tab { n, tree, focus, body, head, ram, count });
+        self.tabs.borrow_mut().push(Tab { n, title, tree, focus, body, head, ram, count });
         let i = self.tabs.borrow().len() - 1;
         self.rebuild(i);
     }
@@ -732,7 +743,7 @@ impl Ui {
         let pane = self.new_pane(src, tid, None);
         let n = self.next_n.get();
         self.next_n.set(n + 1);
-        self.add_tab(n, layout::leaf(&pane.key), pane.key.clone());
+        self.add_tab(n, None, layout::leaf(&pane.key), pane.key.clone());
         let last = self.tabs.borrow().len() - 1;
         self.select(last);
         self.refresh_soon();
@@ -1143,7 +1154,7 @@ impl Ui {
             .and_then(|c| c.first())
             .and_then(|p| p.split_whitespace().next())
             .map(|p| p.rsplit('/').next().unwrap_or(p).to_owned())
-            .unwrap_or_else(|| tr("Terminal"));
+            .unwrap_or_default();
         let command = request.command.clone();
         std::thread::spawn(move || {
             let result = (|| {
@@ -1195,9 +1206,9 @@ impl Ui {
         self.opening.set(false);
         match result {
             Err(r) => self.banner(&r.0, true),
-            Ok(native::Opened::Terminal { terminal_id, .. }) => self.add_host_tab(terminal_id, None),
-            Ok(native::Opened::Agent { started, notes }) => {
-                self.add_agent_tab(&started);
+            Ok(native::Opened::Terminal { terminal_id, title }) => self.add_host_tab(terminal_id, Some(title).filter(|t| !t.is_empty()), None),
+            Ok(native::Opened::Agent { started, title, notes }) => {
+                self.add_agent_tab(&started, title);
                 self.banner(&notes.join(" "), false);
             }
             Ok(native::Opened::NeedsApproval(needed)) => self.ask_approval(needed),
@@ -1258,28 +1269,28 @@ impl Ui {
     }
 
     /// A new tab for a terminal the host already has (re-attached from its start).
-    fn add_host_tab(self: &Rc<Self>, tid: String, tag: Option<native::Tag>) {
+    fn add_host_tab(self: &Rc<Self>, tid: String, title: Option<String>, tag: Option<native::Tag>) {
         let Some(host) = self.host.clone() else { return };
         let pane = self.new_pane(term::Source::Host { host, tid: tid.clone(), attach: term::Attach::Fresh }, Some(tid), tag);
         let n = self.next_n.get();
         self.next_n.set(n + 1);
-        self.add_tab(n, layout::leaf(&pane.key), pane.key.clone());
+        self.add_tab(n, title, layout::leaf(&pane.key), pane.key.clone());
         let last = self.tabs.borrow().len() - 1;
         self.select(last);
         self.refresh_soon();
     }
 
-    fn add_agent_tab(self: &Rc<Self>, started: &native::Started) {
+    fn add_agent_tab(self: &Rc<Self>, started: &native::Started, title: String) {
         let s = &started.session;
         let tag = native::Tag { session_id: s.id.clone(), agent_name: s.agent_name.clone(), project: s.project.clone(), profile: s.profile.clone() };
-        self.add_host_tab(started.terminal_id.clone(), Some(tag));
+        self.add_host_tab(started.terminal_id.clone(), Some(title), Some(tag));
     }
 
     // ---- persistence ----------------------------------------------------------------------
 
     fn snapshot(&self) -> SavedLayout {
         let tabs = self.tabs.borrow();
-        SavedLayout { tabs: tabs.iter().map(|t| SavedTab { n: t.n, root: t.tree.clone(), focus: t.focus.clone() }).collect(), active: self.active.get(), project: self.project.snapshot() }
+        SavedLayout { tabs: tabs.iter().map(|t| SavedTab { n: t.n, title: t.title.clone(), root: t.tree.clone(), focus: t.focus.clone() }).collect(), active: self.active.get(), project: self.project.snapshot() }
     }
 
     fn save_now(&self) {
@@ -1868,7 +1879,7 @@ pub fn build(
                 ui.new_pane(term::Source::Host { host: h.clone(), tid: k.clone(), attach: a }, Some(k), tag);
             }
         }
-        ui.add_tab(t.n, t.root.clone(), t.focus.clone());
+        ui.add_tab(t.n, t.title.clone(), t.root.clone(), t.focus.clone());
     }
     let request = &cfg.request;
     if plan.tabs.is_empty() {

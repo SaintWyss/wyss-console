@@ -376,7 +376,7 @@ pub enum Opened {
     /// A terminal of the host with the commands already typed.
     Terminal { terminal_id: String, title: String },
     /// An agent the host started, and what its `before` commands said.
-    Agent { started: Started, notes: Vec<String> },
+    Agent { started: Box<Started>, title: String, notes: Vec<String> },
     /// Nothing ran: the launch file runs `before` commands or starts with full access, and the
     /// owner has not approved its exact text. The window shows what it would do and asks.
     NeedsApproval(wyss_console::launch::NeedsApproval),
@@ -521,7 +521,7 @@ fn open_launch_with(
             let started = start(host, agent.id(), &directory, profile, arsenal, &pre)?;
             let mut notes = notes;
             notes.extend(start_notes(&started));
-            Ok(Opened::Agent { started, notes })
+            Ok(Opened::Agent { started: Box::new(started), title: launch.name.clone(), notes })
         }
     }
 }
@@ -688,7 +688,8 @@ mod tests {
         };
         let approvals = test_approvals();
         let out = open_launch(&Host::new(&path), &session_launch(Some(Permission::Bypass), None), PRINT, &home, &before, Some(&approvals)).unwrap();
-        let Opened::Agent { started, notes } = out else { panic!("{out:?}") };
+        let Opened::Agent { started, title, notes } = out else { panic!("{out:?}") };
+        assert_eq!(title, session_launch(None, None).name, "the tab is named after the launch");
         assert_eq!(started.terminal_id, "t-9");
         assert_eq!(notes, vec!["A command before the start did not succeed (exit 7); the agent started anyway."], "only what did not succeed is said");
         assert_eq!(ran.borrow()[0], (vec!["true".to_string()], home.clone()));
