@@ -462,7 +462,7 @@ button.launch-btn:focus-visible {
   border-radius: 6px;
   min-width: 320px;
   padding: 6px 0 0 0;
-  margin: 38px 10px 0 0;
+  margin: 38px 10px 10px 0;
 }
 button.launch-item {
   padding: 7px 16px;

@@ -584,6 +584,19 @@ impl Ui {
             .collect()
     }
 
+    /// The strip narrows (») and tabs widen (memory reading) after a tab is shown: brings the active
+    /// tab back whole when its end is cut. One the owner scrolled out of view stays there.
+    fn uncut_active_tab(&self) {
+        let adj = self.tab_scroll.hadjustment();
+        let tabs = self.tabs.borrow();
+        let Some(b) = tabs.get(self.active.get()).and_then(|t| t.head.compute_bounds(&self.tab_strip)) else { return };
+        let (start, end) = (f64::from(b.x()), f64::from(b.x() + b.width()));
+        let hi = adj.value() + adj.page_size();
+        if start < hi && end > hi {
+            adj.set_value(end - adj.page_size());
+        }
+    }
+
     fn show_tab_more(self: &Rc<Self>) {
         let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
         for i in self.hidden_tabs() {
@@ -635,13 +648,22 @@ impl Ui {
         self.stack.set_visible_child_name(&format!("t{n}"));
         if let Some(t) = self.tabs.borrow().get(i) {
             let (head, scroll, strip) = (t.head.clone(), self.tab_scroll.clone(), self.tab_strip.clone());
-            // Low priority: runs after the redraw, so a tab just added already has its allocation.
-            glib::idle_add_local_full(glib::Priority::LOW, move || {
+            // A tab just added has no size until the next layout, and the » button may then appear and
+            // narrow the strip: wait for the size and centre the tab over a few frames.
+            let frames = Cell::new(0);
+            self.tab_strip.add_tick_callback(move |_, _| {
+                if head.parent().is_none() || !head.has_css_class("active") {
+                    return glib::ControlFlow::Break;
+                }
+                if head.width() == 0 {
+                    return glib::ControlFlow::Continue;
+                }
                 if let Some(b) = head.compute_bounds(&strip) {
                     let adj = scroll.hadjustment();
                     adj.set_value((b.x() + b.width() / 2.0) as f64 - adj.page_size() / 2.0);
                 }
-                glib::ControlFlow::Break
+                frames.set(frames.get() + 1);
+                if frames.get() < 4 { glib::ControlFlow::Continue } else { glib::ControlFlow::Break }
             });
         }
         self.update_status();
@@ -1059,6 +1081,8 @@ impl Ui {
         while let Some(c) = self.launch_panel.first_child() {
             self.launch_panel.remove(&c);
         }
+        // The list scrolls when the window is too low for it; the folder line stays below.
+        let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let folder = launches::folder();
         let listing = folder.as_deref().map(|f| launches::read_folder(f, &launches::System::read(std::path::Path::new("/etc/os-release")))).unwrap_or_default();
         let home = self.home.clone().unwrap_or_default();
@@ -1066,7 +1090,7 @@ impl Ui {
         if listing.launches.is_empty() {
             let l = label(&trf("No launches. Add a file in {folder}.", &[("folder", &shown)]), "launch-empty");
             l.set_halign(gtk::Align::Start);
-            self.launch_panel.append(&l);
+            list.append(&l);
         }
         for launch in &listing.launches {
             let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
@@ -1092,7 +1116,7 @@ impl Ui {
                     ui.open_launch(&id);
                 }
             });
-            self.launch_panel.append(&b);
+            list.append(&b);
         }
         for (id, why) in &listing.refused {
             let l = label(&format!("{id}.toml: {why}"), "launch-refused");
@@ -1100,8 +1124,15 @@ impl Ui {
             l.set_xalign(0.0);
             l.set_wrap(true);
             l.set_max_width_chars(48);
-            self.launch_panel.append(&l);
+            list.append(&l);
         }
+        let scroll = gtk::ScrolledWindow::builder()
+            .child(&list)
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .propagate_natural_height(true)
+            .overlay_scrolling(false)
+            .build();
+        self.launch_panel.append(&scroll);
         let foot = label(&trf("Files in {folder}", &[("folder", &shown)]), "launch-foot");
         foot.set_halign(gtk::Align::Fill);
         foot.set_xalign(0.0);
@@ -1628,8 +1659,15 @@ pub fn build(
                 });
             }
         };
-        let r = refresh.clone();
-        adj.connect_changed(move |_| r());
+        let (r, weak) = (refresh.clone(), Rc::downgrade(&ui));
+        adj.connect_changed(move |_| {
+            r();
+            let weak = weak.clone();
+            glib::idle_add_local_full(glib::Priority::LOW, move || {
+                if let Some(ui) = weak.upgrade() { ui.uncut_active_tab(); }
+                glib::ControlFlow::Break
+            });
+        });
         adj.connect_value_changed(move |_| refresh());
         let weak = Rc::downgrade(&ui);
         tab_more.connect_clicked(move |_| {
