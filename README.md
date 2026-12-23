@@ -57,7 +57,7 @@ Hay una sola ventana. Si ya está abierta, `wyss-console …` abre una pestaña 
 
 - Rust 1.92 o posterior, Cargo, compilador C y `pkg-config`.
 - GTK4 4.14 o posterior y headers de desarrollo.
-- `libghostty-vt` de Ghostty 1.4, con headers compatibles con `abi/check-abi.sh` y la biblioteca compartida accesible al cargador.
+- `libghostty-vt` de Ghostty 1.4.0 en `third_party/ghostty/` (fuera de git): `lib/libghostty-vt.so.0`, el enlace `lib/libghostty-vt.so` y los headers en `include/ghostty/`. Los genera `tools/build-ghostty-vt.sh ZIG CARPETA_DE_GHOSTTY` con Zig 0.17.0 y el tag `v1.4.0` de Ghostty.
 - Python 3 para el generador de traducciones. Credenciales requiere `secret-tool` y un servicio Secret Service disponible en la sesión.
 
 ## Compilar y ejecutar
@@ -76,6 +76,6 @@ La compilación offline requiere que las dependencias del lockfile estén en la 
 ./install.sh status
 ```
 
-La instalación es por usuario. El comando del menú se llama **Wyss Console** y el lanzador de terminal es `~/.local/bin/wyss-console-native`. El instalador copia los tres ejecutables y usa la biblioteca Ghostty provista por el sistema. `rollback` intercambia las dos versiones instaladas. `uninstall` retira los archivos administrados y deja el host activo hasta que termine su ciclo normal.
+La instalación es por usuario. El comando del menú se llama **Wyss Console** y el lanzador de terminal es `~/.local/bin/wyss-console-native`. El instalador copia los tres ejecutables y `libghostty-vt`, y comprueba que la app cargue esa copia. `rollback` intercambia las dos versiones instaladas. `uninstall` retira los archivos administrados y deja el host activo hasta que termine su ciclo normal.
 
 Consultá [Pruebas](docs/TESTING.md) para correr la suite con un entorno aislado.

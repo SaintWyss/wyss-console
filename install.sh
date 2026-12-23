@@ -11,6 +11,7 @@ link="$bindir/wyss-console-native"
 panel="$bindir/wyss-panel"
 build="${CARGO_TARGET_DIR:-$repo/target}/release"
 bins=(wyss-console wyss-host wyss-screen)
+ghostty="$repo/third_party/ghostty/lib/libghostty-vt.so.0"
 
 die() { printf 'install.sh: %s\n' "$*" >&2; exit 1; }
 owned() { [[ ! -L "$1" && -f "$1/.wyss-native-install" ]]; }
@@ -37,19 +38,23 @@ case "${1:-status}" in
         for bin in "${bins[@]}"; do
             [[ -x "$build/$bin" ]] || die "falta $build/$bin"
         done
-        libraries=$(ldd "$build/wyss-console")
-        grep -q 'libghostty-vt.*=>' <<< "$libraries" || die "falta el enlace con libghostty-vt"
-        if grep -q 'not found' <<< "$libraries"; then
-            die "faltan bibliotecas de ejecución. Instalá GTK4 y libghostty-vt compatibles"
-        fi
+        [[ -f "$ghostty" ]] || die "falta $ghostty"
 
         mkdir -p -- "$(dirname -- "$prefix")" "$apps" "$bindir"
         stage=$(mktemp -d "$prefix.new.XXXXXX")
         trap 'rm -rf -- "$stage"' EXIT
-        mkdir -- "$stage/bin"
+        mkdir -- "$stage/bin" "$stage/lib"
+        install -m 755 -- "$ghostty" "$stage/lib/libghostty-vt.so.0"
         for bin in "${bins[@]}"; do
             install -m 755 -- "$build/$bin" "$stage/bin/$bin"
         done
+        libraries=$(ldd "$stage/bin/wyss-console")
+        if grep -q 'not found' <<< "$libraries"; then
+            die "faltan bibliotecas de ejecución. Instalá GTK4 compatible"
+        fi
+        loaded=$(awk '$1 == "libghostty-vt.so.0" { sub(/^[^>]*=> /, ""); sub(/ \(0x[0-9a-f]+\)$/, ""); print }' <<< "$libraries")
+        [[ -n "$loaded" && "$loaded" -ef "$stage/lib/libghostty-vt.so.0" ]] ||
+            die "wyss-console no usa la libghostty-vt empaquetada"
         cat > "$stage/bin/wyss-panel" <<'PANEL'
 #!/bin/bash
 set -euo pipefail
@@ -57,7 +62,7 @@ script=$(readlink -f -- "${BASH_SOURCE[0]}")
 exec "${script%/*}/wyss-console" panel "$@"
 PANEL
         chmod 755 -- "$stage/bin/wyss-panel"
-        (cd -- "$stage/bin" && sha256sum "${bins[@]}" wyss-panel) > "$stage/SHA256"
+        (cd -- "$stage/bin" && sha256sum "${bins[@]}" wyss-panel ../lib/libghostty-vt.so.0) > "$stage/SHA256"
         touch -- "$stage/.wyss-native-install"
         if owned "$prefix"; then
             if owned "$previous"; then rm -rf -- "$previous"; fi
