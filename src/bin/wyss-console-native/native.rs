@@ -668,6 +668,7 @@ mod tests {
             id: "codex".into(),
             name: "Codex".into(),
             directory: "~".into(),
+            update: false,
             kind: Kind::Session { agent: Agent::Codex, permission, before: vec!["true".into()], preset: preset.map(str::to_owned) },
         }
     }
@@ -821,7 +822,7 @@ mod tests {
     fn a_commands_launch_changed_outside_types_nothing_until_approved_for_its_folder() {
         let dir = std::env::temp_dir().join(format!("wyss-approvals-{}", uuid::Uuid::new_v4().simple()));
         let approvals = wyss_console::launch::Approvals::at(dir.join("launch-approvals.json"));
-        let l = Launch { id: "x".into(), name: "Preset de prueba".into(), directory: "/tmp".into(), kind: Kind::Commands { commands: vec!["echo preset-ok".into()] } };
+        let l = Launch { id: "x".into(), name: "Preset de prueba".into(), directory: "/tmp".into(), update: false, kind: Kind::Commands { commands: vec!["echo preset-ok".into()] } };
         let before = |_: &[String], _: &str, _: &str| -> Vec<(String, String)> { panic!("a terminal launch has no before") };
         // No host at all: a terminal or a write would fail the call, not ask.
         let nowhere = Host::new("/nonexistent/none.sock");
@@ -842,7 +843,7 @@ mod tests {
     #[test]
     fn a_commands_launch_creates_a_terminal_in_its_folder_and_types_the_commands() {
         let (path, h) = fake_host(vec![("term_create", json!({"ok": {"terminal_id": "t-5"}})), ("term_write", json!({"ok": 15}))]);
-        let l = Launch { id: "x".into(), name: "Preset de prueba".into(), directory: "/tmp".into(), kind: Kind::Commands { commands: vec!["echo preset-ok".into()] } };
+        let l = Launch { id: "x".into(), name: "Preset de prueba".into(), directory: "/tmp".into(), update: false, kind: Kind::Commands { commands: vec!["echo preset-ok".into()] } };
         let before = |_: &[String], _: &str, _: &str| -> Vec<(String, String)> { panic!("a terminal launch has no before") };
         let out = open_launch(&Host::new(&path), &l, PRINT, "/home/o", &before, Some(&test_approvals())).unwrap();
         assert_eq!(out, Opened::Terminal { terminal_id: "t-5".into(), title: "Preset de prueba".into() });

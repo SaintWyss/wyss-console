@@ -158,3 +158,47 @@ fn input_strips_control_sequences_before_exactly_one_bracketed_submit() {
     assert_eq!(input.iter().filter(|&&byte| byte == b'\r').count(), 1);
     assert!(super::input("\x1b[31m\x00").is_none());
 }
+
+#[test]
+fn the_tab_signal_follows_the_whole_turn() {
+    let after = |events: &[&str]| {
+        events
+            .iter()
+            .fold(None, |turn, event| Turn::event(turn, event, 1))
+            .map(Turn::signal)
+    };
+    let start = "UserPromptSubmit";
+    assert_eq!(after(&["Stop"]), None, "nothing before the first prompt");
+    assert_eq!(after(&[start]), Some(Signal::Working));
+    assert_eq!(after(&[start, "Stop"]), Some(Signal::Done));
+    assert_eq!(after(&[start, "Stop", "Stop"]), Some(Signal::Done));
+    assert_eq!(after(&[start, "Stop", "idle_prompt"]), Some(Signal::Done));
+    assert_eq!(after(&[start, "idle_prompt"]), Some(Signal::Done));
+    assert_eq!(after(&[start, "Interrupt"]), Some(Signal::Quiet));
+    assert_eq!(after(&[start, "Interrupt", "answered"]), Some(Signal::Quiet));
+    assert_eq!(after(&[start, "StopFailure"]), Some(Signal::Blocked));
+    // A question waits for its own answer, whatever else finishes meanwhile.
+    let asked = [start, "PreToolUse", "PermissionRequest", "tool_done", "subagent_tool_done"];
+    assert_eq!(after(&asked), Some(Signal::Question));
+    assert_eq!(after(&[start, "PreToolUse", "answered"]), Some(Signal::Working));
+    assert_eq!(after(&[start, "PreToolUse", "answered", "Stop"]), Some(Signal::Done));
+    // A granted permission.
+    assert_eq!(after(&[start, "permission_prompt"]), Some(Signal::Blocked));
+    assert_eq!(after(&[start, "permission_prompt", "tool_done"]), Some(Signal::Working));
+    // Woken by a background task; its own tools do not count as the answer going on.
+    assert_eq!(after(&[start, "Stop", "tool_done"]), Some(Signal::Working));
+    assert_eq!(after(&[start, "Stop", "subagent_tool_done"]), Some(Signal::Done));
+}
+
+#[test]
+fn a_turn_written_before_the_signal_existed_still_reads() {
+    let id = [0; 16];
+    let old = |phase: &str| {
+        let json = serde_json::json!({ "id": id, "phase": phase, "at": 1 });
+        serde_json::from_value::<Turn>(json).unwrap().signal()
+    };
+    assert_eq!(old("busy"), Signal::Working);
+    assert_eq!(old("stopping"), Signal::Done);
+    assert_eq!(old("input_needed"), Signal::Blocked);
+    assert_eq!(old("uncertain"), Signal::Quiet);
+}

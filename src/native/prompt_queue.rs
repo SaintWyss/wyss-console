@@ -27,27 +27,75 @@ pub enum Phase {
 
 pub type TurnId = [u8; 16];
 
+/// What a tab shows about its agent. Apart from [`Phase`], which only authorizes the queue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Signal {
+    Working,
+    Done,
+    /// A question to the owner: only its answer clears it, other tools may finish meanwhile.
+    Question,
+    /// A permission or an error: the next tool that finishes clears it.
+    Blocked,
+    /// Interrupted or closed: nothing to show.
+    Quiet,
+}
+
+impl Signal {
+    fn event(previous: Option<Self>, event: &str) -> Option<Self> {
+        use Signal::*;
+        Some(match (event, previous?) {
+            ("Stop", _) => Done,
+            ("Interrupt" | "SessionEnd", _) => Quiet,
+            ("PreToolUse", _) => Question,
+            ("answered", Quiet) => Quiet,
+            ("answered", _) => Working,
+            ("tool_done", Blocked | Done) => Working,
+            ("subagent_tool_done", Blocked) => Working,
+            // Also what ends a turn in a CLI without the `Interrupt` event.
+            ("idle_prompt", Working) => Done,
+            ("tool_done" | "subagent_tool_done" | "idle_prompt", same) => same,
+            (_, Question) => Question,
+            _ => Blocked,
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Turn {
     pub id: TurnId,
     pub phase: Phase,
     pub at: u64,
+    #[serde(default)]
+    pub signal: Option<Signal>,
 }
 
 impl Turn {
+    /// A host from before the signal existed only gives the phase.
+    pub fn signal(self) -> Signal {
+        self.signal.unwrap_or(match self.phase {
+            Phase::Busy => Signal::Working,
+            Phase::Stopping | Phase::Idle => Signal::Done,
+            Phase::InputNeeded => Signal::Blocked,
+            Phase::Uncertain => Signal::Quiet,
+        })
+    }
+
     pub(super) fn event(previous: Option<Self>, event: &str, at: u64) -> Option<Self> {
         if event == "UserPromptSubmit" {
             return Some(Self {
                 id: *Uuid::new_v4().as_bytes(),
                 phase: Phase::Busy,
                 at,
+                signal: Some(Signal::Working),
             });
         }
-        let previous = previous?;
+        let mut previous = previous?;
+        previous.signal = Signal::event(Some(previous.signal()), event);
         let phase = match event {
             "Stop" if previous.phase == Phase::Busy => Phase::Stopping,
             "idle_prompt" if previous.phase == Phase::Stopping => Phase::Idle,
-            "idle_prompt" => return Some(previous),
+            "idle_prompt" | "answered" | "tool_done" | "subagent_tool_done" => return Some(previous),
             "PermissionRequest"
             | "PreToolUse"
             | "permission_prompt"

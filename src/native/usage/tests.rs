@@ -239,3 +239,25 @@ fn codex_account_limits_come_from_the_newest_rollout_without_a_console_session()
     assert_eq!(usage.plans().codex.five_hours.unwrap().used, 12.5);
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn a_rollout_says_when_its_turn_starts_and_ends() {
+    let root = std::env::temp_dir().join(format!("signal-{}", Uuid::new_v4().simple()));
+    store::private_dir(&root).unwrap();
+    let path = root.join("fixture.jsonl");
+    let mut writer = File::create(&path).unwrap();
+    let id = Uuid::new_v4();
+    writeln!(writer, "{}", json!({"type":"session_meta","payload":{"id":id.to_string()}})).unwrap();
+    let mut rollout = Rollout::default();
+    let mut after = |event: &str| {
+        writeln!(writer, "{}", json!({"type":"event_msg","payload":{"type":event}})).unwrap();
+        rollout.read(File::open(&path).unwrap(), id).unwrap();
+        rollout.signal
+    };
+    assert_eq!(after("token_count"), None);
+    assert_eq!(after("task_started"), Some(Signal::Working));
+    assert_eq!(after("item_completed"), Some(Signal::Working));
+    assert_eq!(after("task_complete"), Some(Signal::Done));
+    assert_eq!(after("turn_aborted"), Some(Signal::Quiet));
+    fs::remove_dir_all(root).unwrap();
+}

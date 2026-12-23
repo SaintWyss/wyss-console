@@ -157,6 +157,20 @@ pub struct Launch {
     pub kind: Kind,
 }
 
+pub const UPDATE_TEMPLATE: &str = "system-update";
+
+/// Where a launch goes in the lists: the system update, then what works on the whole computer,
+/// then the projects (folders with a repository, or missing here: one not cloned yet).
+pub fn rank(update: bool, directory: &Path) -> u8 {
+    if update {
+        0
+    } else if directory.is_dir() && !directory.join(".git").exists() {
+        1
+    } else {
+        2
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Refused {
     pub id: String,
@@ -581,7 +595,10 @@ fn list_inner(places: &Places, allow_missing_directory: bool) -> Result<List, St
             Err(error) => refused.push(Refused { id, error }),
         }
     }
-    launches.sort_by_key(|launch| launch.name.to_lowercase());
+    launches.sort_by_cached_key(|launch| {
+        let update = matches!(&launch.kind, Kind::Commands { template: Some(t), .. } if t == UPDATE_TEMPLATE);
+        (rank(update, Path::new(&launch.directory)), launch.name.to_lowercase())
+    });
     Ok(List {
         folder: display(&places.folder, &places.home),
         launches,

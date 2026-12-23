@@ -447,6 +447,9 @@ pub struct ActivitySession {
     pub terminal_id: Option<String>,
     pub context: Option<f64>,
     pub turn: Option<prompt_queue::Turn>,
+    /// Codex's; Claude Code's travels in `turn`.
+    #[serde(default)]
+    pub signal: Option<prompt_queue::Signal>,
     pub input_revision: Option<u64>,
     pub queue_revision: Option<u64>,
     pub queued: usize,
@@ -2159,6 +2162,7 @@ impl NativeService {
                 .then(|| claude_activity::turn(&dir)).flatten();
             let queue = prompts.summary(&id);
             views.push(ActivitySession {
+                signal: session.terminal_id.as_ref().and_then(|_| readings.codex_signal(&id)),
                 context: readings.context(&id), id, agent, name,
                 started_at: session.session.started_at,
                 terminal_id: session.terminal_id, turn, input_revision: None,

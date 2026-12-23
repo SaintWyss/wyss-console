@@ -1,5 +1,5 @@
 //! Read-only provider readings. Only numerical usage is kept in the subscription cache.
-use super::{catalogue::AgentId, store};
+use super::{catalogue::AgentId, prompt_queue::Signal, store};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -260,6 +260,7 @@ struct Rollout {
     tail: Tail,
     thread: Option<Uuid>,
     reading: Reading,
+    signal: Option<Signal>,
 }
 
 impl Rollout {
@@ -268,6 +269,7 @@ impl Rollout {
         if self.tail.identity != Some((meta.dev(), meta.ino())) || self.tail.offset > meta.len() {
             self.thread = None;
             self.reading = Reading::default();
+            self.signal = None;
         }
         self.tail.read(&mut file, |line| {
             // Skip prompt and output fields during deserialization. Only usage fields and
@@ -282,9 +284,14 @@ impl Rollout {
                         .and_then(|header| header.payload.id.parse().ok());
                 }
                 "event_msg" if self.thread == Some(expected) => {
-                    if let Ok(data) = serde_json::from_slice::<CountEnvelope>(line)
-                        && let Some(reading) = codex_reading(&data)
-                    {
+                    let Ok(data) = serde_json::from_slice::<CountEnvelope>(line) else { return };
+                    match data.payload.kind.as_str() {
+                        "task_started" => self.signal = Some(Signal::Working),
+                        "task_complete" => self.signal = Some(Signal::Done),
+                        "turn_aborted" => self.signal = Some(Signal::Quiet),
+                        _ => {}
+                    }
+                    if let Some(reading) = codex_reading(&data) {
                         self.reading.context = reading.context;
                         self.reading.plan.merge(reading.plan);
                     }
@@ -476,6 +483,11 @@ impl Usage {
         if let Some(plan) = newest_rollout(&home.join("sessions")).and_then(|f| last_codex_plan(&f)) {
             self.plans.codex.merge(plan);
         }
+    }
+
+    /// Codex keeps no durable record of an approval request, so it never says it is blocked.
+    pub(super) fn codex_signal(&self, id: &str) -> Option<Signal> {
+        self.rollouts.get(id).and_then(|rollout| rollout.signal)
     }
 
     pub(super) fn context(&self, id: &str) -> Option<f64> {

@@ -79,6 +79,15 @@ una terminal sin agente, toma la última de cada proveedor. Los nombres salen de
   valida de nuevo sesión, turno, revisión de entrada y el modo de pegado en el parser de terminal.
   Escribe por el PTY un frame de pegado sin secuencias de control internas y un único Enter.
   [Eventos de Claude Code](https://code.claude.com/docs/en/hooks#notification).
+- La pestaña de un agente empieza con un signo que la UI consulta cada 2 s: un giro mientras trabaja, `!` verde
+  cuando terminó de responder y `!` ámbar cuando espera algo del dueño (pregunta, permiso o error). Va aparte
+  de la fase que autoriza la cola (`prompt_queue::Signal`). En Claude, `PostToolUse` y `PostToolBatch` avisan que la pregunta o el
+  permiso se resolvió e `Interrupt` (desde 2.1.335) que se cortó el turno, y ahí no queda signo. En Codex sale de
+  `task_started`, `task_complete` y `turn_aborted` del rollout, que no registra los pedidos de aprobación: Codex
+  nunca muestra el ámbar. En una pestaña dividida gana el panel que espera, después el que trabaja. Una terminal
+  sin agente no lleva signo.
+- Launch y Workspace listan primero la actualización del sistema, después los lanzamientos cuya carpeta no es un
+  repositorio y al final los proyectos (carpetas con `.git` o que no están en esta PC), por nombre dentro de cada grupo.
 - En Codex se pueden editar y guardar las colas. El rollout registra `task_complete` del motor,
   pero las solicitudes de aprobación y de entrada no son eventos durables. El fin de turno no
   acredita que la interfaz esté lista para recibir un pegado. El envío automático queda pausado.

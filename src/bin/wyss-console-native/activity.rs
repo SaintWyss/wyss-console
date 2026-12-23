@@ -7,6 +7,7 @@ use gtk::prelude::*;
 use serde_json::json;
 use wyss_console::native::{
     catalogue::AgentId,
+    prompt_queue::Signal,
     service::{ActivitySession, ActivityView},
     store,
     usage::{self, Level, Plan},
@@ -175,6 +176,65 @@ fn percent(value: f64) -> String {
     format!("{}%", value.floor())
 }
 
+/// The mark at the start of an agent's tab: a spinner while it works, a green `!` when it answered
+/// and an amber one when it waits for the owner.
+pub struct Sign {
+    pub root: gtk::Box,
+    spinner: gtk::Spinner,
+    mark: gtk::Label,
+}
+
+impl Sign {
+    pub fn new() -> Self {
+        let root = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        root.add_css_class("tab-sign");
+        root.set_valign(gtk::Align::Center);
+        root.set_visible(false);
+        let spinner = gtk::Spinner::new();
+        let mark = gtk::Label::new(Some("!"));
+        root.append(&spinner);
+        root.append(&mark);
+        Self { root, spinner, mark }
+    }
+
+    pub fn paint(&self, signal: Signal) {
+        let working = signal == Signal::Working;
+        let waiting = matches!(signal, Signal::Question | Signal::Blocked);
+        self.root.set_visible(signal != Signal::Quiet);
+        self.spinner.set_visible(working);
+        self.spinner.set_spinning(working);
+        self.mark.set_visible(waiting || signal == Signal::Done);
+        if waiting {
+            self.mark.add_css_class("waiting");
+        } else {
+            self.mark.remove_css_class("waiting");
+        }
+        let text = match signal {
+            Signal::Working => Some(tr("Working")),
+            Signal::Done => Some(tr("Finished answering")),
+            Signal::Question | Signal::Blocked => Some(tr("Needs your attention")),
+            Signal::Quiet => None,
+        };
+        self.root.set_tooltip_text(text.as_deref());
+    }
+}
+
+/// What a tab with these sessions shows: the one that waits for the owner first, then the one working.
+pub fn signal(activity: &ActivityView, sessions: &[String]) -> Signal {
+    activity
+        .sessions
+        .iter()
+        .filter(|s| sessions.contains(&s.id))
+        .filter_map(|s| s.turn.map(|t| t.signal()).or(s.signal))
+        .min_by_key(|signal| match signal {
+            Signal::Question | Signal::Blocked => 0,
+            Signal::Working => 1,
+            Signal::Done => 2,
+            Signal::Quiet => 3,
+        })
+        .unwrap_or(Signal::Quiet)
+}
+
 pub fn snapshot(host: Option<&Host>) -> (ActivityView, bool) {
     if let Some(activity) = host
         .and_then(|host| host.call("native_activity", json!({})).ok())
@@ -193,6 +253,29 @@ pub fn snapshot(host: Option<&Host>) -> (ActivityView, bool) {
         },
         false,
     )
+}
+
+#[cfg(test)]
+mod signal_tests {
+    use super::*;
+
+    #[test]
+    fn a_split_tab_shows_the_agent_that_waits_then_the_one_working() {
+        let mut view = ActivityView::default();
+        let mut shown = |signal: Signal| {
+            let id = view.sessions.len().to_string();
+            view.sessions.push(serde_json::from_value(json!({
+                "id": id, "agent": "codex", "name": "", "started_at": 0, "queued": 0, "signal": signal,
+            })).unwrap());
+            let ids: Vec<_> = view.sessions.iter().map(|s| s.id.clone()).collect();
+            super::signal(&view, &ids)
+        };
+        assert_eq!(shown(Signal::Quiet), Signal::Quiet);
+        assert_eq!(shown(Signal::Done), Signal::Done);
+        assert_eq!(shown(Signal::Working), Signal::Working);
+        assert_eq!(shown(Signal::Question), Signal::Question);
+        assert_eq!(super::signal(&view, &["1".into()]), Signal::Done, "only this tab's sessions");
+    }
 }
 
 #[cfg(test)]

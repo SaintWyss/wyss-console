@@ -209,6 +209,22 @@ button.rail-btn:focus-visible {
   border-bottom-color: @text;
   color: @text;
 }
+.tab-sign {
+  margin-right: 6px;
+}
+.tab-sign spinner,
+.tab-sign label {
+  min-width: 16px;
+  min-height: 16px;
+}
+.tab-sign label {
+  color: @ok;
+  font-size: 15px;
+  font-weight: 700;
+}
+.tab-sign label.waiting {
+  color: @warn;
+}
 .tab-name {
   font-weight: 500;
 }

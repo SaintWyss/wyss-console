@@ -80,6 +80,8 @@ pub struct Launch {
     pub name: String,
     /// As the file writes it: `~`, `~/…` or absolute.
     pub directory: String,
+    /// The system update made from Workspace's template.
+    pub update: bool,
     pub kind: Kind,
 }
 
@@ -391,7 +393,8 @@ pub fn parse(id: &str, text: &str, system: &System) -> Result<Launch, String> {
             Kind::Session { agent, permission, before, preset }
         }
     };
-    Ok(Launch { id: id.to_owned(), name: name.trim().to_owned(), directory, kind })
+    let update = template.as_deref() == Some(wyss_console::launch::UPDATE_TEMPLATE);
+    Ok(Launch { id: id.to_owned(), name: name.trim().to_owned(), directory, update, kind })
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -424,6 +427,14 @@ pub fn read_folder(folder: &Path, system: &System) -> Listing {
     }
     out.launches.sort_by_key(|l| l.name.to_lowercase());
     out
+}
+
+/// The menu's order: `launch::rank`, by name within each group.
+pub fn order(launches: &mut [Launch], home: &str) {
+    launches.sort_by_cached_key(|l| {
+        let directory = resolve_directory(&l.directory, home).unwrap_or_default();
+        (wyss_console::launch::rank(l.update, Path::new(&directory)), l.name.to_lowercase())
+    });
 }
 
 /// One launch by its id, read again from its file.
@@ -572,6 +583,24 @@ commands = ["sudo apt update", "sudo apt full-upgrade"]
         assert_eq!(id(p("bypass")), Some("template-full-access"));
         let none = parse("x", "name = \"a\"\n[session]\nagent = \"codex\"", &System::default()).unwrap();
         assert_eq!(id(none), None, "no permission: as configured");
+    }
+
+    #[test]
+    fn the_menu_puts_the_update_first_then_the_computer_then_the_projects() {
+        let home = std::env::temp_dir().join(format!("wyss-order-{}", std::process::id()));
+        std::fs::create_dir_all(home.join("app/.git")).unwrap();
+        std::fs::create_dir_all(home.join("notes")).unwrap();
+        let launch = |name: &str, directory: &str, update| Launch {
+            id: name.to_lowercase(),
+            name: name.into(),
+            directory: directory.into(),
+            update,
+            kind: Kind::Commands { commands: vec!["true".into()] },
+        };
+        let mut all = [launch("Ausente", "~/no-clonado", false), launch("App", "~/app", false), launch("Beta", "~/notes", false), launch("alfa", "~", false), launch("Zeta", "~", true)];
+        order(&mut all, home.to_str().unwrap());
+        std::fs::remove_dir_all(&home).unwrap();
+        assert_eq!(all.map(|l| l.name), ["Zeta", "alfa", "Beta", "App", "Ausente"]);
     }
 
     #[test]

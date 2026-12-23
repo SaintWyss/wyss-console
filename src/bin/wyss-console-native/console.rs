@@ -117,6 +117,7 @@ struct Tab {
     focus: String,
     body: gtk::Box,
     head: gtk::Box,
+    sign: activity::Sign,
     ram: gtk::Label,
     count: gtk::Label,
 }
@@ -414,6 +415,7 @@ impl Ui {
             name.set_max_width_chars(TAB_NAME_CHARS as i32);
             name.set_tooltip_text(Some(&tab_name));
         }
+        let sign = activity::Sign::new();
         let ram = label("", "tab-ram");
         let count = label("", "tab-panes");
         ram.set_visible(false);
@@ -423,7 +425,7 @@ impl Ui {
         close.set_valign(gtk::Align::Center);
         close.set_tooltip_text(Some(&trf("Close {name}", &[("name", &tab_name)])));
         close.set_focusable(false);
-        for w in [name.upcast_ref::<gtk::Widget>(), count.upcast_ref(), ram.upcast_ref(), close.upcast_ref()] {
+        for w in [sign.root.upcast_ref::<gtk::Widget>(), name.upcast_ref(), count.upcast_ref(), ram.upcast_ref(), close.upcast_ref()] {
             head.append(w);
         }
         let click = gtk::GestureClick::new();
@@ -457,7 +459,7 @@ impl Ui {
         body.add_css_class("body");
         self.stack.add_named(&body, Some(&format!("t{n}")));
         self.tab_strip.append(&head);
-        self.tabs.borrow_mut().push(Tab { n, title, tree, focus, body, head, ram, count });
+        self.tabs.borrow_mut().push(Tab { n, title, tree, focus, body, head, sign, ram, count });
         let i = self.tabs.borrow().len() - 1;
         self.rebuild(i);
     }
@@ -951,7 +953,17 @@ impl Ui {
     fn paint_activity(&self) {
         let pane = self.focused();
         let tag = pane.as_ref().and_then(|p| p.native.borrow().clone());
-        self.activity_strip.paint(&self.activity.borrow(), tag.as_ref().map(|t| t.session_id.as_str()));
+        let activity = self.activity.borrow();
+        self.activity_strip.paint(&activity, tag.as_ref().map(|t| t.session_id.as_str()));
+        for t in self.tabs.borrow().iter() {
+            let agents: Vec<_> = layout::leaves(&t.tree)
+                .iter()
+                .filter_map(|k| self.pane(k))
+                .filter(|p| p.life.get() == Some(native::Lifecycle::Running))
+                .filter_map(|p| p.native.borrow().as_ref().map(|n| n.session_id.clone()))
+                .collect();
+            t.sign.paint(activity::signal(&activity, &agents));
+        }
     }
 
     fn refresh_activity(self: &Rc<Self>) {
@@ -1084,8 +1096,9 @@ impl Ui {
         // The list scrolls when the window is too low for it; the folder line stays below.
         let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let folder = launches::folder();
-        let listing = folder.as_deref().map(|f| launches::read_folder(f, &launches::System::read(std::path::Path::new("/etc/os-release")))).unwrap_or_default();
+        let mut listing = folder.as_deref().map(|f| launches::read_folder(f, &launches::System::read(std::path::Path::new("/etc/os-release")))).unwrap_or_default();
         let home = self.home.clone().unwrap_or_default();
+        launches::order(&mut listing.launches, &home);
         let shown = folder.as_deref().map(|f| launches::display(f, &home)).unwrap_or_default();
         if listing.launches.is_empty() {
             let l = label(&trf("No launches. Add a file in {folder}.", &[("folder", &shown)]), "launch-empty");

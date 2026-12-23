@@ -167,6 +167,10 @@ fn compose(mut overlay: Value, status: Option<Value>, events: &str) -> Option<Va
         ("Stop", ""),
         ("StopFailure", ""),
         ("SessionEnd", ""),
+        ("Interrupt", ""),
+        ("PostToolUse", ""),
+        ("PostToolUseFailure", ""),
+        ("PostToolBatch", ""),
         ("PermissionRequest", ""),
         ("PreToolUse", "AskUserQuestion|ExitPlanMode"),
         ("Elicitation", ""),
@@ -263,6 +267,8 @@ struct HookInput {
     notification_type: Option<String>,
     tool_name: Option<String>,
     source: Option<String>,
+    /// Set when the hook fired inside a subagent.
+    agent_id: Option<String>,
 }
 
 /// The conversation the terminal just moved to.
@@ -291,6 +297,7 @@ fn hook(raw: &[u8], id: Uuid) -> Option<String> {
         | "Stop"
         | "StopFailure"
         | "SessionEnd"
+        | "Interrupt"
         | "PermissionRequest"
         | "Elicitation"
         | "idle_prompt"
@@ -298,6 +305,16 @@ fn hook(raw: &[u8], id: Uuid) -> Option<String> {
         | "elicitation_dialog"
         | "elicitation_url_dialog"
         | "agent_needs_input" => Some(event.to_owned()),
+        // A rejected question or plan has no event of its own, only the end of its batch.
+        "PostToolBatch" => data.agent_id.is_none().then(|| "answered".to_owned()),
+        "PostToolUse" | "PostToolUseFailure" => Some(
+            match data.tool_name.as_deref() {
+                Some("AskUserQuestion" | "ExitPlanMode") => "answered",
+                _ if data.agent_id.is_some() => "subagent_tool_done",
+                _ => "tool_done",
+            }
+            .to_owned(),
+        ),
         "PreToolUse"
             if matches!(
                 data.tool_name.as_deref(),
@@ -336,7 +353,11 @@ fn write_turn(dir: &Path, event: &str) -> Option<()> {
     } else {
         event
     };
-    let state = Turn::event(turn(dir), event, store::now())?;
+    let previous = turn(dir);
+    let state = Turn::event(previous, event, store::now())?;
+    if previous == Some(state) {
+        return Some(());
+    }
     store::write_atomic(&dir.join("turn.json"), &serde_json::to_vec(&state).ok()?).ok()
 }
 
@@ -495,6 +516,24 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn a_finished_tool_says_whose_it_was() {
+        let id = Uuid::new_v4();
+        let done = |tool: &str, agent: Option<&str>| {
+            let raw = json!({"session_id":id.to_string(),"hook_event_name":"PostToolUse","tool_name":tool,"agent_id":agent});
+            hook(raw.to_string().as_bytes(), id)
+        };
+        assert_eq!(done("AskUserQuestion", None).as_deref(), Some("answered"));
+        assert_eq!(done("Bash", None).as_deref(), Some("tool_done"));
+        assert_eq!(done("Bash", Some("a1")).as_deref(), Some("subagent_tool_done"));
+        let batch = |agent: Option<&str>| {
+            let raw = json!({"session_id":id.to_string(),"hook_event_name":"PostToolBatch","agent_id":agent});
+            hook(raw.to_string().as_bytes(), id)
+        };
+        assert_eq!(batch(None).as_deref(), Some("answered"), "a rejected question ends with its batch");
+        assert_eq!(batch(Some("a1")), None);
     }
 
     #[test]
