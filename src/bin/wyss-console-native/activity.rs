@@ -209,14 +209,36 @@ impl Sign {
         } else {
             self.mark.remove_css_class("waiting");
         }
-        let text = match signal {
-            Signal::Working => Some(tr("Working")),
-            Signal::Done => Some(tr("Finished answering")),
-            Signal::Question | Signal::Blocked => Some(tr("Needs your attention")),
-            Signal::Quiet => None,
-        };
-        self.root.set_tooltip_text(text.as_deref());
+        self.root.set_tooltip_text(text(signal).as_deref());
     }
+}
+
+/// A signal in words, for the tooltip and the notification.
+pub fn text(signal: Signal) -> Option<String> {
+    match signal {
+        Signal::Working => Some(tr("Working")),
+        Signal::Done => Some(tr("Finished answering")),
+        Signal::Question | Signal::Blocked => Some(tr("Needs your attention")),
+        Signal::Quiet => None,
+    }
+}
+
+/// What just happened to a session that its owner wants to know: it answered, or it waits for them.
+/// The first reading of a session is not news.
+pub fn news(old: &ActivityView, new: &ActivityView, session: &str) -> Option<Signal> {
+    old.sessions.iter().find(|s| s.id == session)?;
+    let read = |view| signal(view, &[session.to_owned()]);
+    let waits = |signal| matches!(signal, Signal::Question | Signal::Blocked);
+    let (before, now) = (read(old), read(new));
+    (now != before && (now == Signal::Done || (waits(now) && !waits(before)))).then_some(now)
+}
+
+/// The tab to go to from `active`: the next one that waits, else the next one that answered.
+pub fn next_attention(signals: &[Signal], active: usize) -> Option<usize> {
+    let after = |wanted: &[Signal]| {
+        (1..signals.len()).map(|step| (active + step) % signals.len()).find(|&i| wanted.contains(&signals[i]))
+    };
+    after(&[Signal::Question, Signal::Blocked]).or_else(|| after(&[Signal::Done]))
 }
 
 /// What a tab with these sessions shows: the one that waits for the owner first, then the one working.
@@ -275,6 +297,44 @@ mod signal_tests {
         assert_eq!(shown(Signal::Working), Signal::Working);
         assert_eq!(shown(Signal::Question), Signal::Question);
         assert_eq!(super::signal(&view, &["1".into()]), Signal::Done, "only this tab's sessions");
+    }
+}
+
+#[cfg(test)]
+mod attention_tests {
+    use super::*;
+    use Signal::*;
+
+    fn view(signal: Option<Signal>) -> ActivityView {
+        let mut view = ActivityView::default();
+        view.sessions.push(serde_json::from_value(json!({
+            "id": "a", "agent": "codex", "name": "", "started_at": 0, "queued": 0, "signal": signal,
+        })).unwrap());
+        view
+    }
+
+    #[test]
+    fn only_a_change_that_concerns_the_owner_is_news() {
+        let news = |old, new| super::news(&view(old), &view(new), "a");
+        assert_eq!(news(Some(Working), Some(Done)), Some(Done));
+        assert_eq!(news(Some(Working), Some(Question)), Some(Question));
+        assert_eq!(news(None, Some(Done)), Some(Done), "a whole turn between two readings");
+        assert_eq!(news(Some(Done), Some(Done)), None);
+        assert_eq!(news(Some(Question), Some(Blocked)), None);
+        assert_eq!(news(Some(Done), Some(Working)), None);
+        assert_eq!(news(Some(Working), Some(Quiet)), None);
+        assert_eq!(super::news(&ActivityView::default(), &view(Some(Done)), "a"), None, "first reading");
+    }
+
+    #[test]
+    fn the_next_tab_is_one_that_waits_and_then_one_that_answered() {
+        let tabs = [Done, Question, Working, Done, Blocked];
+        assert_eq!(next_attention(&tabs, 0), Some(1));
+        assert_eq!(next_attention(&tabs, 1), Some(4));
+        assert_eq!(next_attention(&tabs, 4), Some(1));
+        assert_eq!(next_attention(&[Done, Quiet, Done], 0), Some(2));
+        assert_eq!(next_attention(&[Done], 0), None);
+        assert_eq!(next_attention(&[], 0), None);
     }
 }
 

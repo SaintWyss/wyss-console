@@ -24,6 +24,8 @@ pub enum Action {
     Project,
     Focus(Focus),
     Tab(i32),
+    /// Go to the next tab whose agent waits for the owner or has answered.
+    Attention,
     /// Go to the n-th tab (1 to 9).
     Jump(usize),
 }
@@ -39,6 +41,7 @@ pub fn action(code: u32, ctrl: bool, shift: bool, alt: bool, meta: bool) -> Opti
         25 => Action::ClosePane,                   // W
         33 => Action::Project,                     // P
         41 => Action::Search,                      // F
+        38 => Action::Attention,                   // A
         113 => Action::Focus(Focus::Way(Way::Left)),
         114 => Action::Focus(Focus::Way(Way::Right)),
         111 => Action::Focus(Focus::Way(Way::Up)),
@@ -58,7 +61,7 @@ pub fn from_gtk(code: u32, mods: gtk::gdk::ModifierType) -> Option<Action> {
 }
 
 /// What each chord does, for the legend and the tooltips.
-pub const LEGEND: [(&str, &str); 13] = [
+pub const LEGEND: [(&str, &str); 14] = [
     ("Ctrl+Shift+T", t!("New terminal in a new tab")),
     ("Ctrl+Shift+D", t!("Split the pane side by side")),
     ("Ctrl+Shift+E", t!("Split the pane, one above the other")),
@@ -68,6 +71,7 @@ pub const LEGEND: [(&str, &str); 13] = [
     ("Ctrl+Shift+Arrows", t!("Move to the pane in that direction")),
     ("Ctrl+Shift+. and ,", t!("Next and previous pane")),
     ("Ctrl+Shift+PageDown, PageUp", t!("Next and previous tab")),
+    ("Ctrl+Shift+A", t!("Go to the next agent that needs you or finished")),
     ("Ctrl+Shift+1 to 9", t!("Go to that tab")),
     ("Ctrl+C", t!("Copy the selection (never interrupts)")),
     ("Ctrl+Shift+C", t!("Interrupt the program (Ctrl+C in a normal terminal)")),
@@ -90,6 +94,7 @@ mod tests {
         assert_eq!(chord(25), Some(Action::ClosePane));
         assert_eq!(chord(33), Some(Action::Project));
         assert_eq!(chord(41), Some(Action::Search), "Ctrl+Shift+F");
+        assert_eq!(chord(38), Some(Action::Attention));
         assert_eq!(chord(113), Some(Action::Focus(Focus::Way(Way::Left))));
         assert_eq!(chord(114), Some(Action::Focus(Focus::Way(Way::Right))));
         assert_eq!(chord(111), Some(Action::Focus(Focus::Way(Way::Up))));

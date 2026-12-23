@@ -32,6 +32,7 @@
 .arsenal .arsenal-row:hover { background: alpha(@text, 0.05); }
 .arsenal .arsenal-row.current { background: alpha(@accent, 0.10); border-color: alpha(@accent, 0.32); }
 .arsenal .row-name { font-weight: 600; font-size: 1.02em; }
+.arsenal .row-used { color: @muted; font-size: 0.86em; }
 .arsenal .row-line { color: @muted; font-size: 0.92em; }
 .arsenal .detail { padding: 8px 8px 40px 0; }
 .arsenal .detail-name { font-size: 2.2em; font-weight: 700; letter-spacing: -0.015em; }
@@ -40,6 +41,8 @@
 .arsenal .detail-head { color: @text; font-weight: 600; font-size: 1.2em; margin-top: 28px; }
 .arsenal .chip { border: 1px solid alpha(@text, 0.16); border-radius: 999px; color: @muted; font-size: 0.9em; padding: 3px 12px; }
 .arsenal .chip:first-child { background: alpha(@accent, 0.12); border-color: alpha(@accent, 0.38); color: @accent; }
+.arsenal dropdown.group-choice > button { min-height: 28px; padding: 0 12px; border-radius: 999px; }
+.arsenal dropdown.group-choice:focus-visible > button { outline: 2px solid @accent; outline-offset: -2px; }
 .arsenal .detail-empty { color: @muted; font-size: 1.15em; }
 .arsenal .detail expander-widget > box > title { color: @muted; margin-top: 18px; }
 .arsenal .sheet-table { margin-top: 6px; background: alpha(@text, 0.045); border: 1px solid alpha(@text, 0.1); border-radius: 12px; }

@@ -25,4 +25,20 @@ terminal; arsenal
 [[ $(loads) == 2 && $(draws) == 1 ]] || fail "sin cambios no se redibuja: loads=$(loads) draws=$(draws)"
 terminal; skill dos; arsenal
 [[ $(loads) == 3 && $(draws) == 2 ]] || fail "una skill nueva se ve: loads=$(loads) draws=$(draws)"
+# Último uso y mover de grupo: «Unsorted», la primera skill y su lista de grupos.
+S=$(realpath -m -- "${3:-$fixture/capturas}"); mkdir -p "$S"
+printf '{"skillUsage":{"una":{"usageCount":1,"lastUsedAt":%s000}}}' "$(date -d '3 days ago' +%s)" >"$HOME/.claude.json"
+terminal; arsenal
+go 150 178
+timeout 5 import -window root "$S/arsenal-lista.png"
+go 150 262                        # «una», la segunda fila
+timeout 5 import -window root "$S/arsenal-ficha.png"
+order="$XDG_DATA_HOME/wyss-console/arsenal/arsenal-order.json"
+[[ ! -e $order ]] || fail "control: ya había un orden guardado"
+go 900 600                        # fuera de la lista lateral: se pliega
+go 200 186                        # la lista de grupos
+timeout 5 import -window root "$S/arsenal-grupos.png"
+timeout 3 xdotool key Down; timeout 3 xdotool key Return; sleep 3
+timeout 5 import -window root "$S/arsenal-movida.png"
+grep -q '"skill/una":{"theme":"ideas"' "$order" || fail "la skill no cambió de grupo (ver $S/arsenal-grupos.png)"
 echo PASS

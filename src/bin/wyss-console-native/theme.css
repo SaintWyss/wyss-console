@@ -205,6 +205,9 @@ button.rail-btn:focus-visible {
   border-bottom: 2px solid transparent;
   color: @muted;
 }
+.tab.dragging {
+  background: @surface_hover;
+}
 .tab.active {
   border-bottom-color: @text;
   color: @text;
@@ -479,6 +482,10 @@ button.launch-btn:focus-visible {
   min-width: 320px;
   padding: 6px 0 0 0;
   margin: 38px 10px 10px 0;
+}
+.launch-panel .launch-search {
+  margin: 4px 10px 8px 10px;
+  min-height: 32px;
 }
 button.launch-item {
   padding: 7px 16px;

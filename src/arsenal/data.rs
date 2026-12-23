@@ -21,6 +21,8 @@ pub struct Item {
     pub off: BTreeSet<String>,
     pub package: Option<String>,
     pub uses: Vec<String>,
+    /// The names under which Claude Code records its use; none for what only Codex has.
+    pub recorded: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -51,6 +53,15 @@ fn package_for(
     }
     let prefix = entry.name.split_once('-')?.0.to_owned();
     (own_counts.get(&prefix).copied().unwrap_or_default() >= 3).then_some(prefix)
+}
+
+/// Claude Code writes the skills of a plugin as `plugin:skill`, and the account's with its own prefix.
+fn recorded_name(entry: &GuideEntry, sets: &[GuideSet]) -> String {
+    match sets.iter().find(|set| set.key == entry.set) {
+        Some(set) if set.kind == "plugin" => format!("{}:{}", set.name, entry.name),
+        Some(set) if set.kind == "account" => format!("{}{}", crate::native::launch_home::ACCOUNT_PREFIX, entry.name),
+        _ => entry.name.clone(),
+    }
 }
 
 fn source_origin(source: crate::agentconfig::SourceKey) -> &'static str {
@@ -115,8 +126,12 @@ pub fn build(
             off: BTreeSet::new(),
             package: package_for(entry, sets, &own_counts),
             uses: Vec::new(),
+            recorded: BTreeSet::new(),
         });
         item.tools.insert(entry.tool.to_owned());
+        if entry.kind == "skill" && entry.tool == "claude_code" {
+            item.recorded.insert(recorded_name(entry, sets));
+        }
         if off
             .get(entry.tool)
             .is_some_and(|names| names.contains(&entry.name))
@@ -173,6 +188,7 @@ pub fn build(
             off: BTreeSet::new(),
             package: None,
             uses: Vec::new(),
+            recorded: BTreeSet::new(),
         });
         item.tools.insert(tool);
         item.origins.insert(source_origin(raw.source).to_owned());
@@ -319,6 +335,23 @@ mod tests {
             },
             "en",
         )
+    }
+    #[test]
+    fn each_skill_knows_the_names_its_use_is_recorded_under() {
+        let set = |key: &str, kind: &'static str, name: &str| GuideSet {
+            key: key.into(), tool: "claude_code", kind, name: name.into(), version: String::new(), description: String::new(),
+        };
+        let mut codex = entry("only-codex", "mine", None);
+        codex.tool = "codex";
+        let arsenal = fixture(
+            vec![entry("loose", "mine", None), entry("setup", "p", None), entry("pdf", "acc", None), entry("pdf", "mine", None), codex],
+            vec![set("p", "plugin", "tool"), set("acc", "account", "Claude account")],
+        );
+        let names = |name: &str| arsenal.items.iter().find(|item| item.name == name).unwrap().recorded.iter().map(String::as_str).collect::<Vec<_>>();
+        assert_eq!(names("loose"), ["loose"]);
+        assert_eq!(names("setup"), ["tool:setup"]);
+        assert_eq!(names("pdf"), ["anthropic-skills:pdf", "pdf"]);
+        assert!(names("only-codex").is_empty());
     }
     #[test]
     fn packages_use_set_names_count_agent_families_and_argument_hints() {

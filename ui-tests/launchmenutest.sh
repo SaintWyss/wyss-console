@@ -20,4 +20,16 @@ timeout 5 import -window root "$S/launchmenu-permiso.png"
 timeout 3 xdotool key Tab; timeout 3 xdotool key Return                # Approve and run
 for ((i = 0; i < 50; i++)); do [[ -e "$fixture/abierto-39" ]] && break; sleep 0.1; done
 [[ -e "$fixture/abierto-39" ]] || fail "no se pudo abrir el último lanzamiento (ver $S/launchmenu-abajo.png)"
-echo "OK menú Launch: la rueda llega al último lanzamiento y abre"
+# El buscador: con el menú recién abierto se escribe y Enter abre el primero que queda.
+timeout 3 xdotool mousemove --window "$W" 1066 24 click 1; sleep 1
+open=$(terminals | wc -l)
+timeout 3 xdotool key Return; sleep 1
+[[ $(terminals | wc -l) == "$open" ]] || fail "Enter sin escribir nada abrió un lanzamiento"
+timeout 5 import -window root "$S/launchmenu-vacio.png"
+timeout 5 xdotool type --delay 40 "a 27"; sleep 0.5
+timeout 5 import -window root "$S/launchmenu-buscar.png"
+timeout 3 xdotool key Return; sleep 1.5
+timeout 3 xdotool key Tab; timeout 3 xdotool key Return                # Approve and run
+for ((i = 0; i < 50; i++)); do [[ -e "$fixture/abierto-27" ]] && break; sleep 0.1; done
+[[ -e "$fixture/abierto-27" ]] || fail "el buscador no abrió el lanzamiento (ver $S/launchmenu-buscar.png)"
+echo "OK menú Launch: la rueda llega al último lanzamiento y abre, y el buscador también"

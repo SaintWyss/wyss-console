@@ -10,6 +10,7 @@ use gtk::prelude::*;
 use gtk::{gdk, glib};
 
 use crate::activity;
+use wyss_console::native::prompt_queue::Signal;
 use crate::host::{self, Host};
 use crate::i18n::{tr, trf};
 use crate::icons::{self, Icon};
@@ -669,6 +670,7 @@ impl Ui {
             });
         }
         self.update_status();
+        self.withdraw_seen();
         self.focus_pane(&focus);
         self.save_soon();
     }
@@ -689,6 +691,83 @@ impl Ui {
         if i == self.active.get() {
             self.update_status();
         }
+    }
+
+    /// Where each tab starts and how wide it is, in the strip.
+    fn tab_spans(&self) -> Vec<(f64, f64)> {
+        let tabs = self.tabs.borrow();
+        tabs.iter().map(|t| t.head.compute_bounds(&self.tab_strip).map_or((0.0, 0.0), |b| (b.x() as f64, b.width() as f64))).collect()
+    }
+
+    /// Puts a tab in another place; the active one stays active.
+    fn move_tab(self: &Rc<Self>, from: usize, to: usize) {
+        {
+            let mut tabs = self.tabs.borrow_mut();
+            if from == to || from >= tabs.len() || to >= tabs.len() {
+                return;
+            }
+            let active = tabs[self.active.get()].n;
+            let tab = tabs.remove(from);
+            tabs.insert(to, tab);
+            let before = to.checked_sub(1).map(|i| tabs[i].head.clone());
+            self.tab_strip.reorder_child_after(&tabs[to].head, before.as_ref());
+            self.active.set(tabs.iter().position(|t| t.n == active).unwrap_or(0));
+        }
+        self.save_soon();
+    }
+
+    /// Tabs are ordered by dragging them along the strip; they trade places while the drag goes on.
+    fn drag_tabs(self: &Rc<Self>) {
+        let drag = gtk::GestureDrag::new();
+        // The number of the tab held, which its position is not: that changes on the way.
+        let held: Rc<Cell<Option<u64>>> = Rc::default();
+        {
+            let (weak, held) = (Rc::downgrade(self), held.clone());
+            drag.connect_drag_begin(move |_, x, _| {
+                let Some(ui) = weak.upgrade() else { return };
+                let at = ui.tab_spans().iter().position(|(start, width)| (*start..start + width).contains(&x));
+                held.set(at.map(|i| ui.tabs.borrow()[i].n));
+            });
+        }
+        {
+            let (weak, held) = (Rc::downgrade(self), held.clone());
+            drag.connect_drag_update(move |g, dx, _| {
+                let (Some(ui), Some(n), Some((x, _))) = (weak.upgrade(), held.get(), g.start_point()) else { return };
+                let Some(from) = ui.tabs.borrow().iter().position(|t| t.n == n) else { return };
+                let head = ui.tabs.borrow()[from].head.clone();
+                if !head.has_css_class("dragging") {
+                    if dx.abs() < 8.0 {
+                        return;
+                    }
+                    // From here it is not a click, nor a drag of the window.
+                    g.set_state(gtk::EventSequenceState::Claimed);
+                    head.add_css_class("dragging");
+                }
+                ui.move_tab(from, layout::dragged_to(&ui.tab_spans(), from, x + dx));
+                // With more tabs than fit, the strip follows the pointer past either edge.
+                let adj = ui.tab_scroll.hadjustment();
+                let (at, page) = (x + dx, adj.page_size());
+                if at < adj.value() + 24.0 {
+                    adj.set_value(at - 24.0);
+                } else if at > adj.value() + page - 24.0 {
+                    adj.set_value(at + 24.0 - page);
+                }
+            });
+        }
+        {
+            let weak = Rc::downgrade(self);
+            let done = move || {
+                if let Some(ui) = weak.upgrade().filter(|_| held.take().is_some()) {
+                    for t in ui.tabs.borrow().iter() {
+                        t.head.remove_css_class("dragging");
+                    }
+                }
+            };
+            let ended = done.clone();
+            drag.connect_drag_end(move |_, _, _| ended());
+            drag.connect_cancel(move |_, _| done());
+        }
+        self.tab_strip.add_controller(drag);
     }
 
     fn close_tab(self: &Rc<Self>, i: usize) {
@@ -843,6 +922,12 @@ impl Ui {
                     self.select((i as i32 + step).rem_euclid(n) as usize);
                 }
             }
+            Action::Attention => {
+                let signals: Vec<_> = (0..self.tabs.borrow().len()).map(|i| self.tab_signal(i)).collect();
+                if let Some(i) = activity::next_attention(&signals, self.active.get()) {
+                    self.select_attention(i);
+                }
+            }
             Action::Jump(n) => {
                 if n >= 1 && n <= self.tabs.borrow().len() {
                     self.select(n - 1);
@@ -955,19 +1040,88 @@ impl Ui {
         let tag = pane.as_ref().and_then(|p| p.native.borrow().clone());
         let activity = self.activity.borrow();
         self.activity_strip.paint(&activity, tag.as_ref().map(|t| t.session_id.as_str()));
-        for t in self.tabs.borrow().iter() {
-            let agents: Vec<_> = layout::leaves(&t.tree)
-                .iter()
-                .filter_map(|k| self.pane(k))
-                .filter(|p| p.life.get() == Some(native::Lifecycle::Running))
-                .filter_map(|p| p.native.borrow().as_ref().map(|n| n.session_id.clone()))
-                .collect();
-            t.sign.paint(activity::signal(&activity, &agents));
+        for (i, t) in self.tabs.borrow().iter().enumerate() {
+            t.sign.paint(self.tab_signal(i));
+        }
+    }
+
+    /// The panes of a tab with a running agent, each with its session.
+    fn tab_agents(&self, i: usize) -> Vec<(String, String)> {
+        let tabs = self.tabs.borrow();
+        let Some(t) = tabs.get(i) else { return Vec::new() };
+        layout::leaves(&t.tree)
+            .into_iter()
+            .filter_map(|k| self.pane(&k))
+            .filter(|p| p.life.get() == Some(native::Lifecycle::Running))
+            .filter_map(|p| p.native.borrow().as_ref().map(|n| (p.key.clone(), n.session_id.clone())))
+            .collect()
+    }
+
+    fn tab_signal(&self, i: usize) -> Signal {
+        let sessions: Vec<_> = self.tab_agents(i).into_iter().map(|(_, session)| session).collect();
+        activity::signal(&self.activity.borrow(), &sessions)
+    }
+
+    /// Goes to a tab, to the pane its sign is about.
+    fn select_attention(self: &Rc<Self>, i: usize) {
+        let wanted = self.tab_signal(i);
+        let pane = self.tab_agents(i).into_iter().find(|(_, session)| activity::signal(&self.activity.borrow(), std::slice::from_ref(session)) == wanted);
+        if let Some((key, _)) = pane {
+            self.tabs.borrow_mut()[i].focus = key;
+        }
+        self.select(i);
+        self.mark_focus(i);
+    }
+
+    /// Goes to the tab of a session, from its notification.
+    fn show_session(self: &Rc<Self>, session: &str) {
+        let count = self.tabs.borrow().len();
+        let found = (0..count).find_map(|i| self.tab_agents(i).into_iter().find(|(_, id)| id == session).map(|(key, _)| (i, key)));
+        if let Some((i, key)) = found {
+            self.tabs.borrow_mut()[i].focus = key;
+            self.select(i);
+            self.mark_focus(i);
+        }
+        self.win.present();
+    }
+
+    /// Whether the owner has this tab in front of them.
+    fn watching(&self, i: usize) -> bool {
+        self.win.is_active() && self.stack.is_mapped() && i == self.active.get()
+    }
+
+    /// Tells the desktop about the agents that answered or wait since the last reading, unless
+    /// their tab is the one being looked at.
+    fn notify_news(&self, old: &wyss_console::native::service::ActivityView) {
+        let Some(app) = self.win.application() else { return };
+        for i in (0..self.tabs.borrow().len()).filter(|&i| !self.watching(i)) {
+            for (_, session) in self.tab_agents(i) {
+                let Some(signal) = activity::news(old, &self.activity.borrow(), &session) else { continue };
+                let title = self.tabs.borrow().get(i).map(|t| t.title.clone().unwrap_or_else(|| format!("{} {}", tr("Terminal"), t.n))).unwrap_or_default();
+                let note = gtk::gio::Notification::new(&title);
+                note.set_body(activity::text(signal).as_deref());
+                if signal != Signal::Done {
+                    note.set_priority(gtk::gio::NotificationPriority::High);
+                }
+                note.set_default_action_and_target_value("app.show-session", Some(&session.to_variant()));
+                app.send_notification(Some(&session), &note);
+            }
+        }
+    }
+
+    /// A notification has done its job once its tab is in front.
+    fn withdraw_seen(&self) {
+        let i = self.active.get();
+        if let Some(app) = self.win.application().filter(|_| self.watching(i)) {
+            for (_, session) in self.tab_agents(i) {
+                app.withdraw_notification(&session);
+            }
         }
     }
 
     fn refresh_activity(self: &Rc<Self>) {
-        if !self.visible() || self.activity_refreshing.replace(true) {
+        // Also while minimized: that is when a notification matters.
+        if self.activity_refreshing.replace(true) {
             return;
         }
         let host = self.host.clone();
@@ -977,8 +1131,9 @@ impl Ui {
             let Some(ui) = weak.upgrade() else { return };
             ui.activity_refreshing.set(false);
             let (view, _) = result.unwrap_or_default();
-            ui.activity.replace(view);
+            let old = ui.activity.replace(view);
             ui.paint_activity();
+            ui.notify_news(&old);
         });
     }
 
@@ -1080,11 +1235,19 @@ impl Ui {
         self.fill_launches();
         self.launch_panel.set_visible(true);
         self.launch_btn.add_css_class("open");
+        // The filter is the first thing in the panel: the owner can type at once.
+        if let Some(search) = self.launch_panel.first_child() {
+            search.grab_focus();
+        }
     }
 
     fn hide_launches(&self) {
+        let focused = gtk::prelude::GtkWindowExt::focus(&self.win).is_some_and(|w| w.is_ancestor(&self.launch_panel));
         self.launch_panel.set_visible(false);
         self.launch_btn.remove_css_class("open");
+        if focused {
+            self.focus_terminal();
+        }
     }
 
     /// The menu is read from the owner's files each time it opens: name, type, Full access and the
@@ -1093,6 +1256,11 @@ impl Ui {
         while let Some(c) = self.launch_panel.first_child() {
             self.launch_panel.remove(&c);
         }
+        let search = gtk::SearchEntry::new();
+        search.set_placeholder_text(Some(&tr("Find a launch")));
+        search.update_property(&[gtk::accessible::Property::Label(&tr("Find a launch"))]);
+        search.add_css_class("launch-search");
+        let mut rows: Vec<(String, gtk::Button)> = Vec::new();
         // The list scrolls when the window is too low for it; the folder line stays below.
         let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let folder = launches::folder();
@@ -1130,7 +1298,38 @@ impl Ui {
                 }
             });
             list.append(&b);
+            rows.push((launch.name.to_lowercase(), b));
         }
+        let none = label(&tr("No matches"), "launch-empty");
+        none.set_halign(gtk::Align::Start);
+        none.set_visible(false);
+        list.append(&none);
+        search.set_visible(!rows.is_empty());
+        let rows = Rc::new(rows);
+        {
+            let rows = rows.clone();
+            // `changed`, not `search-changed`: that one waits, and Enter must open what is shown.
+            search.connect_changed(move |search| {
+                let needle = search.text().trim().to_lowercase();
+                let mut found = false;
+                for (name, row) in rows.iter() {
+                    let shown = name.contains(&needle);
+                    row.set_visible(shown);
+                    found |= shown;
+                }
+                none.set_visible(!found);
+            });
+        }
+        search.connect_activate(move |search| {
+            // The first launch is the system update: Enter alone must not start it.
+            if search.text().trim().is_empty() {
+                return;
+            }
+            if let Some((_, row)) = rows.iter().find(|(_, row)| row.get_visible()) {
+                row.emit_clicked();
+            }
+        });
+        self.launch_panel.append(&search);
         for (id, why) in &listing.refused {
             let l = label(&format!("{id}.toml: {why}"), "launch-refused");
             l.set_halign(gtk::Align::Start);
@@ -1721,6 +1920,7 @@ pub fn build(
         let banner = banner.clone();
         banner_close.connect_clicked(move |_| banner.set_visible(false));
     }
+    ui.drag_tabs();
     // A click outside the menu closes it.
     {
         let (ui, overlay_w, panel, btn) = (ui.clone(), overlay.clone(), launch_panel.clone(), launch_btn.clone());
@@ -2003,6 +2203,27 @@ pub fn build(
             ui.refresh();
             ui.refresh_activity();
             glib::ControlFlow::Continue
+        });
+    }
+
+    // A click on a notification: the console page, then the tab of that session.
+    {
+        let action = gtk::gio::SimpleAction::new("show-session", Some(glib::VariantTy::STRING));
+        let (weak, show) = (Rc::downgrade(&ui), show_screen.clone());
+        action.connect_activate(move |_, session| {
+            if let (Some(ui), Some(session)) = (weak.upgrade(), session.and_then(|s| s.str())) {
+                show("console");
+                ui.show_session(session);
+            }
+        });
+        app.add_action(&action);
+    }
+    {
+        let weak = Rc::downgrade(&ui);
+        win.connect_is_active_notify(move |_| {
+            if let Some(ui) = weak.upgrade() {
+                ui.withdraw_seen();
+            }
         });
     }
 

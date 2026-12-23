@@ -42,6 +42,7 @@ struct Shown {
     sheets: BTreeMap<String, Sheet>,
     cases: Vec<Case>,
     chosen: BTreeMap<String, Chosen>,
+    used: BTreeMap<String, u64>,
 }
 
 thread_local! {
@@ -60,6 +61,8 @@ struct Data {
     sheets: BTreeMap<String, Sheet>,
     cases: Vec<Case>,
     chosen: RefCell<BTreeMap<String, Chosen>>,
+    /// The last day each skill was used, by the name Claude Code gives it.
+    used: BTreeMap<String, u64>,
 }
 
 impl Data {
@@ -104,7 +107,9 @@ impl Data {
         let sheets = order_directory.as_deref().map(sheet::read).unwrap_or_default();
         let use_cases = order_directory.as_deref().map(cases::read).unwrap_or_default();
         let chosen = RefCell::new(order_directory.as_deref().map(cases::chosen).unwrap_or_default());
+        let used = wyss_console::native::state_paths().map(|(base, home)| arsenal::used::read(&home, &base)).unwrap_or_default();
         let data = Self {
+            used,
             sheets,
             cases: use_cases,
             chosen,
@@ -131,6 +136,7 @@ impl Data {
             sheets: self.sheets.clone(),
             cases: self.cases.clone(),
             chosen: self.chosen.borrow().clone(),
+            used: self.used.clone(),
         }
     }
 }
@@ -236,6 +242,75 @@ fn rows(data: &Data, tool: Option<&str>) -> Vec<(String, Vec<Row>)> {
     for (_, list) in &mut groups { list.sort_by_key(|row| row.name.to_lowercase()); }
     groups.sort_by_key(|(id, _)| tree::rank(id).unwrap_or(usize::MAX));
     groups
+}
+
+/// When a row was last used, in words; for a package, the latest of what is inside. `None` when
+/// no agent that keeps the record has it.
+fn last_used(data: &Data, row: &Row, today: u64) -> Option<String> {
+    let names: Vec<&String> = row.members.iter().flat_map(|&index| &data.arsenal.items[index].recorded).collect();
+    if names.is_empty() { return None; }
+    let day = names.into_iter().filter_map(|name| data.used.get(name)).max();
+    Some(match day.map(|day| today.saturating_sub(*day)) {
+        None => tr("No recorded use"),
+        Some(0) => tr("Used today"),
+        Some(days) => trf("Used {days} d ago", &[("days", &days.to_string())]),
+    })
+}
+
+fn today() -> u64 {
+    wyss_console::native::store::now() / 86_400
+}
+
+/// What moves with a row: a package goes whole, also what the agent filter hides.
+fn moved_items<'a>(items: &'a [Item], row: &Row) -> Vec<&'a Item> {
+    if row.package {
+        items.iter().filter(|item| item.package.as_deref() == Some(row.name.as_str())).collect()
+    } else {
+        row.members.iter().map(|&index| &items[index]).collect()
+    }
+}
+
+/// The group of an entry as a list to move it with. The choice is saved at once.
+fn mover(content: &gtk::Box, data: &Rc<Data>, selection: &Selection, group: &str, row: &Row) -> gtk::DropDown {
+    let groups: Vec<(&'static str, String)> = tree::TREE.iter().flat_map(|area| area.groups.iter().map(|group| (group.id, format!("{}: {}", named(area.en, area.es), named(group.en, group.es))))).collect();
+    let now = tree::rank(group);
+    // Without a group yet, the first line says so and is not a place to move to.
+    let extra = usize::from(now.is_none());
+    let unsorted = tr(t!("Unsorted"));
+    let words: Vec<&str> = std::iter::once(unsorted.as_str()).filter(|_| extra == 1).chain(groups.iter().map(|(_, name)| name.as_str())).collect();
+    let list = gtk::DropDown::from_strings(&words);
+    list.add_css_class("group-choice");
+    list.set_tooltip_text(Some(&tr("Move to another group")));
+    list.update_property(&[gtk::accessible::Property::Label(&tr("Move to another group"))]);
+    list.set_selected(now.unwrap_or(0) as u32);
+    let entries: Vec<(String, String)> = moved_items(&data.arsenal.items, row).into_iter().map(|item| (item.key.clone(), short_description(item))).collect();
+    // Workspace places a plugin by a key of its own when the file has one.
+    let plugin = row.package.then(|| (format!("plugin/{}", row.name), row.line.clone()));
+    let (content, selection, directory) = (content.downgrade(), selection.clone(), data.order_directory.clone());
+    list.connect_selected_notify(move |list| {
+        let Some(&(group, _)) = (list.selected() as usize).checked_sub(extra).and_then(|index| groups.get(index)) else { return };
+        let (Some(root), Some(directory)) = (content.upgrade().and_then(|content| content.parent()).and_downcast::<gtk::Box>(), directory.clone()) else { return };
+        list.set_sensitive(false);
+        let (mut entries, plugin, selection, root) = (entries.clone(), plugin.clone(), selection.clone(), root.downgrade());
+        glib::spawn_future_local(async move {
+            let result = gio::spawn_blocking(move || {
+                entries.extend(plugin.filter(|(key, _)| order::read_all(&directory).items.contains_key(key)));
+                let entries: Vec<(&str, &str)> = entries.iter().map(|(key, text)| (key.as_str(), text.as_str())).collect();
+                let moved = order::place(&directory, &entries, group).is_ok();
+                if moved { let _ = library::synchronize(); }
+                (Data::load(), moved)
+            }).await;
+            let (Some(root), Ok((data, moved))) = (root.upgrade(), result) else { return };
+            if moved && let Some((area, _)) = tree::find(group) {
+                selection.borrow_mut().open.extend([format!("area/{area}"), format!("group/{group}")]);
+            }
+            let screen = render_with(&root, data, selection);
+            if !moved && let Some(status) = screen.prev_sibling().and_downcast::<gtk::Box>() {
+                status.append(&label(&tr("Could not save the order."), "notice"));
+            }
+        });
+    });
+    list
 }
 
 /// A tree name in the interface language.
@@ -466,7 +541,7 @@ fn use_cases(data: &Rc<Data>, selection: &Selection) -> gtk::ScrolledWindow {
 
 /// The card of one row. Every entry follows the same order: what it is, where it runs, what it
 /// does, how it is called.
-fn detail(parent: &gtk::Box, data: &Data, theme: &str, row: &Row) {
+fn detail(parent: &gtk::Box, data: &Rc<Data>, content: &gtk::Box, selection: &Selection, group: &str, row: &Row) {
     clear(parent);
     let items = &data.arsenal.items;
     let first = &items[row.members[0]];
@@ -474,10 +549,11 @@ fn detail(parent: &gtk::Box, data: &Data, theme: &str, row: &Row) {
     // Without a summary the line would repeat the description below.
     if row.package || first.summary.is_some() || sheet_of(data, row).is_some() { parent.append(&label(&row.line, "detail-line")); }
     let chips = horizontal(6);
-    chips.append(&chip(theme));
+    chips.append(&mover(content, data, selection, group, row));
     let tools: BTreeSet<&str> = row.members.iter().flat_map(|&index| items[index].tools.iter()).map(|tool| tool_name(tool)).collect();
     chips.append(&chip(&tools.into_iter().collect::<Vec<_>>().join(", ")));
     chips.append(&chip(&tr(if row.package { t!("Package") } else { item_kind_label(&first.kind) })));
+    if let Some(used) = last_used(data, row, today()) { chips.append(&chip(&used)); }
     for tool in &first.off { chips.append(&chip(&trf("Off in {tool}", &[("tool", tool_name(tool))]))); }
     if let Some(sheet) = sheet_of(data, row) {
         parent.append(&chips);
@@ -531,6 +607,7 @@ fn fill(content: &gtk::Box, data: &Rc<Data>, selection: &Selection) {
     let current: Rc<RefCell<Option<glib::WeakRef<gtk::Button>>>> = Rc::default();
     let chosen = selection.borrow().item.clone();
     let mut found = false;
+    let today = today();
     for (area_key, area_name, inside_area) in areas(&themes) {
     let count = inside_area.iter().map(|&index| themes[index].1.len()).sum();
     let area = fold(&area_name, count, area_key, selection);
@@ -545,7 +622,16 @@ fn fill(content: &gtk::Box, data: &Rc<Data>, selection: &Selection) {
         inside.add_css_class("fold-content");
         for (row_index, row) in theme_rows.iter().enumerate() {
             let line = vertical(0);
-            line.append(&single_line(&row.name, "row-name"));
+            let head = horizontal(8);
+            let name = single_line(&row.name, "row-name");
+            name.set_hexpand(true);
+            head.append(&name);
+            if let Some(used) = last_used(data, row, today) {
+                let used = label(&used, "row-used");
+                used.set_wrap(false);
+                head.append(&used);
+            }
+            line.append(&head);
             line.append(&single_line(&row.line, "row-line"));
             let entry = gtk::Button::builder().child(&line).build();
             entry.add_css_class("arsenal-row");
@@ -554,9 +640,9 @@ fn fill(content: &gtk::Box, data: &Rc<Data>, selection: &Selection) {
                 found = true;
                 entry.add_css_class("current");
                 *current.borrow_mut() = Some(entry.downgrade());
-                detail(&card, data, &group_label(theme), row);
+                detail(&card, data, content, selection, theme, row);
             }
-            let (data, themes, selected, current, card) = (data.clone(), themes.clone(), selection.clone(), current.clone(), card.downgrade());
+            let (data, themes, selected, current, card, content) = (data.clone(), themes.clone(), selection.clone(), current.clone(), card.downgrade(), content.downgrade());
             entry.connect_clicked(move |entry| {
                 let (theme, theme_rows) = &themes[theme_index];
                 let row = &theme_rows[row_index];
@@ -564,7 +650,7 @@ fn fill(content: &gtk::Box, data: &Rc<Data>, selection: &Selection) {
                 if let Some(previous) = current.borrow().as_ref().and_then(glib::WeakRef::upgrade) { previous.remove_css_class("current"); }
                 entry.add_css_class("current");
                 *current.borrow_mut() = Some(entry.downgrade());
-                if let Some(card) = card.upgrade() { detail(&card, &data, &group_label(theme), row); }
+                if let (Some(card), Some(content)) = (card.upgrade(), content.upgrade()) { detail(&card, &data, &content, &selected, theme, row); }
             });
             inside.append(&entry);
         }
@@ -1264,11 +1350,15 @@ fn agent_filter(content: &gtk::Box, data: &Rc<Data>, selection: &Selection) -> O
 }
 
 fn render(root: &gtk::Box, data: Data) -> gtk::Box {
+    render_with(root, data, Rc::default())
+}
+
+/// Draws the page keeping what was chosen and unfolded.
+fn render_with(root: &gtk::Box, data: Data, selection: Selection) -> gtk::Box {
     let drawn = Instant::now();
     clear(root);
     SHOWN.with(|shown| *shown.borrow_mut() = Some(data.shown()));
     let data = Rc::new(data);
-    let selection: Selection = Rc::default();
     let content = horizontal(24);
     content.add_css_class("content");
     content.set_vexpand(true);
@@ -1404,6 +1494,7 @@ mod tests {
             off: BTreeSet::new(),
             package: package.map(str::to_owned),
             uses: Vec::new(),
+            recorded: if tool == "claude_code" { BTreeSet::from([name.to_owned()]) } else { BTreeSet::new() },
         }
     }
 
@@ -1425,17 +1516,23 @@ mod tests {
     fn a_package_is_one_row_in_the_theme_holding_most_of_it_and_the_tool_filters() {
         let band = |items: Vec<usize>| data::Band { task: None, items };
         let arsenal = Arsenal {
-            items: vec![item("b", None, "codex"), item("p1", Some("pack"), "claude_code"), item("p2", Some("pack"), "claude_code"), item("p3", Some("pack"), "claude_code"), item("a", None, "claude_code")],
+            items: vec![item("b", None, "codex"), item("p1", Some("pack"), "claude_code"), item("p2", Some("pack"), "claude_code"), item("p3", Some("pack"), "codex"), item("a", None, "claude_code")],
             themes: vec![
                 data::Theme { name: "git".into(), bands: vec![band(vec![0, 1, 4])] },
                 data::Theme { name: "frontend".into(), bands: vec![band(vec![2, 3])] },
             ],
         };
-        let data = Data { device: String::new(), sync_generation: 0, incoming: Vec::new(), library: None, arsenal, guide: None, order_directory: None, sheets: BTreeMap::new(), cases: Vec::new(), chosen: RefCell::default(), has_order: true };
+        let data = Data { device: String::new(), sync_generation: 0, incoming: Vec::new(), library: None, arsenal, guide: None, order_directory: None, sheets: BTreeMap::new(), cases: Vec::new(), chosen: RefCell::default(), used: BTreeMap::from([("a".into(), 7), ("p2".into(), 10)]), has_order: true };
         let names = |tool| rows(&data, tool).into_iter().map(|(theme, list)| (theme, list.into_iter().map(|row| row.name).collect::<Vec<_>>())).collect::<Vec<_>>();
         assert_eq!(names(None), [("frontend".to_owned(), vec!["pack".to_owned()]), ("git".to_owned(), vec!["a".to_owned(), "b".to_owned()])]);
         assert_eq!(rows(&data, None)[0].1[0].members, [1, 2, 3]);
-        assert_eq!(names(Some("codex")), [("git".to_owned(), vec!["b".to_owned()])]);
+        let used: Vec<_> = rows(&data, None).iter().flat_map(|(_, list)| list).map(|row| last_used(&data, row, 10)).collect();
+        assert_eq!(used, [Some(tr("Used today")), Some(trf("Used {days} d ago", &[("days", "3")])), None], "pack, a, and b that only Codex has");
+        assert_eq!(names(Some("codex")), [("frontend".to_owned(), vec!["pack".to_owned()]), ("git".to_owned(), vec!["b".to_owned()])]);
+        let filtered = rows(&data, Some("codex"));
+        assert_eq!(filtered[0].1[0].members, [3]);
+        let moved: Vec<_> = moved_items(&data.arsenal.items, &filtered[0].1[0]).into_iter().map(|item| item.name.as_str()).collect();
+        assert_eq!(moved, ["p1", "p2", "p3"], "a package moves whole, with the filter on too");
     }
 
     #[test]

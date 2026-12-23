@@ -265,6 +265,25 @@ pub fn scan_off() -> BTreeMap<String, BTreeSet<String>> {
     out
 }
 
+/// Puts entries in a group by hand. What the model wrote about each stays; [`run`] later leaves
+/// them alone, as it only places what has no group.
+pub fn place(directory: &Path, entries: &[(&str, &str)], group: &str) -> Result<(), Failure> {
+    tree::rank(group).ok_or(Failure::Output)?;
+    let mut file = read_all(directory);
+    for (key, description) in entries {
+        let summary = match file.items.get(*key) {
+            Some(placed) => placed.summary.clone(),
+            None => {
+                let text: String = description.chars().map(|c| if c.is_control() { ' ' } else { c }).take(160).collect();
+                if text.trim().is_empty() { (*key).chars().take(160).collect() } else { text }
+            }
+        };
+        file.items.insert((*key).to_owned(), Placement { theme: group.into(), task: group.into(), summary });
+    }
+    let bytes = serde_json::to_vec(&file).map_err(|_| Failure::Output)?;
+    store::write_atomic(&directory.join(FILE), &bytes).map_err(|_| Failure::Storage)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -312,6 +331,7 @@ mod tests {
                 off: BTreeSet::new(),
                 package: None,
                 uses: vec![],
+                recorded: BTreeSet::new(),
             }],
             themes: vec![],
         }
@@ -432,6 +452,22 @@ mod tests {
         assert_eq!(run(&directory, &arsenal(), "en", &Arc::new(AtomicBool::new(false)), &runner), Err(Failure::Output));
         assert!(!directory.join(FILE).exists());
         let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn placing_by_hand_keeps_the_summary_and_everything_else() {
+        let directory = dir();
+        let placed = |theme: &str, summary: &str| Placement { theme: theme.into(), task: theme.into(), summary: summary.into() };
+        let file = OrderFile { version: 1, items: BTreeMap::from([("skill/a".into(), placed("ux", "Mine")), ("skill/z".into(), placed("ux", "Other"))]) };
+        std::fs::write(directory.join(FILE), serde_json::to_vec(&file).unwrap()).unwrap();
+        place(&directory, &[("skill/a", "ignored"), ("skill/b", "Two\nlines"), ("skill/c", "")], "storage").unwrap();
+        let read = read_all(&directory).items;
+        assert_eq!(read["skill/a"], placed("storage", "Mine"));
+        assert_eq!(read["skill/b"], placed("storage", "Two lines"));
+        assert_eq!(read["skill/c"], placed("storage", "skill/c"));
+        assert_eq!(read["skill/z"], placed("ux", "Other"));
+        assert_eq!(place(&directory, &[("skill/a", "")], "nowhere"), Err(Failure::Output));
+        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

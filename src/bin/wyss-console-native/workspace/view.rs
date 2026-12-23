@@ -2863,7 +2863,7 @@ fn skills(
                         });
                         let hint = crate::i18n::incoming(data.skill_hint(row));
                         toggle_row(&children, &row.name, &hint, "value", control.as_ref());
-                        if row.plugin_on(&current) {
+                        if data.fixed_on(&current, row) {
                             fixed += 1;
                         } else {
                             counted.extend(control.iter().map(|control| (control.clone(), 1)));

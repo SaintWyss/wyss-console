@@ -350,6 +350,15 @@ pub fn save(path: &std::path::Path, l: &SavedLayout) -> std::io::Result<()> {
     std::fs::rename(&tmp, path)
 }
 
+/// The place of the tab at `from` when it is dragged to `x`: it passes a neighbour once the pointer
+/// is over its middle. `spans` are the start and width of each tab.
+pub fn dragged_to(spans: &[(f64, f64)], from: usize, x: f64) -> usize {
+    let middle = |i: usize| spans[i].0 + spans[i].1 / 2.0;
+    let right = (from + 1..spans.len()).take_while(|&i| x > middle(i)).last();
+    let left = (0..from).rev().take_while(|&i| x < middle(i)).last();
+    right.or(left).unwrap_or(from)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -362,6 +371,19 @@ mod tests {
     fn three() -> Node {
         let t = s(&leaf("a"), "a", "b", Dir::Row);
         s(&t, "b", "c", Dir::Col)
+    }
+
+    #[test]
+    fn a_dragged_tab_passes_a_neighbour_at_its_middle() {
+        let spans = [(0.0, 100.0), (100.0, 50.0), (150.0, 200.0)];
+        assert_eq!(dragged_to(&spans, 0, 60.0), 0);
+        assert_eq!(dragged_to(&spans, 0, 124.0), 0);
+        assert_eq!(dragged_to(&spans, 0, 126.0), 1);
+        assert_eq!(dragged_to(&spans, 0, 900.0), 2);
+        assert_eq!(dragged_to(&spans, 2, 126.0), 2);
+        assert_eq!(dragged_to(&spans, 2, 60.0), 1);
+        assert_eq!(dragged_to(&spans, 2, -20.0), 0);
+        assert_eq!(dragged_to(&[(0.0, 80.0)], 0, 500.0), 0);
     }
 
     #[test]

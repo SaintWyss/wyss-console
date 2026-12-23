@@ -86,6 +86,12 @@ una terminal sin agente, toma la última de cada proveedor. Los nombres salen de
   `task_started`, `task_complete` y `turn_aborted` del rollout, que no registra los pedidos de aprobación: Codex
   nunca muestra el ámbar. En una pestaña dividida gana el panel que espera, después el que trabaja. Una terminal
   sin agente no lleva signo.
+- Cuando un agente termina o pasa a esperar, la ventana manda una notificación del escritorio, salvo que su
+  pestaña sea la que se está mirando. La lectura sigue con la ventana minimizada. El clic abre esa pestaña y
+  Ctrl+Shift+A va a la próxima que espera o, si no hay, a la próxima que terminó.
+- Arsenal muestra el último uso de cada skill según `skillUsage` de `~/.claude.json` y de cada carpeta de
+  lanzamiento de esta PC (`arsenal::used`). Cuenta solo cuando Claude Code carga la skill; Codex no lleva registro.
+  La lista de grupos de la ficha cambia la ubicación guardada en `arsenal-order.json`.
 - Launch y Workspace listan primero la actualización del sistema, después los lanzamientos cuya carpeta no es un
   repositorio y al final los proyectos (carpetas con `.git` o que no están en esta PC), por nombre dentro de cada grupo.
 - En Codex se pueden editar y guardar las colas. El rollout registra `task_complete` del motor,

@@ -1661,6 +1661,12 @@ impl Skills {
         Some(library_on || account_on || by_name)
     }
 
+    /// Counted as on with no switch to say so: only a plugin that is on brings it. A skill with
+    /// its own switch follows the switch, even when a plugin has one of the same name.
+    pub fn fixed_on(&self, draft: &Draft, row: &SkillRow) -> bool {
+        self.skill_on(draft, row).is_none() && row.plugin_on(draft)
+    }
+
     pub fn set_row(&self, draft: &mut Draft, row: &SkillRow, on: bool) {
         // An explicit edit controls this name as a whole. A preset can still carry old
         // copies until its owner changes this row. Turning it back on uses the current copy.
@@ -2061,6 +2067,13 @@ mod estimate_tests {
             ["account", "own-link", "plugin-on", "shared"]
         );
         assert_eq!(skills.counts(&draft), (3, 4));
+        // A loose skill named like one of a plugin that is on: its own switch decides, not the plugin.
+        let mut twin = skills.rows.iter().find(|row| row.name == "own-link").unwrap().clone();
+        twin.plugins = vec!["package@two".into()];
+        assert!(twin.plugin_on(&draft));
+        assert!(!skills.fixed_on(&draft, &twin));
+        (twin.loadable, twin.stored) = (false, None);
+        assert!(skills.fixed_on(&draft, &twin), "nothing but the plugin brings it");
         // Without a selection every installed skill loads, so saving one must keep them all by name.
         let global = Draft::load(&places, None, CLAUDE, None, &BTreeSet::new()).unwrap();
         assert!(global.kept().contains(&"own-link".to_owned()), "{:?}", global.kept());

@@ -34,7 +34,48 @@ launch app "App" "~/app" "$session"
 launch notas "Notas del equipo" "~/notas" "$session"
 launch zeta "Zeta actualizar" "~" $'template = "system-update"\ncommands = ["true"]'
 start_host
-WYSS_CONSOLE_DEMO=open:app run_window signal.log "$B"; sleep 4
+# Un servicio de avisos falso: anota cada aviso y, cuando se le pide, simula el clic en el último.
+cat >"$fixture/avisos.py" <<'PY'
+import sys
+import gi
+from gi.repository import Gio, GLib
+log, click = sys.argv[1:]
+XML = """<node><interface name="org.freedesktop.Notifications">
+<method name="GetCapabilities"><arg type="as" direction="out"/></method>
+<method name="GetServerInformation"><arg type="s" direction="out"/><arg type="s" direction="out"/><arg type="s" direction="out"/><arg type="s" direction="out"/></method>
+<method name="CloseNotification"><arg type="u" direction="in"/></method>
+<method name="Notify"><arg type="s" direction="in"/><arg type="u" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="as" direction="in"/><arg type="a{sv}" direction="in"/><arg type="i" direction="in"/><arg type="u" direction="out"/></method>
+<signal name="ActionInvoked"><arg type="u"/><arg type="s"/></signal>
+</interface></node>"""
+last = 0
+def called(bus, sender, path, interface, method, args, call):
+    global last
+    if method == "GetCapabilities":
+        call.return_value(GLib.Variant("(as)", (["actions", "body"],)))
+    elif method == "GetServerInformation":
+        call.return_value(GLib.Variant("(ssss)", ("falso", "wyss", "1", "1.2")))
+    elif method == "Notify":
+        last += 1
+        with open(log, "a") as out:
+            print(args[3], args[4], sep="|", file=out)
+        call.return_value(GLib.Variant("(u)", (last,)))
+    else:
+        call.return_value(None)
+bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+bus.register_object("/org/freedesktop/Notifications", Gio.DBusNodeInfo.new_for_xml(XML).interfaces[0], called, None, None)
+Gio.bus_own_name_on_connection(bus, "org.freedesktop.Notifications", Gio.BusNameOwnerFlags.NONE, None, None)
+def poll():
+    import os
+    if os.path.exists(click):
+        os.remove(click)
+        bus.emit_signal(None, "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "ActionInvoked", GLib.Variant("(us)", (last, "default")))
+    return True
+GLib.timeout_add(200, poll)
+GLib.MainLoop().run()
+PY
+: >"$fixture/avisos.log"
+notices() { wc -l <"$fixture/avisos.log"; }
+WYSS_CONSOLE_DEMO=open:app run_window signal.log sh -c 'python3 -I "$1" "$2" "$3" & sleep 1; exec "$4"' sh "$fixture/avisos.py" "$fixture/avisos.log" "$fixture/clic" "$B"; sleep 4
 timeout 3 xdotool windowsize "$W" 1200 800; sleep 1
 # Píxeles verdes y ámbar en el comienzo de la segunda pestaña: el signo va pegado al nombre.
 shot() {
@@ -63,6 +104,26 @@ state respondida nada PostToolUse:AskUserQuestion
 state rechazada nada PreToolUse:ExitPlanMode PostToolBatch
 state termino verde Stop
 state cortado nada UserPromptSubmit Interrupt
+# La raya clara de la pestaña activa: bajo «App» (la segunda) o no.
+on_app() {
+    timeout 5 import -window root -crop 60x3+230+41 +repage "$S/activa.png"
+    [[ $(magick "$S/activa.png" -colorspace gray -threshold 60% -format '%[fx:mean>0.2?1:0]' info:) == 1 ]]
+}
+on_app || fail "control: App tiene que estar activa (ver $S/activa.png)"
+timeout 3 xdotool windowfocus "$W"; sleep 0.5
+before=$(notices)
+state mirando verde UserPromptSubmit Stop
+[[ $(notices) == "$before" ]] || fail "avisó de la pestaña que se está mirando"
+timeout 3 xdotool key ctrl+shift+1; sleep 1
+on_app && fail "Ctrl+Shift+1 no fue a la primera pestaña"
+state aviso ambar UserPromptSubmit PreToolUse:AskUserQuestion
+[[ $(tail -1 "$fixture/avisos.log") == "App|"?* && $(notices) == $((before + 1)) ]] || fail "sin aviso de la pregunta: $(cat "$fixture/avisos.log")"
+touch "$fixture/clic"; sleep 1.5
+on_app || fail "el clic en el aviso no abrió su pestaña"
+timeout 3 xdotool key ctrl+shift+1; sleep 1
+on_app && fail "Ctrl+Shift+1 no volvió a la primera pestaña"
+timeout 3 xdotool key ctrl+shift+a; sleep 1
+on_app || fail "Ctrl+Shift+A no fue a la pestaña que espera"
 stop_window
 WYSS_CONSOLE_DEMO=launch-menu run_window signalmenu.log "$B"; sleep 2.5
 timeout 5 import -window root "$S/launch-orden.png"
