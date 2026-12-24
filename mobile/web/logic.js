@@ -52,7 +52,12 @@ export function rows(terminals, sessions) {
   }).sort((a, b) => (b.kind === "waiting") - (a.kind === "waiting"));
 }
 
+/** Whether what a computer offers is newer than this app. */
+export const newer = (offer, mine) => Number.isInteger(offer?.code) && offer.size > 0 && offer.code > Number(mine);
+
 export const FAILURES = {
+  no_permission: "Permitile a Wyss Console instalar apps y tocá Actualizar otra vez.",
+  download: "Se cortó la descarga. Probá otra vez.",
   unreachable: "No se pudo conectar con la PC.",
   not_linked: "Esta PC ya no reconoce el celular. Vinculalo otra vez.",
   code_refused: "El código venció o no fue aceptado. Generá otro en la PC.",

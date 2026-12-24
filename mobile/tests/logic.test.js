@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CHUNK, bytes, chunks, control, failure, keyBytes, pasted, rows } from "../web/logic.js";
+import { CHUNK, bytes, chunks, control, failure, keyBytes, newer, pasted, rows } from "../web/logic.js";
 
 test("keys", () => {
   assert.equal(keyBytes("A", false), "\x1b[A");
@@ -40,6 +40,11 @@ test("the signal of a turn wins over the one beside it", () => {
   const t = [{ title: "x", terminal: { terminal_id: "1", state: "running" } }];
   assert.equal(rows(t, [{ terminal_id: "1", turn: { signal: "blocked" }, signal: "done" }])[0].kind, "waiting");
   assert.equal(rows(t, [{ terminal_id: "1", turn: null, signal: "done" }])[0].kind, "done");
+});
+
+test("only a newer app is offered", () => {
+  assert.ok(newer({ code: 10, size: 1 }, "9"));
+  for (const no of [null, undefined, {}, { code: 9, size: 1 }, { code: 8, size: 1 }, { code: 10, size: 0 }, { code: "10", size: 1 }]) assert.ok(!newer(no, "9"));
 });
 
 test("an unknown failure still says something", () => assert.ok(failure("zzz")));

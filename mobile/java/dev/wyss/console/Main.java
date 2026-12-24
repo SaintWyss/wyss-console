@@ -258,6 +258,11 @@ public final class Main extends Activity {
                 else Main.this.notices();
             });
         }
+        @JavascriptInterface public String version() { return String.valueOf(Update.installed(Main.this)); }
+        /** Takes the app from a computer and hands it to Android, which asks before installing it. */
+        @JavascriptInterface public void update(int number, String id, double size) {
+            answer(number, () -> Update.fetch(getApplicationContext(), id, (long) size, done -> tell("update", String.valueOf(done))));
+        }
         @JavascriptInterface public void unlock() { main.post(Main.this::unlock); }
     }
 }

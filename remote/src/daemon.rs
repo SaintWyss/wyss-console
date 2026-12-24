@@ -37,6 +37,8 @@ const WATCH: Duration = Duration::from_secs(240);
 const WATCH_STEP: Duration = Duration::from_secs(3);
 /// A launch may run commands for minutes before it starts.
 const LAUNCH: Duration = Duration::from_secs(300);
+/// One piece of the app: small enough to arrive in time over a slow network.
+const PIECE: u64 = 128 * 1024;
 
 /// Which of a phone's two keys a connection was made with.
 #[derive(Clone, Copy, PartialEq)]
@@ -90,6 +92,8 @@ pub struct Daemon {
     links: Mutex<Vec<(EndpointId, Role, Connection)>>,
     /// The window's program, asked for the saved launches.
     console: PathBuf,
+    /// The app for the phones that was installed with this program, and the number of its version.
+    app: PathBuf,
     launching: tokio::sync::Mutex<()>,
     /// Told each time a phone loses its access.
     revoked: watch::Sender<()>,
@@ -130,6 +134,7 @@ impl Daemon {
     pub fn new(endpoint: Endpoint, store: Store, host: PathBuf, console: PathBuf) -> Result<Arc<Self>> {
         Ok(Arc::new(Self {
             state: Mutex::new(store.state()?),
+            app: console.with_file_name("../app"),
             endpoint, store, host, console,
             launching: tokio::sync::Mutex::default(),
             revoked: watch::Sender::new(()),
@@ -291,6 +296,8 @@ impl Daemon {
                 json!({"ok": null})
             }
             "watcher" => self.set_watcher(phone, &params),
+            "app" => json!({"ok": self.app()}),
+            "app_read" => self.app_read(&params).unwrap_or_else(|| error("bad_request")),
             "launches" => self.launches(&["launches"]).await,
             "launch" => match params["id"].as_str() {
                 Some(id) => {
@@ -336,6 +343,23 @@ impl Daemon {
             Ok(Err(_)) => error("internal"),
             Err(_) => error("outcome_unknown"),
         }
+    }
+
+    /// The version of the app this computer can hand over, if any.
+    fn app(&self) -> Option<Value> {
+        let code: u32 = std::fs::read_to_string(self.app.join("version")).ok()?.trim().parse().ok()?;
+        let size = std::fs::metadata(self.app.join("wyss-console.apk")).ok()?.len();
+        Some(json!({"code": code, "size": size}))
+    }
+
+    fn app_read(&self, params: &Value) -> Option<Value> {
+        use std::os::unix::fs::FileExt;
+        let file = std::fs::File::open(self.app.join("wyss-console.apk")).ok()?;
+        let from = params["from"].as_u64()?;
+        let left = file.metadata().ok()?.len().checked_sub(from).filter(|left| *left > 0)?;
+        let mut piece = vec![0; left.min(PIECE) as usize];
+        file.read_exact_at(&mut piece, from).ok()?;
+        Some(json!({"ok": base64::engine::general_purpose::STANDARD.encode(piece)}))
     }
 
     /// Gives a phone's second key its place, or takes it away.

@@ -76,7 +76,8 @@ async fn rig() -> Rig {
     tokio::spawn(host(dir.join("host.sock"), seen.clone(), size.clone(), activity.clone()));
     let ep = endpoint().await;
     let addr = ep.addr();
-    let daemon = Daemon::new(ep, store, dir.join("host.sock"), dir.join("console")).unwrap();
+    std::fs::create_dir(dir.join("bin")).unwrap();
+    let daemon = Daemon::new(ep, store, dir.join("host.sock"), dir.join("bin/console")).unwrap();
     let control = daemon::control(&dir.join("remote.sock")).unwrap();
     let run = daemon.clone();
     tokio::spawn(async move { run.run(control).await });
@@ -227,7 +228,7 @@ async fn a_new_terminal_takes_only_a_size_and_launches_go_through_the_window_pro
     let phone = rig.linked().await;
     phone.call(rig.addr.clone(), "term_create", json!({"size": {"rows": 24, "cols": 80}, "cwd": "/etc", "title": "x"})).await;
     assert_eq!(rig.seen.lock().unwrap().last().unwrap(), &("term_create".into(), json!({"size": {"rows": 24, "cols": 80}})));
-    let console = rig.dir.join("console");
+    let console = rig.dir.join("bin/console");
     std::fs::write(&console, "#!/bin/sh\nprintf '{\"ok\":\"%s|%s|%s|%s\"}' \"$#\" \"$1\" \"$2\" \"$3\"\n").unwrap();
     std::fs::set_permissions(&console, std::fs::Permissions::from_mode(0o700)).unwrap();
     assert_eq!(phone.call(rig.addr.clone(), "launches", json!({})).await["ok"], "2|remote|launches|");
@@ -273,8 +274,8 @@ async fn only_one_launch_runs_at_a_time_and_none_waits_in_line() {
     use std::os::unix::fs::PermissionsExt;
     let rig = rig().await;
     let phone = rig.linked().await;
-    let console = rig.dir.join("console");
-    std::fs::write(&console, "#!/bin/sh\necho \"$3\" >> \"${0%/*}/ran\"\nsleep 2\necho '{\"ok\":null}'\n").unwrap();
+    let console = rig.dir.join("bin/console");
+    std::fs::write(&console, "#!/bin/sh\necho \"$3\" >> \"${0%/*}/../ran\"\nsleep 2\necho '{\"ok\":null}'\n").unwrap();
     std::fs::set_permissions(&console, std::fs::Permissions::from_mode(0o700)).unwrap();
     let id = rig.status().await["phones"][0]["id"].as_str().unwrap().to_owned();
     let first = phone.call(rig.addr.clone(), "launch", json!({"id": "one"}));
@@ -343,8 +344,8 @@ async fn a_launch_under_way_stops_when_its_phone_is_removed() {
     use std::os::unix::fs::PermissionsExt;
     let rig = rig().await;
     let phone = rig.linked().await;
-    let console = rig.dir.join("console");
-    std::fs::write(&console, "#!/bin/sh\ntouch \"${0%/*}/began\"\nsleep 1\ntouch \"${0%/*}/opened\"\n").unwrap();
+    let console = rig.dir.join("bin/console");
+    std::fs::write(&console, "#!/bin/sh\ntouch \"${0%/*}/../began\"\nsleep 1\ntouch \"${0%/*}/../opened\"\n").unwrap();
     std::fs::set_permissions(&console, std::fs::Permissions::from_mode(0o700)).unwrap();
     let id = rig.status().await["phones"][0]["id"].as_str().unwrap().to_owned();
     let remove = async {
@@ -367,4 +368,38 @@ async fn strangers_who_say_nothing_do_not_keep_a_phone_out() {
     assert_eq!(code_of(&other.call(rig.addr.clone(), "term_list", json!({})).await), "not_linked", "it is answered, not turned away");
     assert_eq!(phone.call(rig.addr.clone(), "term_list", json!({})).await["ok"], "term_list");
     tokio::time::timeout(Duration::from_secs(2), idle[0].closed()).await.expect("nobody waits for a code that is not there");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_linked_phone_takes_the_app_whole_and_nobody_else_does() {
+    let rig = rig().await;
+    let (key, second) = (SecretKey::generate(), SecretKey::generate());
+    let phone = Client::new(with_key(key).await);
+    let secret = rig.code();
+    tokio::join!(phone.pair(rig.addr.clone(), &secret, "Moto"), rig.answer("accept"));
+    let ask = async |client: &Client, op: &str, params: Value| client.call(rig.addr.clone(), op, params).await;
+    assert_eq!(ask(&phone, "app", json!({})).await, json!({"ok": null}), "nothing installed, nothing offered");
+    assert_eq!(code_of(&ask(&phone, "app_read", json!({"from": 0})).await), "bad_request");
+
+    let apk: Vec<u8> = (0..300_000u32).map(|n| (n % 251) as u8).collect();
+    std::fs::create_dir(rig.dir.join("app")).unwrap();
+    std::fs::write(rig.dir.join("app/wyss-console.apk"), &apk).unwrap();
+    std::fs::write(rig.dir.join("app/version"), "7\n").unwrap();
+    assert_eq!(ask(&phone, "app", json!({})).await, json!({"ok": {"code": 7, "size": apk.len()}}));
+    let mut got = Vec::new();
+    while got.len() < apk.len() {
+        let piece = ask(&phone, "app_read", json!({"from": got.len(), "path": "/etc/passwd"})).await;
+        got.extend(base64::Engine::decode(&base64::engine::general_purpose::STANDARD, piece["ok"].as_str().unwrap()).unwrap());
+    }
+    assert!(got == apk);
+    for from in [json!(apk.len()), json!(u64::MAX), json!(-1), json!("0"), Value::Null] {
+        assert_eq!(code_of(&ask(&phone, "app_read", json!({"from": from})).await), "bad_request");
+    }
+
+    assert_eq!(ask(&phone, "watcher", json!({"id": second.public().to_string()})).await, json!({"ok": null}));
+    let (watcher, stranger) = (Client::new(with_key(second).await), Client::new(endpoint().await));
+    for op in ["app", "app_read"] {
+        assert_eq!(code_of(&ask(&watcher, op, json!({"from": 0})).await), "not_allowed");
+        assert_eq!(code_of(&ask(&stranger, op, json!({"from": 0})).await), "not_linked");
+    }
 }

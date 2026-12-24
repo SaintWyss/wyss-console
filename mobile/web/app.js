@@ -1,4 +1,4 @@
-import { KEYS, bytes, chunks, control, failure, keyBytes, pasted, rows } from "./logic.js";
+import { KEYS, bytes, chunks, control, failure, keyBytes, newer, pasted, rows } from "./logic.js";
 
 const $ = id => document.getElementById(id);
 const sleep = ms => new Promise(done => setTimeout(done, ms));
@@ -83,7 +83,7 @@ function refresh() {
       .then(([list, activity]) => {
         const first = !seen.get(c.id)?.rows;
         seen.set(c.id, { rows: rows(list, activity?.sessions) });
-        if (first) { c.at = Date.now(); save(); }
+        if (first) { c.at = Date.now(); save(); offer(c); }
         watch(c);
       }, e => { if (e.code !== "locked") seen.set(c.id, { error: e.code === "outcome_unknown" ? "unreachable" : e.code }); })
       .finally(() => { busy.delete(c.id); if (screen === "list") draw(); });
@@ -177,6 +177,31 @@ function tellList(text) {
   quiet = setTimeout(() => { $("list-text").hidden = true; }, 6000);
 }
 paintNotices();
+
+// Update: the app comes from a computer that has a newer one.
+const OFFER = "Hay una versión nueva de la app.";
+let update = null, updating = false;
+function tellUpdate(text, wrong) {
+  $("update-text").textContent = text;
+  $("update-text").classList.toggle("error", !!wrong);
+}
+async function offer(c) {
+  // An older computer answers that it does not know the question.
+  const app = await call(c.id, "app").catch(() => null);
+  if (updating || !newer(app, update?.code ?? Phone.version())) return;
+  update = { ...app, id: c.id };
+  tellUpdate(OFFER);
+  $("update").hidden = false;
+}
+$("update").querySelector("button").onclick = async event => {
+  const button = event.currentTarget;
+  updating = button.disabled = true;
+  tellUpdate("Descargando…");
+  const answer = await ask("update", update.id, update.size);
+  updating = button.disabled = false;
+  if (answer.err) tellUpdate(failure(answer.err.code), answer.err.code !== "no_permission");
+  else tellUpdate(OFFER); // Android asks from here on, and the owner may say no.
+};
 
 // Link
 let stream = null, linking = false;
@@ -453,6 +478,7 @@ window.app = {
   back,
   event(name, detail) {
     if (name === "text") { document.documentElement.style.fontSize = `${100 * detail}%`; return; }
+    if (name === "update") { tellUpdate(`Descargando ${detail} %`); return; }
     if (name === "open") {
       open = true;
       seen.clear();

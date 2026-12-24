@@ -12,6 +12,7 @@ panel="$bindir/wyss-panel"
 build="${CARGO_TARGET_DIR:-$repo/target}/release"
 bins=(wyss-console wyss-host wyss-screen wyss-remote)
 remote="${CARGO_TARGET_DIR:-$repo/remote/target}/release/wyss-remote"
+app="$repo/mobile/build/arm64-v8a"
 ghostty="$repo/third_party/ghostty/lib/libghostty-vt.so.0"
 
 die() { printf 'install.sh: %s\n' "$*" >&2; exit 1; }
@@ -53,6 +54,13 @@ case "${1:-status}" in
             [[ $bin != wyss-remote ]] || source="$remote"
             install -m 755 -- "$source" "$stage/bin/$bin"
         done
+        # Linked phones update themselves from here.
+        if [[ -f "$app/wyss-console.apk" && -f "$app/version" ]]; then
+            mkdir -- "$stage/app"
+            install -m 644 -- "$app/wyss-console.apk" "$app/version" "$stage/app/"
+        else
+            printf 'Sin la app para celulares: falta armarla con mobile/build.sh\n' >&2
+        fi
         libraries=$(ldd "$stage/bin/wyss-console")
         if grep -q 'not found' <<< "$libraries"; then
             die "faltan bibliotecas de ejecución. Instalá GTK4 compatible"
@@ -67,7 +75,8 @@ script=$(readlink -f -- "${BASH_SOURCE[0]}")
 exec "${script%/*}/wyss-console" panel "$@"
 PANEL
         chmod 755 -- "$stage/bin/wyss-panel"
-        (cd -- "$stage/bin" && sha256sum "${bins[@]}" wyss-panel ../lib/libghostty-vt.so.0) > "$stage/SHA256"
+        (cd -- "$stage/bin" && sha256sum "${bins[@]}" wyss-panel ../lib/libghostty-vt.so.0
+            [[ ! -d ../app ]] || sha256sum ../app/*) > "$stage/SHA256"
         touch -- "$stage/.wyss-native-install"
         if owned "$prefix"; then
             if owned "$previous"; then rm -rf -- "$previous"; fi

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Builds build/wyss-console.apk with the SDK and NDK already installed; no Gradle and no downloads
-# beyond the lockfiles. ABI=x86_64 makes the emulator's.
+# beyond the lockfiles. ABI=x86_64 makes the emulator's. The version is the minute of the last commit
+# that touched the app: phones only take a higher one, so commit before building one to install.
 set -euo pipefail
 cd "$(dirname "$0")"
 sdk="${ANDROID_HOME:-/mnt/hdd/Data/Proyectos/android/Android/Sdk}"
@@ -12,6 +13,7 @@ case "${ABI:=arm64-v8a}" in
     x86_64) arch=x86_64 ;;
     *) echo "ABI desconocida: $ABI" >&2; exit 2 ;;
 esac
+code="${VERSION_CODE:-$(($(git log -1 --format=%ct -- . ../remote) / 60))}"
 target="$arch-linux-android" clang="$llvm/$arch-linux-android26-clang"
 export "CC_${arch}_linux_android=$clang" "AR_${arch}_linux_android=$llvm/llvm-ar"
 export "CARGO_TARGET_${arch^^}_LINUX_ANDROID_LINKER=$clang" "CARGO_TARGET_${arch^^}_LINUX_ANDROID_RUSTFLAGS=-C link-arg=-Wl,-z,max-page-size=16384"
@@ -24,7 +26,7 @@ cp node_modules/@xterm/xterm/lib/xterm.js node_modules/@xterm/xterm/css/xterm.cs
 cp node_modules/@xterm/addon-fit/lib/addon-fit.js "$out/web/"
 cp node_modules/jsqr/dist/jsQR.js "$out/web/jsqr.js"
 "$tools/aapt2" compile --dir res -o "$out/res.zip"
-"$tools/aapt2" link -o "$out/base.apk" --manifest AndroidManifest.xml -I "$platform" -A "$out/web" --java "$out" "$out/res.zip"
+"$tools/aapt2" link -o "$out/base.apk" --manifest AndroidManifest.xml --version-code "$code" -I "$platform" -A "$out/web" --java "$out" "$out/res.zip"
 javac -Xlint:-options -nowarn --release 11 -cp "$platform" -d "$out/classes" java/dev/wyss/console/*.java "$out/dev/wyss/console/R.java"
 "$tools/d8" --release --min-api 26 --lib "$platform" --output "$out" $(find "$out/classes" -name '*.class')
 python3 -I - "$out" "$CARGO_TARGET_DIR/$target/release/libwyss_remote.so" "$ABI" <<'PY'
@@ -37,4 +39,5 @@ PY
 "$tools/zipalign" -f -p 4 "$out/base.apk" "$out/aligned.apk"
 "$tools/apksigner" sign --ks "$keystore" --ks-pass "pass:${WYSS_KEYSTORE_PASS:-android}" --out "$out/wyss-console.apk" "$out/aligned.apk"
 "$tools/apksigner" verify "$out/wyss-console.apk"
+echo "$code" > "$out/version"
 ls -l "$out/wyss-console.apk"
