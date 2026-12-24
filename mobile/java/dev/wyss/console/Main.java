@@ -5,6 +5,8 @@ import android.app.Activity;
 import android.app.KeyguardManager;
 import android.app.NotificationManager;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -262,6 +264,9 @@ public final class Main extends Activity {
                     requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, NOTICES);
                 else Main.this.notices();
             });
+        }
+        @JavascriptInterface public void copy(String text) {
+            main.post(() -> getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Wyss Console", text)));
         }
         @JavascriptInterface public String version() { return String.valueOf(Update.installed(Main.this)); }
         /** Takes the app from a computer and hands it to Android, which asks before installing it. */

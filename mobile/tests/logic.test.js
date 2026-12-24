@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CHUNK, bytes, chunks, control, failure, keyBytes, newer, pasted, rows } from "../web/logic.js";
+import { CHUNK, bytes, chunks, control, failure, keyBytes, links, newer, pasted, rows, whole } from "../web/logic.js";
 
 test("keys", () => {
   assert.equal(keyBytes("A", false), "\x1b[A");
@@ -48,3 +48,40 @@ test("only a newer app is offered", () => {
 });
 
 test("an unknown failure still says something", () => assert.ok(failure("zzz")));
+
+// Lines as xterm gives them: padded to the width.
+const plain = lines => whole(lines, [5]).map(row => row.text).join("\n");
+const found = (lines, ...widths) => links(whole(lines, widths));
+const screen = (cols, ...lines) => lines.map(l => ({ text: l.replace(/^~/, "").padEnd(cols), wrapped: l.startsWith("~") }));
+
+test("copied text joins only what wrapped, without losing a space at the edge", () => {
+  assert.equal(plain(screen(5, "hola ", "~vos", "", "chau")), "hola vos\n\nchau");
+  assert.equal(plain([]), "");
+});
+
+test("a link comes whole however it was broken", () => {
+  const url = "https://a.io/uno/dos?x=1&y=abcdefgh";
+  assert.deepEqual(found(screen(20, url.slice(0, 20), "~" + url.slice(20)), 20), [url]);
+  assert.deepEqual(found(screen(20, url.slice(0, 20), url.slice(20), "$ ls"), 20), [url]); // redrawn by the computer
+  assert.deepEqual(found(screen(12, url.slice(0, 12), url.slice(12, 24), url.slice(24)), 12), [url]);
+  assert.deepEqual(found(screen(20, "  " + url.slice(0, 16), "  " + url.slice(16)), 20), [url]); // broken by a program
+});
+
+test("a link does not take what is not its own", () => {
+  assert.deepEqual(found(screen(20, "ver https://a.io/uno", "$ ls -la", "https://a.io/dos"), 40), ["https://a.io/dos", "https://a.io/uno"]);
+  assert.deepEqual(found(screen(20, "ver https://a.io/uno", "❯"), 20), ["https://a.io/uno"]);
+  assert.deepEqual(found(screen(20, "ver https://a.io/uno", "https://a.io/dos"), 20), ["https://a.io/dos", "https://a.io/uno"]);
+  assert.deepEqual(found(screen(17, "https://a.io/uno", "  y después seguimos"), 17), ["https://a.io/uno"]);
+  assert.deepEqual(found(screen(60, "(https://a.io/x), [b](https://a.io/w_(z)). **https://a.io/n**"), 60), ["https://a.io/n", "https://a.io/w_(z)", "https://a.io/x"]);
+  assert.deepEqual(found(screen(20, "https://a.io/uno", "https://a.io/uno"), 20), ["https://a.io/uno"]);
+  assert.deepEqual(found(screen(20, "nada", "http://"), 20), []);
+});
+
+test("a link the computer drew at its own width comes whole in the list and in the text", () => {
+  const url = `https://a.io/${"abcdefgh".repeat(4)}?fin=si`, wide = 30, narrow = 12, lines = [];
+  // Hard rows of 30, each wrapped by a phone of 12.
+  for (let i = 0; i < url.length; i += wide) for (let j = 0; j < wide && i + j < url.length; j += narrow) lines.push({ text: url.slice(i + j, i + Math.min(j + narrow, wide)).padEnd(narrow), wrapped: j > 0 });
+  const all = whole([...lines, { text: "listo".padEnd(narrow), wrapped: false }], [narrow, wide]);
+  assert.deepEqual(links(all), [url]);
+  assert.deepEqual(all.map(row => row.text), [url, "listo"]);
+});

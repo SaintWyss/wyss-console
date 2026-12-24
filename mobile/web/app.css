@@ -64,6 +64,16 @@ header > h1, header > div { flex: 1; }
 #screen { flex: 1; padding: 6px; background: var(--terminal); overflow: auto hidden; touch-action: none; }
 #screen .xterm { height: 100%; }
 #screen .xterm-viewport { background: none !important; }
+#terminal { position: relative; }
+/* Over the terminal and not in its place: resizing it would resize the one in the computer. */
+#copying { position: absolute; inset: 0; z-index: 10; display: flex; flex-direction: column; background: var(--terminal); }
+#copying header { flex: none; }
+#links { flex: none; max-height: 40%; overflow-y: auto; }
+#links .row { min-height: 56px; }
+#links .row span { color: var(--text); white-space: normal; overflow-wrap: anywhere; }
+#links .row.done svg { color: var(--ok); }
+#copy-text { flex: 1; margin: 0; padding: 12px 16px; overflow-y: auto; font-family: monospace; line-height: 1.35; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+#copy-text::selection { background: var(--accent); color: var(--on-accent); }
 #keys { display: flex; gap: 6px; padding: 8px 8px 0; overflow-x: auto; background: var(--chrome); border-top: 1px solid var(--line); scrollbar-width: none; }
 #keys button { flex: none; min-width: 48px; padding: 0 12px; border-color: var(--line); }
 #keys button[aria-pressed=true] { background: var(--accent); color: var(--on-accent); }

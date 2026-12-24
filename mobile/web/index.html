@@ -16,6 +16,7 @@
   <symbol id="scanner" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5M8 12h8"/></symbol>
   <symbol id="bell" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10.5 21h3"/></symbol>
   <symbol id="bell-off" viewBox="0 0 24 24"><path d="M8 6.500a6 6 0 0 1 10 4.500v4M6 11v5l-1.500 2H16M10.500 21h3M4 4l16 16"/></symbol>
+  <symbol id="copy" viewBox="0 0 24 24"><path d="M9 9h11v11H9zM15 9V4H4v11h5"/></symbol>
   <symbol id="trash" viewBox="0 0 24 24"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></symbol>
   <symbol id="prompt" viewBox="0 0 24 24"><path d="M5 7l5 5-5 5M12 17h7"/></symbol>
   <symbol id="working" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 1-9 9"/></symbol>
@@ -42,10 +43,15 @@
   <p id="link-text" role="status"></p>
 </section>
 <section id="terminal" hidden>
-  <header><button class="icon back" aria-label="Volver"><svg><use href="#back"/></svg></button><div><h1 id="title"></h1><p id="state" role="status"></p></div><button id="end" class="icon" aria-label="Cerrar terminal"><svg><use href="#close"/></svg></button></header>
+  <header><button class="icon back" aria-label="Volver"><svg><use href="#back"/></svg></button><div><h1 id="title"></h1><p id="state" role="status"></p></div><button id="take" class="icon" aria-label="Copiar de la terminal"><svg><use href="#copy"/></svg></button><button id="end" class="icon" aria-label="Cerrar terminal"><svg><use href="#close"/></svg></button></header>
   <div id="screen"></div>
   <div id="keys" role="toolbar" aria-label="Teclas"></div>
   <form id="write"><textarea id="text" rows="1" aria-label="Texto para la terminal" placeholder="Escribir…" autocapitalize="off" autocomplete="off" spellcheck="false"></textarea><button class="primary">Enviar</button></form>
+  <div id="copying" role="dialog" aria-labelledby="copying-title" hidden>
+    <header><button class="icon back" aria-label="Volver a la terminal"><svg><use href="#back"/></svg></button><h1 id="copying-title">Copiar</h1><button id="all" class="secondary">Copiar todo</button></header>
+    <div id="links"></div>
+    <pre id="copy-text" tabindex="0" aria-label="Texto de la terminal"></pre>
+  </div>
 </section>
 <dialog id="confirm"><p id="question"></p><p id="detail" class="muted"></p><form method="dialog"><button class="secondary" value="no">Cancelar</button><button id="yes" value="yes"></button></form></dialog>
 <dialog id="open" class="sheet"><h2 id="open-title"></h2><p id="open-text" role="status"></p><div id="open-list"></div><button id="open-cancel" class="secondary">Cancelar</button></dialog>

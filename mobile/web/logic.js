@@ -52,6 +52,49 @@ export function rows(terminals, sessions) {
   }).sort((a, b) => (b.kind === "waiting") - (a.kind === "waiting"));
 }
 
+const LINK = /https?:\/\/[^\s<>"'`|\\^{}\u2500-\u259f]+/g;
+
+/** What the next row adds to a link that ends this one, or nothing. The computer redraws a screen
+ * without saying which rows wrapped, and programs break long links by themselves and indent the rest.
+ * `widths` are those the terminal had. ponytail: a guess; when a link ends right at the edge, the word
+ * below may stick to it. */
+function rest(row, next, widths) {
+  const last = [...row.text.matchAll(LINK)].at(-1);
+  if (!next || !last || last.index + last[0].length !== row.text.length) return null;
+  const text = next.text.trim(), word = text.split(/\s/)[0], edge = widths.find(w => row.length <= w && row.length >= w - 4);
+  if (!edge || !/^[!-~]*\w[!-~]*$/.test(word) || /^https?:/.test(word)) return null;
+  const same = row.length === edge && !/^\s/.test(next.text);
+  return same || word === text || /[/=&%?_\d]/.test(word) ? text : null;
+}
+
+/** The rows as they were written: what wrapped comes back together, and so does a broken link. */
+export function whole(lines, widths) {
+  const rows = [], joined = [];
+  lines.forEach((line, at) => { if (line.wrapped && rows.length) rows.at(-1).text += line.text; else rows.push({ at, text: line.text }); });
+  for (const row of rows) { row.text = row.text.trimEnd(); row.length = row.text.length; }
+  for (const row of rows) {
+    const before = joined.at(-1), more = before ? rest(before, row, widths) : null;
+    if (more === null) joined.push(row);
+    else { before.text += more; before.length = row.length; }
+  }
+  return joined;
+}
+
+/** A link without the punctuation of the sentence around it. */
+function trimmed(url) {
+  for (;;) {
+    const last = url.at(-1), pair = { ")": "(", "]": "[" }[last];
+    if (!/[.,;:!?*]/.test(last) && !(pair && url.split(last).length > url.split(pair).length)) return url;
+    url = url.slice(0, -1);
+  }
+}
+
+/** The links in those rows, the latest first. */
+export function links(rows) {
+  const found = rows.flatMap(row => [...row.text.matchAll(LINK)].map(([url]) => trimmed(url)));
+  return [...new Set(found.reverse())].filter(url => /\/\/\w/.test(url));
+}
+
 /** Whether what a computer offers is newer than this app. */
 export const newer = (offer, mine) => Number.isInteger(offer?.code) && offer.size > 0 && offer.code > Number(mine);
 

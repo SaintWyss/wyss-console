@@ -1,4 +1,4 @@
-import { KEYS, bytes, chunks, control, failure, keyBytes, newer, pasted, rows } from "./logic.js";
+import { KEYS, bytes, chunks, control, failure, keyBytes, links, newer, pasted, rows, whole } from "./logic.js";
 
 const $ = id => document.getElementById(id);
 const sleep = ms => new Promise(done => setTimeout(done, ms));
@@ -279,8 +279,9 @@ function enter(computer, row) {
   const term = new Terminal({ fontSize: Number(localStorage.fontSize) || 13, fontFamily: "monospace", scrollback: 1000, disableStdin: true, theme: theme(), linkHandler: { activate() {} }, cursorBlink: false, overviewRuler: { width: 6 } });
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
-  current = { computer, row, term, fit, live: false, over: false, size: null, sending: Promise.resolve() };
+  current = { computer, row, term, fit, live: false, over: false, size: null, widths: new Set(), sending: Promise.resolve() };
   if (row.fresh) answerFor(current);
+  closeCopy();
   $("title").textContent = row.name;
   $("screen").replaceChildren();
   show("terminal");
@@ -312,6 +313,7 @@ async function claim(t) {
 function adopt(t, size) {
   if (!size) return;
   t.size = size;
+  t.widths.add(size.cols);
   if (t.term.rows !== size.rows || t.term.cols !== size.cols) t.term.resize(size.cols, size.rows);
 }
 const write = (t, data) => new Promise(done => t.term.write(data, done));
@@ -323,12 +325,14 @@ async function follow(t) {
     if (!open) { await sleep(200); continue; }
     try {
       if (from === null) {
-        await claim(t);
+        // Before taking the size of this screen: the computer cuts what no longer fits, and xterm wraps it.
         const s = await call(t.computer.id, "term_screen", { terminal_id, scrollback_lines: 500 });
         if (current !== t) return;
         t.term.reset();
         if (s.available) { adopt(t, s.size); await write(t, bytes(s.repaint)); from = s.at; }
         else from = 0;
+        await claim(t);
+        if (current !== t) return;
         t.live = true;
         if (t.unsure) status("La PC no confirmó el último envío. Mirá la terminal antes de repetirlo.", true);
         else status("Conectado");
@@ -398,6 +402,53 @@ $("write").onsubmit = async event => {
   else if (!$("text").value) $("text").value = text;
 };
 
+// Copy: what the terminal has right now, held still, as text that Android itself selects.
+function openCopy() {
+  if (!current || !$("copying").hidden) return;
+  const { term } = current, buffer = term.buffer.active, lines = [];
+  for (let i = 0; i < buffer.length; i++) {
+    const line = buffer.getLine(i);
+    lines.push({ text: line.translateToString(false), wrapped: line.isWrapped });
+  }
+  const all = whole(lines, [...current.widths]), text = some => document.createTextNode(some.map(row => row.text).join("\n"));
+  const before = text(all.filter(row => row.at < buffer.viewportY)), now = text(all.filter(row => row.at >= buffer.viewportY));
+  now.data = now.data.trimEnd();
+  if (before.data) before.data += "\n";
+  $("links").replaceChildren(...links(all).map(url => {
+    const row = el("button", "row"), text = el("div");
+    text.append(el("span", "", url));
+    row.setAttribute("aria-label", `Copiar ${url}`);
+    row.append(icon("copy"), text);
+    row.onclick = () => { Phone.copy(url); taken(row); };
+    return row;
+  }));
+  $("copy-text").style.fontSize = `${term.options.fontSize}px`;
+  $("copy-text").replaceChildren(before, now);
+  $("text").blur();
+  $("copying").hidden = false;
+  for (const e of $("terminal").children) e.inert = e !== $("copying");
+  $("links").scrollTop = 0;
+  // Opens where the terminal was.
+  const at = document.createRange();
+  at.selectNodeContents(now);
+  $("copy-text").scrollTop = 0;
+  $("copy-text").scrollTop = buffer.viewportY === buffer.baseY ? $("copy-text").scrollHeight
+    : at.getBoundingClientRect().top - $("copy-text").getBoundingClientRect().top - 12;
+}
+function taken(row) {
+  for (const r of $("links").children) { r.classList.toggle("done", r === row); r.querySelector("use").setAttribute("href", r === row ? "#done" : "#copy"); }
+}
+function closeCopy() {
+  $("copying").hidden = true;
+  $("copy-text").replaceChildren();
+  $("links").replaceChildren();
+  for (const e of $("terminal").children) e.inert = false;
+}
+$("take").onclick = openCopy;
+$("all").onclick = () => { Phone.copy($("copy-text").textContent); taken(null); };
+// A long press, before xterm takes it for a right click.
+$("screen").addEventListener("contextmenu", event => { event.preventDefault(); event.stopPropagation(); touch = null; openCopy(); }, true);
+
 // Fingers: one scrolls, two change the letter size.
 let touch = null;
 const apart = e => Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
@@ -440,6 +491,7 @@ $("end").onclick = async () => {
 function leave() {
   const t = current;
   current = null;
+  closeCopy();
   if (open && !t.over) call(t.computer.id, "leave", { terminal_id: t.row.id }).catch(() => {});
   t.term.dispose();
   $("text").value = "";
@@ -448,6 +500,7 @@ function leave() {
 function back() {
   if ($("open").open) { $("open").close(); return true; }
   if ($("confirm").open) { $("confirm").close("no"); return true; }
+  if (screen === "terminal" && !$("copying").hidden) { closeCopy(); return true; }
   if (screen === "terminal") { leave(); return true; }
   if (screen === "link" && computers.length) { show("list"); return true; }
   return false;
