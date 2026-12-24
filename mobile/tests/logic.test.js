@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CHUNK, bytes, chunks, control, failure, keyBytes, links, newer, pasted, rows, waitingFirst, whole } from "../web/logic.js";
+import { CHUNK, KEYS, bytes, chunks, control, failure, glance, keyBytes, links, newer, pasted, rows, waitingFirst, whole } from "../web/logic.js";
 
 test("keys", () => {
   assert.equal(keyBytes("A", false), "\x1b[A");
@@ -92,4 +92,16 @@ test("a link the computer cut is completed with the one seen before", () => {
   assert.deepEqual(text([url]), [url, "listo"]);
   assert.deepEqual(text([url, url + "2"]), text([])); // two fit: no guess
   assert.deepEqual(whole(screen(16, url.slice(0, 16), url.slice(16)), [16], [url]).map(row => row.text), [url]);
+});
+
+test("every key fits in two rows of six with Copiar, and each arrow has its opposite", () => {
+  assert.equal(KEYS.length, 11);
+  const action = name => KEYS.find(key => key[0] === name)[2];
+  assert.equal(action("Izquierda"), "backward character");
+  assert.equal(action("Derecha"), "forward character");
+});
+
+test("a card shows the last rows with something to read", () => {
+  assert.deepEqual(glance(["uno  ", "", "────────", "│      │", "dos", "  tres", ""], 2), ["dos", "  tres"]);
+  assert.deepEqual(glance(["", "  "], 5), []);
 });

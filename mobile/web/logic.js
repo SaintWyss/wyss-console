@@ -1,10 +1,11 @@
 // What can be decided without a phone: tested with `pnpm test`.
 export const CHUNK = 4096;
 
+/** Two rows of six, with the place of Copiar at the start of the second: every key in sight and the
+ * arrows as in a keyboard. Name, bytes, what it does to the text being written and its icon. */
 export const KEYS = [
-  ["Esc", "\x1b"], ["Tab", "\t"], ["Ctrl", null],
-  ["←", "D"], ["↑", "A"], ["↓", "B"], ["→", "C"],
-  ["Enter", "\r"], ["Borrar", "\x7f"], ["Shift Tab", "\x1b[Z"], ["Ctrl C", "\x03"],
+  ["Esc", "\x1b"], ["Tab", "\t"], ["Ctrl", null], ["Borrar", "\x7f", "delete", "erase"], ["Arriba", "A", "backward line", "up"], ["Enter", "\r"],
+  ["Shift Tab", "\x1b[Z"], ["Ctrl C", "\x03"], ["Izquierda", "D", "backward character", "left"], ["Abajo", "B", "forward line", "down"], ["Derecha", "C", "forward character", "right"],
 ];
 
 /** Arrows change with the mode the program asked for. */
@@ -52,6 +53,9 @@ export function rows(terminals, sessions) {
   });
 }
 export const waitingFirst = rows => rows.toSorted((a, b) => (b.kind === "waiting") - (a.kind === "waiting"));
+
+/** The last rows of a terminal that say something, for its card: without blanks or drawn lines. */
+export const glance = (lines, count) => lines.map(l => l.trimEnd()).filter(l => /[^\s\u2500-\u259f]/.test(l)).slice(-count);
 
 const LINK = /https?:\/\/[^\s<>"'`|\\^{}\u2500-\u259f]+/g;
 

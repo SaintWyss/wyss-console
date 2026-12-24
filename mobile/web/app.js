@@ -1,4 +1,4 @@
-import { KEYS, bytes, chunks, control, failure, keyBytes, links, newer, pasted, rows, waitingFirst, whole } from "./logic.js";
+import { KEYS, bytes, chunks, control, failure, glance, keyBytes, links, newer, pasted, rows, waitingFirst, whole } from "./logic.js";
 
 const $ = id => document.getElementById(id);
 const sleep = ms => new Promise(done => setTimeout(done, ms));
@@ -63,15 +63,60 @@ function draw() {
       if (c.at) box.append(el("p", "muted", `Última conexión: ${new Date(c.at).toLocaleString("es-AR", { dateStyle: "short", timeStyle: "short" })}`));
     } else if (!state.rows.length) box.append(el("p", "muted", "No hay terminales abiertas."));
     else for (const r of waitingFirst(state.rows)) {
-      const row = el("button", `row ${r.kind}`), copy = el("div");
+      const card = el("div", `card ${r.kind}`), pick = el("button", "pick"), copy = el("div"), end = el("button", "icon"), text = el("pre");
       copy.append(el("b", "", r.name), el("span", "", r.folder));
-      if (r.text) copy.append(el("span", "signal", r.text));
-      row.append(icon(r.kind || "prompt"), copy);
-      row.onclick = () => enter(c, r);
-      box.append(row);
+      pick.append(icon(r.kind || "prompt"), copy);
+      if (r.text) pick.append(el("span", "signal", r.text));
+      text.dataset.of = r.id;
+      text.setAttribute("aria-hidden", "true");
+      text.textContent = looks.get(r.id) ?? "";
+      pick.append(text);
+      pick.onclick = () => enter(c, r);
+      end.setAttribute("aria-label", `Cerrar ${r.name}`);
+      end.append(icon("close"));
+      end.onclick = () => close(c, r);
+      card.append(pick, end);
+      box.append(card);
     }
     return box;
   }));
+}
+// Cards: what each terminal shows, followed without taking its size from the computer.
+const looks = new Map(), peeks = new Map(); // terminal id → its last rows; the copy that reads them
+async function peek(c, r) {
+  if (peeks.get(r.id)?.busy) return;
+  const p = peeks.get(r.id) ?? { from: null }, terminal_id = r.id;
+  peeks.set(r.id, p);
+  p.busy = true;
+  const put = data => new Promise(done => p.term.write(bytes(data), done));
+  try {
+    if (p.from === null) {
+      const s = await call(c.id, "term_screen", { terminal_id, scrollback_lines: 0 });
+      if (peeks.get(r.id) !== p || !s.available) return;
+      p.term?.dispose();
+      p.term = new Terminal({ rows: s.size?.rows ?? 24, cols: s.size?.cols ?? 80, scrollback: 0, disableStdin: true });
+      await put(s.repaint);
+      p.from = s.at;
+    } else {
+      const s = await call(c.id, "term_read", { terminal_id, from: p.from, wait_ms: 0 });
+      if (peeks.get(r.id) !== p) return;
+      const size = s.status?.size;
+      if (s.truncated || size && (size.rows !== p.term.rows || size.cols !== p.term.cols)) { p.from = null; return; }
+      if (!s.data) return;
+      await put(s.data);
+      p.from = s.next;
+    }
+    if (peeks.get(r.id) !== p) return;
+    const buffer = p.term.buffer.active, lines = [];
+    for (let i = 0; i < p.term.rows; i++) lines.push(buffer.getLine(buffer.baseY + i)?.translateToString(true) ?? "");
+    looks.set(r.id, glance(lines, 5).join("\n"));
+    const text = document.querySelector(`pre[data-of="${CSS.escape(r.id)}"]`);
+    // In its place: a card made again under a finger would lose the touch.
+    if (text) text.textContent = looks.get(r.id);
+  } catch { p.from = null; } finally { p.busy = false; }
+}
+function unpeek(keep = () => false) {
+  for (const [id, p] of peeks) if (!keep(id)) { peeks.delete(id); p.term?.dispose(); }
 }
 const busy = new Set();
 function refresh() {
@@ -85,8 +130,9 @@ function refresh() {
         seen.set(c.id, { rows: rows(list, activity?.sessions) });
         if (first) { c.at = Date.now(); save(); offer(c); }
         watch(c);
+        if (screen === "list") for (const r of seen.get(c.id).rows) peek(c, r);
       }, e => { if (e.code !== "locked" && !current) seen.set(c.id, { error: e.code === "outcome_unknown" ? "unreachable" : e.code }); })
-      .finally(() => { busy.delete(c.id); if (screen === "list") draw(); else drawTabs(); });
+      .finally(() => { busy.delete(c.id); const now = new Set([...seen.values()].flatMap(s => s.rows ?? []).map(r => r.id)); unpeek(id => now.has(id)); if (screen === "list") draw(); else drawTabs(); });
   }
 }
 setInterval(refresh, 3000);
@@ -292,14 +338,7 @@ function drawTabs() {
     pick.append(icon(r.kind || "prompt"), el("span", "", r.name));
     pick.setAttribute("aria-label", r.text ? `${r.name}, ${r.text}` : r.name);
     tab.append(pick);
-    if (mine) {
-      const end = el("button", "icon");
-      pick.setAttribute("aria-current", "true");
-      end.setAttribute("aria-label", `Cerrar ${r.name}`);
-      end.append(icon("close"));
-      end.onclick = close;
-      tab.append(end);
-    } else pick.onclick = () => go(current.computer, r);
+    if (mine) pick.setAttribute("aria-current", "true"); else pick.onclick = () => go(current.computer, r);
     return tab;
   }));
   $("tabs").scrollLeft = at;
@@ -311,6 +350,7 @@ let ctrl = false;
 function setCtrl(on) { ctrl = on; $("ctrl").setAttribute("aria-pressed", on); }
 
 function enter(computer, row) {
+  unpeek();
   const term = new Terminal({ fontSize: Number(localStorage.fontSize) || 13, fontFamily: "monospace", scrollback: 1000, disableStdin: true, theme: theme(), linkHandler: { activate() {} }, cursorBlink: false, overviewRuler: { width: 6 } });
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
@@ -323,6 +363,7 @@ function enter(computer, row) {
   drawTabs();
   refresh();
   setCtrl(false);
+  $("screen").scrollLeft = 0;
   // ponytail: xterm's own keyboard and its answers to queries are not used; the computer already answers them.
   term.open($("screen"));
   status("Conectando…");
@@ -407,13 +448,37 @@ function send(t, text) {
   t.sending = job;
   return job;
 }
-for (const [name, sequence] of KEYS) {
-  const key = el("button", "", name);
+/** The arrows and the delete key work on the text being written; without one, on the terminal. */
+function edit(action) {
+  const field = $("text");
+  if (!action || !field.value || document.activeElement !== field) return false;
+  if (action === "delete") document.execCommand("delete");
+  else getSelection().modify("move", ...action.split(" "));
+  return true;
+}
+/** Once per touch, and again and again while it is held. Each one waits for the last: none is left over on release. */
+function press(key, act) {
+  let finger = 0, held = false;
+  key.addEventListener("pointerdown", async () => {
+    const mine = ++finger;
+    held = false;
+    await sleep(400);
+    while (mine === finger && !key.disabled && current) { held = true; await Promise.all([act(), sleep(60)]); }
+  });
+  for (const end of ["pointerup", "pointercancel", "pointerleave"]) key.addEventListener(end, () => { finger++; });
+  key.onclick = () => { if (!held) act(); held = false; };
+}
+for (const [name, sequence, action, drawing] of KEYS) {
+  const key = el("button", "", drawing ? undefined : name);
   key.type = "button";
+  if (drawing) { key.append(icon(drawing)); key.setAttribute("aria-label", name); }
   if (sequence === null) { key.id = "ctrl"; key.setAttribute("aria-pressed", "false"); key.onclick = () => { setCtrl(!ctrl); if (ctrl) $("text").focus(); }; }
-  else key.onclick = () => { if (current) send(current, keyBytes(sequence, current.term.modes.applicationCursorKeysMode)); };
+  else {
+    const act = () => edit(action) || current && send(current, keyBytes(sequence, current.term.modes.applicationCursorKeysMode));
+    if (action) press(key, act); else key.onclick = act;
+  }
   // Keeps the keyboard open while keys are pressed.
-  key.onpointerdown = event => event.preventDefault();
+  key.addEventListener("pointerdown", event => event.preventDefault());
   $("keys").append(key);
 }
 // With Ctrl on, the next letter is a key and not text. An Android keyboard composes and its input
@@ -432,6 +497,7 @@ $("write").onsubmit = async event => {
   event.preventDefault();
   const t = current, text = $("text").value;
   if (!t?.live) return;
+  t.term.scrollToBottom();
   $("text").value = "";
   // Enter goes apart: together, some programs take it as part of a paste.
   const sent = !text || await send(t, pasted(text, t.term.modes.bracketedPasteMode));
@@ -490,49 +556,110 @@ $("all").onclick = () => { Phone.copy($("copy-text").textContent); taken(null); 
 // A long press, before xterm takes it for a right click.
 $("screen").addEventListener("contextmenu", event => { event.preventDefault(); event.stopPropagation(); touch = null; openCopy(); }, true);
 
-// Fingers: one scrolls, two change the letter size.
-let touch = null;
+// Fingers: up and down scrolls, to the sides changes of terminal, a tap writes and two change the letter size.
+let touch = null, glide = 0;
 const apart = e => Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+const still = matchMedia("(prefers-reduced-motion: reduce)");
+function scroll(t, lines) {
+  if (t.term.modes.mouseTrackingMode === "none" && t.term.buffer.active.type !== "alternate") return t.term.scrollLines(lines);
+  // The program scrolls by itself, far away: what the finger adds meanwhile goes together.
+  t.turn = (t.turn ?? 0) + lines;
+  if (t.turning) return;
+  t.turning = true;
+  (async () => {
+    while (t.turn && current === t && t.live) {
+      const n = Math.max(-20, Math.min(20, t.turn));
+      t.turn = 0;
+      await send(t, (t.term.modes.mouseTrackingMode !== "none" ? `\x1b[<${n > 0 ? 65 : 64};1;1M` : keyBytes(n > 0 ? "B" : "A", t.term.modes.applicationCursorKeysMode)).repeat(Math.abs(n)));
+    }
+    t.turn = 0;
+    t.turning = false;
+  })();
+}
+const height = t => t.term.options.fontSize * 1.3;
+function coast(t, speed) {
+  let left = 0, last = performance.now();
+  const step = now => {
+    if (current !== t || Math.abs(speed) < 0.05) return;
+    left += speed * (now - last);
+    speed *= 0.996 ** (now - last);
+    last = now;
+    const lines = Math.trunc(left / height(t));
+    if (lines) { left -= lines * height(t); t.term.scrollLines(lines); }
+    glide = requestAnimationFrame(step);
+  };
+  glide = requestAnimationFrame(step);
+}
+/** The terminal beside this one; at the end there is none. */
+function beside(step) {
+  const all = tabs();
+  return all[all.findIndex(r => r.id === current.row.id) + step];
+}
+function slide(from) {
+  if (!still.matches) $("screen").animate([{ transform: `translateX(${from}px)`, opacity: 0.3 }, { transform: "none", opacity: 1 }], { duration: 180, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" });
+}
 $("screen").addEventListener("touchstart", e => {
-  touch = e.touches.length === 2 ? { apart: apart(e), size: current.term.options.fontSize } : { x: e.touches[0].clientX, y: e.touches[0].clientY };
+  cancelAnimationFrame(glide);
+  const { clientX, clientY } = e.touches[0];
+  touch = e.touches.length === 2 ? { apart: apart(e), size: current.term.options.fontSize }
+    : { x: clientX, y: clientY, fromX: clientX, fromY: clientY, at: e.timeStamp, start: e.timeStamp, speed: 0, way: null };
 }, { passive: true });
 $("screen").addEventListener("touchmove", e => {
   const t = current;
   if (!t || !touch) return;
-  if (touch.apart && e.touches.length === 2) {
-    t.term.options.fontSize = Math.round(Math.min(24, Math.max(8, touch.size * apart(e) / touch.apart)));
+  if (touch.apart) {
+    if (e.touches.length === 2) t.term.options.fontSize = Math.round(Math.min(24, Math.max(8, touch.size * apart(e) / touch.apart)));
     return;
   }
-  if (touch.y === undefined) return;
-  const { clientX, clientY } = e.touches[0], height = t.term.options.fontSize * 1.3, lines = Math.trunc((touch.y - clientY) / height);
-  $("screen").scrollLeft += touch.x - clientX;
-  touch.x = clientX;
-  if (!lines) return;
-  touch.y -= lines * height;
-  if (t.term.modes.mouseTrackingMode !== "none") send(t, `\x1b[<${lines > 0 ? 65 : 64};1;1M`.repeat(Math.abs(lines)));
-  else if (t.term.buffer.active.type === "alternate") send(t, keyBytes(lines > 0 ? "B" : "A", t.term.modes.applicationCursorKeysMode).repeat(Math.abs(lines)));
-  else t.term.scrollLines(lines);
+  const { clientX, clientY } = e.touches[0], dx = clientX - touch.fromX, dy = clientY - touch.fromY, box = $("screen");
+  if (!touch.way) {
+    if (Math.hypot(dx, dy) < 10) return;
+    touch.way = Math.abs(dy) > Math.abs(dx) * 0.7 ? "scroll" : box.scrollWidth > box.clientWidth + 1 ? "pan" : "swipe";
+    touch.x = clientX;
+  }
+  if (touch.way === "pan") { box.scrollLeft += touch.x - clientX; touch.x = clientX; return; }
+  if (touch.way === "swipe") { touch.dx = dx; box.style.transform = `translateX(${beside(dx < 0 ? 1 : -1) ? dx : dx / 5}px)`; return; }
+  const moved = touch.y - clientY, time = Math.max(1, e.timeStamp - touch.at);
+  touch.speed = touch.speed * 0.6 + moved / time * 0.4;
+  touch.at = e.timeStamp;
+  touch.y = clientY;
+  touch.rest = (touch.rest ?? 0) + moved;
+  const lines = Math.trunc(touch.rest / height(t));
+  if (lines) { touch.rest -= lines * height(t); scroll(t, lines); }
 }, { passive: true });
-$("screen").addEventListener("touchend", () => {
-  if (touch?.apart && current) { localStorage.fontSize = current.term.options.fontSize; claim(current).catch(() => {}); }
+function lift(e) {
+  const was = touch, t = current;
   touch = null;
-}, { passive: true });
+  $("screen").style.transform = "";
+  if (!was || !t) return;
+  if (was.apart) { localStorage.fontSize = t.term.options.fontSize; claim(t).catch(() => {}); return; }
+  if (e.type === "touchcancel") return;
+  if (was.way === "swipe") {
+    const step = was.dx < 0 ? 1 : -1, other = Math.abs(was.dx) > 70 && beside(step);
+    if (other) { go(t.computer, other); slide(step * 80); } else slide(was.dx / 3);
+  } else if (was.way === "scroll") {
+    if (e.timeStamp - was.at < 60 && t.term.modes.mouseTrackingMode === "none" && t.term.buffer.active.type !== "alternate") coast(t, was.speed);
+  } else if (!was.way && e.timeStamp - was.start < 350) {
+    // The clicks that Android makes up from a tap would take the focus away again.
+    e.preventDefault();
+    if (document.activeElement === $("text")) $("text").blur(); else $("text").focus();
+  }
+}
+$("screen").addEventListener("touchend", lift);
+$("screen").addEventListener("touchcancel", lift);
 let settle;
 new ResizeObserver(() => { clearTimeout(settle); settle = setTimeout(() => { if (current?.live) claim(current).catch(() => {}); }, 250); }).observe($("screen"));
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { if (current) current.term.options.theme = theme(); });
 
-async function close() {
-  const t = current;
-  if (!t || t.over) return t && next();
-  if (!await sure(`¿Cerrar ${t.row.name}?`, "Se corta lo que esté corriendo ahí.", "Cerrar") || current !== t) return;
-  try { await call(t.computer.id, "term_close", { terminal_id: t.row.id }); t.over = true; if (current === t) next(); }
-  catch (e) { if (current === t) status(e.code === "outcome_unknown" ? "La PC no confirmó el cierre." : failure(e.code), true); }
-}
-/** The tab beside the one that closed, or the list. */
-function next() {
-  const t = current, all = tabs(), at = all.findIndex(r => r.id === t.row.id), beside = all[at + 1] ?? all[at - 1], state = seen.get(t.computer.id);
-  if (state?.rows) state.rows = state.rows.filter(r => r.id !== t.row.id);
-  if (beside) go(t.computer, beside); else leave();
+async function close(c, r) {
+  if (!await sure(`¿Cerrar ${r.name}?`, "Se corta lo que esté corriendo ahí.", "Cerrar")) return;
+  try {
+    await call(c.id, "term_close", { terminal_id: r.id });
+    const state = seen.get(c.id);
+    if (state?.rows) state.rows = state.rows.filter(other => other.id !== r.id);
+    for (const kept of [drafts, known, looks]) kept.delete(r.id);
+    draw();
+  } catch (e) { tellList(e.code === "outcome_unknown" ? "La PC no confirmó el cierre." : failure(e.code)); }
 }
 function go(computer, row) { if (current) drop(); enter(computer, row); }
 function leave() { drop(); show("list"); }

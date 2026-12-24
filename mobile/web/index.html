@@ -11,6 +11,13 @@
 <body>
 <svg hidden>
   <symbol id="back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
+  <symbol id="send" viewBox="0 0 24 24"><path d="M4 12L20 5l-4 15-4.500-6zM11.500 14L20 5"/></symbol>
+  <symbol id="all-open" viewBox="0 0 24 24"><path d="M4 5h16v6H4zM4 15h16v5H4z"/></symbol>
+  <symbol id="up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+  <symbol id="down" viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></symbol>
+  <symbol id="left" viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></symbol>
+  <symbol id="right" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+  <symbol id="erase" viewBox="0 0 24 24"><path d="M9 5h12v14H9l-6-7zM12 9.500l5 5M17 9.500l-5 5"/></symbol>
   <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
   <symbol id="close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
   <symbol id="scanner" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5M8 12h8"/></symbol>
@@ -43,10 +50,10 @@
   <p id="link-text" role="status"></p>
 </section>
 <section id="terminal" hidden>
-  <header><button class="icon back" aria-label="Volver"><svg><use href="#back"/></svg></button><nav id="tabs" aria-label="Terminales"></nav><button id="launch" class="launch"><svg aria-hidden="true"><use href="#plus"/></svg>Launch</button><p id="state" role="status"></p></header>
+  <header><button class="icon back" aria-label="Ver todas las terminales"><svg><use href="#all-open"/></svg></button><nav id="tabs" aria-label="Terminales"></nav><button id="launch" class="icon" aria-label="Launch"><svg aria-hidden="true"><use href="#plus"/></svg></button><p id="state" role="status"></p></header>
   <div id="screen"></div>
-  <div id="keys" role="toolbar" aria-label="Teclas"><button id="take" type="button"><svg aria-hidden="true"><use href="#copy"/></svg>Copiar</button></div>
-  <form id="write"><textarea id="text" rows="1" aria-label="Texto para la terminal" placeholder="Escribir…" autocapitalize="off" autocomplete="off" spellcheck="false"></textarea><button class="primary">Enviar</button></form>
+  <div id="keys" role="toolbar" aria-label="Teclas"><button id="take" type="button">Copiar</button></div>
+  <form id="write"><textarea id="text" rows="1" aria-label="Texto para la terminal" placeholder="Escribir…" autocapitalize="off" autocomplete="off" spellcheck="false"></textarea><button class="primary icon" aria-label="Enviar"><svg aria-hidden="true"><use href="#send"/></svg></button></form>
   <div id="copying" role="dialog" aria-labelledby="copying-title" hidden>
     <header><button class="icon back" aria-label="Volver a la terminal"><svg><use href="#back"/></svg></button><h1 id="copying-title">Copiar</h1><button id="all" class="secondary">Copiar todo</button></header>
     <div id="links"></div>
