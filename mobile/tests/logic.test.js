@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CHUNK, KEYS, bytes, chunks, control, failure, glance, keyBytes, links, newer, pasted, rows, waitingFirst, whole } from "../web/logic.js";
+import { CHUNK, KEYS, bytes, chunks, control, failure, groups, keyBytes, links, newer, pasted, rows, waitingFirst, whole } from "../web/logic.js";
 
 test("keys", () => {
   assert.equal(keyBytes("A", false), "\x1b[A");
@@ -101,7 +101,8 @@ test("every key fits in two rows of six with Copiar, and each arrow has its oppo
   assert.equal(action("Derecha"), "forward character");
 });
 
-test("a card shows the last rows with something to read", () => {
-  assert.deepEqual(glance(["uno  ", "", "────────", "│      │", "dos", "  tres", ""], 2), ["dos", "  tres"]);
-  assert.deepEqual(glance(["", "  "], 5), []);
+test("terminals go by project, in the order of the computer", () => {
+  const r = (id, folder) => ({ id, folder });
+  assert.deepEqual(groups([r(1, "b"), r(2, "a"), r(3, "b")]).map(([name, all]) => [name, all.map(x => x.id)]), [["b", [1, 3]], ["a", [2]]]);
+  assert.deepEqual(groups([]), []);
 });

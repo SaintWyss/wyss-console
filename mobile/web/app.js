@@ -1,4 +1,4 @@
-import { KEYS, bytes, chunks, control, failure, glance, keyBytes, links, newer, pasted, rows, waitingFirst, whole } from "./logic.js";
+import { KEYS, bytes, chunks, control, failure, groups, keyBytes, links, newer, pasted, rows, waitingFirst, whole } from "./logic.js";
 
 const $ = id => document.getElementById(id);
 const sleep = ms => new Promise(done => setTimeout(done, ms));
@@ -19,16 +19,17 @@ let computers = JSON.parse(Phone.computers());
 const save = () => Phone.saveComputers(JSON.stringify(computers));
 const seen = new Map(); // computer id → { rows, error }
 let open = false, screen = "locked", current = null;
+let going = null; // the terminal of a notification that was touched, once there is a link
 
 function show(name) {
   screen = name;
   for (const s of document.querySelectorAll("section")) s.hidden = s.id !== name;
   if (name !== "link") stopCamera();
   $("link").querySelector(".back").hidden = !computers.length;
-  if (name === "list") { draw(); refresh(); }
+  if (name === "list") { land(); refresh(); }
+  draw();
 }
 
-// List
 function icon(name) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"), use = document.createElementNS("http://www.w3.org/2000/svg", "use");
   use.setAttribute("href", `#${name}`); svg.setAttribute("aria-hidden", "true"); svg.append(use);
@@ -40,88 +41,159 @@ function el(tag, className, text) {
   if (text !== undefined) e.textContent = text;
   return e;
 }
-let drawn = "";
+// Menu: every terminal by project, what can be opened and the rest of the app.
+const menu = $("menu"), still = matchMedia("(prefers-reduced-motion: reduce)");
+const saved = new Map(), folds = new Map(); // computer id → its launches, or why there are none; its list of them, shown or not
+let opening = null, trouble = null, drawn = "";
+const same = (a, c, id) => a?.pc === c.id && a.id === id;
+function item(kind, name, hint, act) {
+  const b = el("button", `item ${kind}`);
+  b.append(icon(kind || "prompt"), el("span", "", name));
+  if (hint) b.append(el("small", "", hint));
+  b.onclick = act;
+  return b;
+}
+function entry(c, id, name, full, run) {
+  const now = same(opening, c, id), b = item("plus", name, now ? "Abriendo…" : full ? "Acceso total" : "", () => launch(c, id, run));
+  b.classList.toggle("full", full && !now);
+  b.disabled = !!opening;
+  return same(trouble, c, id) ? [b, el("p", "error", trouble.text)] : [b];
+}
 function draw() {
-  const now = JSON.stringify([computers, [...seen]]);
+  drawTitle();
+  if (!menu.open) return;
+  const now = JSON.stringify([computers, [...seen], [...saved], opening, trouble, current?.row.id]);
   if (now === drawn) return;
   drawn = now;
+  $("menu-title").textContent = computers.length === 1 ? computers[0].name : "Wyss Console";
+  const at = $("computers").scrollTop;
   $("computers").replaceChildren(...computers.map(c => {
-    const box = el("div", "computer"), head = el("div", "computer-head"), remove = el("button", "icon"), state = seen.get(c.id);
-    const add = el("button", "launch primary");
-    add.setAttribute("aria-label", `Launch en ${c.name}`);
-    add.append(icon("plus"), "Launch");
-    add.onclick = () => choose(c);
-    add.disabled = !state?.rows;
-    remove.setAttribute("aria-label", `Quitar ${c.name}`);
-    remove.append(icon("trash"));
-    remove.onclick = () => forget(c);
-    head.append(el("h2", "", c.name), remove, add);
-    box.append(head);
-    if (!state) box.append(el("p", "muted", "Conectando…"));
+    const box = el("div", "computer"), state = seen.get(c.id), fold = el("details"), launches = saved.get(c.id);
+    if (computers.length > 1) box.append(el("h2", "", c.name));
+    if (!state) box.append(el("p", "", "Conectando…"));
     else if (state.error) {
       box.append(el("p", "error", failure(state.error)));
-      if (c.at) box.append(el("p", "muted", `Última conexión: ${new Date(c.at).toLocaleString("es-AR", { dateStyle: "short", timeStyle: "short" })}`));
-    } else if (!state.rows.length) box.append(el("p", "muted", "No hay terminales abiertas."));
-    else for (const r of waitingFirst(state.rows)) {
-      const card = el("div", `card ${r.kind}`), pick = el("button", "pick"), copy = el("div"), end = el("button", "icon"), text = el("pre");
-      copy.append(el("b", "", r.name), el("span", "", r.folder));
-      pick.append(icon(r.kind || "prompt"), copy);
-      if (r.text) pick.append(el("span", "signal", r.text));
-      text.dataset.of = r.id;
-      text.setAttribute("aria-hidden", "true");
-      text.textContent = looks.get(r.id) ?? "";
-      pick.append(text);
-      pick.onclick = () => enter(c, r);
-      end.setAttribute("aria-label", `Cerrar ${r.name}`);
-      end.append(icon("close"));
-      end.onclick = () => close(c, r);
-      card.append(pick, end);
-      box.append(card);
+      if (c.at) box.append(el("p", "", `Última conexión: ${new Date(c.at).toLocaleString("es-AR", { dateStyle: "short", timeStyle: "short" })}`));
+    } else if (!state.rows.length) box.append(el("p", "", "No hay terminales abiertas."));
+    for (const [folder, all] of groups(state?.rows ?? [])) {
+      box.append(el("h3", "", folder), ...all.map(r => {
+        const b = item(r.kind, r.name, r.text, () => { closeMenu(); if (current?.row.id !== r.id) go(c, r); });
+        if (current?.row.id === r.id) b.setAttribute("aria-current", "true");
+        b.oncontextmenu = event => { event.preventDefault(); close(c, r); };
+        return b;
+      }));
     }
+    if (state?.rows) {
+      fold.open = folds.get(c.id) ?? computers.length === 1;
+      fold.ontoggle = () => folds.set(c.id, fold.open);
+      fold.append(el("summary", "", "Abrir"), ...entry(c, "", "Terminal nueva", false, () => call(c.id, "term_create", { size: { rows: 24, cols: 80 } }).then(t => ({ id: t.terminal_id, name: "Terminal" }))));
+      if (Array.isArray(launches)) fold.append(...launches.flatMap(l => entry(c, l.id, l.name, l.full_access, () => call(c.id, "launch", { id: l.id }).then(t => ({ id: t.terminal_id, name: t.title || l.name })))));
+      else fold.append(el("p", launches ? "error" : "", launches ? `No se pudieron leer los lanzamientos. ${launches.error}` : "Leyendo los lanzamientos…"));
+      box.append(fold);
+    }
+    box.append(item("trash", `Quitar ${c.name}`, "", () => forget(c)));
     return box;
   }));
+  $("computers").scrollTop = at;
 }
-// Cards: what each terminal shows, followed without taking its size from the computer.
-const looks = new Map(), peeks = new Map(); // terminal id → its last rows; the copy that reads them
-async function peek(c, r) {
-  if (peeks.get(r.id)?.busy) return;
-  const p = peeks.get(r.id) ?? { from: null }, terminal_id = r.id;
-  peeks.set(r.id, p);
-  p.busy = true;
-  const put = data => new Promise(done => p.term.write(bytes(data), done));
+/** The bar over the terminal, and what there is to see in the menu. */
+function drawTitle() {
+  const all = current ? seen.get(current.computer.id)?.rows ?? [] : [...seen.values()].flatMap(s => s.rows ?? []);
+  const row = current && (all.find(r => r.id === current.row.id) ?? current.row), others = all.filter(r => r.kind === "waiting" && r.id !== row?.id).length;
+  if (row) {
+    $("name").textContent = row.name;
+    $("about").textContent = row.text || row.folder || "";
+    $("about").className = row.kind ?? "";
+  } else {
+    const states = computers.map(c => seen.get(c.id)), wrong = states.find(s => s?.error);
+    $("empty").textContent = states.some(s => s?.rows) ? "No hay terminales abiertas." : wrong ? failure(wrong.error) : "Conectando…";
+    $("start").hidden = !states.some(s => s?.rows);
+  }
+  for (const b of document.querySelectorAll(".burger")) {
+    b.querySelector("i").textContent = others || "";
+    b.querySelector("i").hidden = !others && !update;
+    b.setAttribute("aria-label", ["Menú", others && `${others} te ${others > 1 ? "esperan" : "espera"}`, update && "hay una versión nueva"].filter(Boolean).join(", "));
+  }
+}
+async function launch(c, id, run) {
+  if (opening) return;
+  opening = { pc: c.id, id };
+  trouble = null;
+  draw();
   try {
-    if (p.from === null) {
-      const s = await call(c.id, "term_screen", { terminal_id, scrollback_lines: 0 });
-      if (peeks.get(r.id) !== p || !s.available) return;
-      p.term?.dispose();
-      p.term = new Terminal({ rows: s.size?.rows ?? 24, cols: s.size?.cols ?? 80, scrollback: 0, disableStdin: true });
-      await put(s.repaint);
-      p.from = s.at;
-    } else {
-      const s = await call(c.id, "term_read", { terminal_id, from: p.from, wait_ms: 0 });
-      if (peeks.get(r.id) !== p) return;
-      const size = s.status?.size;
-      if (s.truncated || size && (size.rows !== p.term.rows || size.cols !== p.term.cols)) { p.from = null; return; }
-      if (!s.data) return;
-      await put(s.data);
-      p.from = s.next;
-    }
-    if (peeks.get(r.id) !== p) return;
-    const buffer = p.term.buffer.active, lines = [];
-    for (let i = 0; i < p.term.rows; i++) lines.push(buffer.getLine(buffer.baseY + i)?.translateToString(true) ?? "");
-    looks.set(r.id, glance(lines, 5).join("\n"));
-    const text = document.querySelector(`pre[data-of="${CSS.escape(r.id)}"]`);
-    // In its place: a card made again under a finger would lose the touch.
-    if (text) text.textContent = looks.get(r.id);
-  } catch { p.from = null; } finally { p.busy = false; }
+    const made = await run();
+    opening = null;
+    // Closing the menu is not wanting to go there any more.
+    if (open && menu.open) { closeMenu(); go(c, { ...made, fresh: true }); }
+  } catch (e) {
+    trouble = { pc: c.id, id, text: e.code === "outcome_unknown" ? "La PC no confirmó. Fijate arriba si se abrió antes de repetir." : e.text || failure(e.code) };
+  }
+  opening = null;
+  draw();
 }
-function unpeek(keep = () => false) {
-  for (const [id, p] of peeks) if (!keep(id)) { peeks.delete(id); p.term?.dispose(); }
+
+// The menu comes in from the side, by itself or with the finger.
+let motion = null;
+function slide(from, to, done) {
+  motion?.cancel();
+  menu.style.transform = "";
+  motion = menu.animate([{ transform: `translateX(${from}px)` }, { transform: `translateX(${to}px)` }], { duration: still.matches ? 0 : 200, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)", fill: "forwards" });
+  motion.onfinish = () => { motion?.cancel(); motion = null; done?.(); };
+}
+let byBack = false;
+/** `from`: where a finger is bringing it from; without one it comes in whole. */
+function openMenu(from) {
+  if (screen === "locked" || !$("locked").hidden || menu.open && !motion) return;
+  $("text").blur();
+  byBack = false;
+  drawn = "";
+  trouble = null;
+  if (!menu.open) menu.showModal();
+  if (from === undefined) slide(-menu.offsetWidth, 0); else menu.style.transform = `translateX(${from}px)`;
+  draw();
+  refresh();
+  for (const c of computers) call(c.id, "launches").then(list => saved.set(c.id, list), e => { if (!Array.isArray(saved.get(c.id))) saved.set(c.id, { error: failure(e.code) }); }).then(draw);
+}
+function closeMenu(from = 0) { if (menu.open) slide(from, -menu.offsetWidth, () => { menu.close(); }); }
+menu.addEventListener("cancel", event => { event.preventDefault(); closeMenu(); });
+menu.addEventListener("click", event => { if (event.target === menu && event.clientX > menu.offsetWidth) closeMenu(); });
+$("menu-close").onclick = () => closeMenu();
+for (const b of document.querySelectorAll(".burger")) b.onclick = () => openMenu();
+let pull = null;
+menu.addEventListener("touchstart", e => { pull = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY, dx: 0, way: null } : null; }, { passive: true });
+menu.addEventListener("touchmove", e => {
+  if (!pull) return;
+  const dx = e.touches[0].clientX - pull.x, dy = e.touches[0].clientY - pull.y;
+  if (!pull.way && Math.hypot(dx, dy) > 10) pull.way = -dx > Math.abs(dy) ? "side" : "scroll";
+  if (pull.way === "side") { pull.dx = Math.min(0, dx); menu.style.transform = `translateX(${pull.dx}px)`; }
+}, { passive: true });
+for (const end of ["touchend", "touchcancel"]) menu.addEventListener(end, () => {
+  if (pull?.way === "side") { if (pull.dx < -60) closeMenu(pull.dx); else slide(pull.dx, 0); }
+  pull = null;
+});
+/** What `plus` is for: the menu, at what can be opened in this computer. */
+function openAt() {
+  const c = current?.computer ?? computers.find(c => seen.get(c.id)?.rows) ?? computers[0];
+  folds.set(c.id, true);
+  openMenu();
+  $("computers").children[computers.indexOf(c)]?.querySelector("details")?.scrollIntoView({ block: "start" });
+}
+$("launch").onclick = $("start").onclick = openAt;
+
+/** With no terminal on screen, goes to the last one that was; if it is gone, to one that waits or the first. */
+function land() {
+  if (screen !== "list" || current || opening || going || !open) return;
+  const last = JSON.parse(localStorage.last ?? "{}"), first = computers.find(c => c.id === last.pc);
+  if (first && !seen.get(first.id)) return;
+  for (const c of first ? [first, ...computers.filter(c => c !== first)] : computers) {
+    const all = seen.get(c.id)?.rows ?? [], row = all.find(r => r.id === last.id) ?? waitingFirst(all)[0];
+    if (row) return enter(c, row);
+  }
 }
 const busy = new Set();
 function refresh() {
   if (!open || screen !== "list" && !current) return;
-  for (const c of current ? [current.computer] : computers) {
+  for (const c of current && !menu.open ? [current.computer] : computers) {
     if (busy.has(c.id)) continue;
     busy.add(c.id);
     Promise.all([call(c.id, "term_list"), call(c.id, "native_activity", { sample: false }).catch(() => null)])
@@ -130,9 +202,8 @@ function refresh() {
         seen.set(c.id, { rows: rows(list, activity?.sessions) });
         if (first) { c.at = Date.now(); save(); offer(c); }
         watch(c);
-        if (screen === "list") for (const r of seen.get(c.id).rows) peek(c, r);
-      }, e => { if (e.code !== "locked" && !current) seen.set(c.id, { error: e.code === "outcome_unknown" ? "unreachable" : e.code }); })
-      .finally(() => { busy.delete(c.id); const now = new Set([...seen.values()].flatMap(s => s.rows ?? []).map(r => r.id)); unpeek(id => now.has(id)); if (screen === "list") draw(); else drawTabs(); });
+      }, e => { if (e.code !== "locked" && !(current?.computer === c)) seen.set(c.id, { error: e.code === "outcome_unknown" ? "unreachable" : e.code }); })
+      .finally(() => { busy.delete(c.id); land(); draw(); });
   }
 }
 setInterval(refresh, 3000);
@@ -152,53 +223,11 @@ async function forget(c) {
   computers = computers.filter(other => other !== c);
   seen.delete(c.id);
   save();
-  show(computers.length ? "list" : "link");
+  if (current?.computer === c) drop();
+  if (!computers.length) { menu.close(); show("link"); }
+  else if (!current) show("list");
+  draw();
 }
-
-// Open: a new terminal or one of the launches saved in the computer.
-let choosing = null;
-async function choose(c) {
-  const mine = choosing = {};
-  $("open-title").textContent = `Abrir en ${c.name}`;
-  $("open-text").textContent = "";
-  $("open-text").className = "";
-  const plain = option("Terminal nueva", "", false, () => call(c.id, "term_create", { size: { rows: 24, cols: 80 } }).then(t => ({ id: t.terminal_id, name: "Terminal" })));
-  $("open-list").replaceChildren(plain);
-  $("open").showModal();
-  function option(name, kind, full, run) {
-    const row = el("button", "row"), copy = el("div");
-    copy.append(el("b", "", name));
-    if (kind) copy.append(el("span", "", kind));
-    if (full) copy.append(el("span", "full", "Acceso total"));
-    row.append(icon("prompt"), copy);
-    row.onclick = async () => {
-      for (const b of $("open-list").children) b.disabled = true;
-      $("open-text").className = "";
-      $("open-text").textContent = "Abriendo…";
-      try {
-        const made = await run();
-        if (choosing !== mine) return;
-        $("open").close();
-        if (open && (screen === "list" || current)) go(c, { ...made, fresh: true });
-      } catch (e) {
-        if (choosing !== mine) return;
-        $("open-text").className = "error";
-        $("open-text").textContent = e.code === "outcome_unknown" ? "La PC no confirmó. Fijate en la lista si se abrió antes de repetir." : e.text || failure(e.code);
-        for (const b of $("open-list").children) b.disabled = false;
-      }
-    };
-    return row;
-  }
-  try {
-    const saved = await call(c.id, "launches");
-    if (choosing === mine) $("open-list").append(...saved.map(l => option(l.name, l.kind, l.full_access,
-      () => call(c.id, "launch", { id: l.id }).then(t => ({ id: t.terminal_id, name: t.title || l.name })))));
-  } catch (e) {
-    if (choosing === mine && !$("open-text").textContent) $("open-text").textContent = `No se pudieron leer los lanzamientos. ${failure(e.code)}`;
-  }
-}
-$("open").onclose = () => { choosing = null; refresh(); };
-$("open-cancel").onclick = () => $("open").close();
 
 // News: the computer learns the key that only hears them.
 let watcher = Phone.watcher();
@@ -217,6 +246,7 @@ $("notices").onclick = async () => {
 };
 let quiet;
 function tellList(text) {
+  openMenu();
   $("list-text").textContent = text;
   $("list-text").hidden = false;
   clearTimeout(quiet);
@@ -238,6 +268,7 @@ async function offer(c) {
   update = { ...app, id: c.id };
   tellUpdate(OFFER);
   $("update").hidden = false;
+  draw();
 }
 $("update").querySelector("button").onclick = async event => {
   const button = event.currentTarget;
@@ -296,7 +327,7 @@ async function link(code) {
   say("");
   if (screen === "link") show("list");
 }
-$("add").onclick = () => { say(""); show("link"); };
+$("add").onclick = () => { menu.close(); if (current) drop(); say(""); show("link"); };
 
 // Terminal
 function status(text, wrong) {
@@ -319,38 +350,13 @@ function theme() {
     ...(dark ? { background: "#0e0e0e", foreground: "#ececec", cursor: "#e8e3d8" } : { background: "#ffffff", foreground: "#111111", cursor: "#4a4337" }),
   };
 }
-// Tabs: the terminals of the computer in use.
 const drafts = new Map(), known = new Map(); // terminal id → what was being written; its links
-let tabbed = "";
-function tabs() {
-  const all = seen.get(current.computer.id)?.rows ?? [];
-  return all.some(r => r.id === current.row.id) ? all : [...all, current.row];
-}
-function drawTabs() {
-  if (!current) return;
-  const now = JSON.stringify([current.row.id, tabs()]);
-  if (now === tabbed) return;
-  const moved = !tabbed.startsWith(JSON.stringify([current.row.id]).slice(0, -1));
-  tabbed = now;
-  const at = $("tabs").scrollLeft;
-  $("tabs").replaceChildren(...tabs().map(r => {
-    const mine = r.id === current.row.id, tab = el("div", `tab ${r.kind ?? ""}`), pick = el("button");
-    pick.append(icon(r.kind || "prompt"), el("span", "", r.name));
-    pick.setAttribute("aria-label", r.text ? `${r.name}, ${r.text}` : r.name);
-    tab.append(pick);
-    if (mine) pick.setAttribute("aria-current", "true"); else pick.onclick = () => go(current.computer, r);
-    return tab;
-  }));
-  $("tabs").scrollLeft = at;
-  if (moved) $("tabs").querySelector("[aria-current]").parentNode.scrollIntoView({ inline: "center", block: "nearest" });
-}
-$("launch").onclick = () => { if (current) choose(current.computer); };
 
 let ctrl = false;
 function setCtrl(on) { ctrl = on; $("ctrl").setAttribute("aria-pressed", on); }
 
 function enter(computer, row) {
-  unpeek();
+  localStorage.last = JSON.stringify({ pc: computer.id, id: row.id });
   const term = new Terminal({ fontSize: Number(localStorage.fontSize) || 13, fontFamily: "monospace", scrollback: 1000, disableStdin: true, theme: theme(), linkHandler: { activate() {} }, cursorBlink: false, overviewRuler: { width: 6 } });
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
@@ -360,7 +366,6 @@ function enter(computer, row) {
   $("text").value = drafts.get(row.id) ?? "";
   $("screen").replaceChildren();
   show("terminal");
-  drawTabs();
   refresh();
   setCtrl(false);
   $("screen").scrollLeft = 0;
@@ -556,10 +561,9 @@ $("all").onclick = () => { Phone.copy($("copy-text").textContent); taken(null); 
 // A long press, before xterm takes it for a right click.
 $("screen").addEventListener("contextmenu", event => { event.preventDefault(); event.stopPropagation(); touch = null; openCopy(); }, true);
 
-// Fingers: up and down scrolls, to the sides changes of terminal, a tap writes and two change the letter size.
+// Fingers: up and down scrolls, to the right brings the menu, a tap writes and two change the letter size.
 let touch = null, glide = 0;
 const apart = e => Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
-const still = matchMedia("(prefers-reduced-motion: reduce)");
 function scroll(t, lines) {
   if (t.term.modes.mouseTrackingMode === "none" && t.term.buffer.active.type !== "alternate") return t.term.scrollLines(lines);
   // The program scrolls by itself, far away: what the finger adds meanwhile goes together.
@@ -590,14 +594,6 @@ function coast(t, speed) {
   };
   glide = requestAnimationFrame(step);
 }
-/** The terminal beside this one; at the end there is none. */
-function beside(step) {
-  const all = tabs();
-  return all[all.findIndex(r => r.id === current.row.id) + step];
-}
-function slide(from) {
-  if (!still.matches) $("screen").animate([{ transform: `translateX(${from}px)`, opacity: 0.3 }, { transform: "none", opacity: 1 }], { duration: 180, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" });
-}
 $("screen").addEventListener("touchstart", e => {
   cancelAnimationFrame(glide);
   const { clientX, clientY } = e.touches[0];
@@ -614,11 +610,12 @@ $("screen").addEventListener("touchmove", e => {
   const { clientX, clientY } = e.touches[0], dx = clientX - touch.fromX, dy = clientY - touch.fromY, box = $("screen");
   if (!touch.way) {
     if (Math.hypot(dx, dy) < 10) return;
-    touch.way = Math.abs(dy) > Math.abs(dx) * 0.7 ? "scroll" : box.scrollWidth > box.clientWidth + 1 ? "pan" : "swipe";
+    touch.way = Math.abs(dy) > Math.abs(dx) * 0.7 ? "scroll" : dx > 0 && box.scrollLeft <= 0 ? "menu" : "pan";
+    if (touch.way === "menu") openMenu(-1000);
     touch.x = clientX;
   }
   if (touch.way === "pan") { box.scrollLeft += touch.x - clientX; touch.x = clientX; return; }
-  if (touch.way === "swipe") { touch.dx = dx; box.style.transform = `translateX(${beside(dx < 0 ? 1 : -1) ? dx : dx / 5}px)`; return; }
+  if (touch.way === "menu") { touch.dx = Math.min(0, dx - menu.offsetWidth); menu.style.transform = `translateX(${touch.dx}px)`; return; }
   const moved = touch.y - clientY, time = Math.max(1, e.timeStamp - touch.at);
   touch.speed = touch.speed * 0.6 + moved / time * 0.4;
   touch.at = e.timeStamp;
@@ -630,14 +627,11 @@ $("screen").addEventListener("touchmove", e => {
 function lift(e) {
   const was = touch, t = current;
   touch = null;
-  $("screen").style.transform = "";
   if (!was || !t) return;
+  if (was.way === "menu") { if (e.type === "touchend" && was.dx > -menu.offsetWidth * 0.75) slide(was.dx, 0); else closeMenu(was.dx); return; }
   if (was.apart) { localStorage.fontSize = t.term.options.fontSize; claim(t).catch(() => {}); return; }
   if (e.type === "touchcancel") return;
-  if (was.way === "swipe") {
-    const step = was.dx < 0 ? 1 : -1, other = Math.abs(was.dx) > 70 && beside(step);
-    if (other) { go(t.computer, other); slide(step * 80); } else slide(was.dx / 3);
-  } else if (was.way === "scroll") {
+  if (was.way === "scroll") {
     if (e.timeStamp - was.at < 60 && t.term.modes.mouseTrackingMode === "none" && t.term.buffer.active.type !== "alternate") coast(t, was.speed);
   } else if (!was.way && e.timeStamp - was.start < 350) {
     // The clicks that Android makes up from a tap would take the focus away again.
@@ -657,12 +651,12 @@ async function close(c, r) {
     await call(c.id, "term_close", { terminal_id: r.id });
     const state = seen.get(c.id);
     if (state?.rows) state.rows = state.rows.filter(other => other.id !== r.id);
-    for (const kept of [drafts, known, looks]) kept.delete(r.id);
+    if (current?.row.id === r.id) { current.over = true; drop(); show("list"); }
+    for (const kept of [drafts, known]) kept.delete(r.id);
     draw();
   } catch (e) { tellList(e.code === "outcome_unknown" ? "La PC no confirmó el cierre." : failure(e.code)); }
 }
 function go(computer, row) { if (current) drop(); enter(computer, row); }
-function leave() { drop(); show("list"); }
 function drop() {
   const t = current;
   if (t.over) { drafts.delete(t.row.id); known.delete(t.row.id); }
@@ -674,10 +668,11 @@ function drop() {
   $("text").value = "";
 }
 function back() {
-  if ($("open").open) { $("open").close(); return true; }
   if ($("confirm").open) { $("confirm").close("no"); return true; }
+  // From a terminal it goes to the menu, and from there out; a menu that was opened to look only closes.
+  if (menu.open) { if (byBack) return false; closeMenu(); return true; }
   if (screen === "terminal" && !$("copying").hidden) { closeCopy(); return true; }
-  if (screen === "terminal") { leave(); return true; }
+  if (screen === "terminal" && $("locked").hidden) { openMenu(); byBack = true; return true; }
   if (screen === "link" && computers.length) { show("list"); return true; }
   return false;
 }
@@ -687,17 +682,21 @@ $("unlock").onclick = () => Phone.unlock();
 function lockedScreen(text, button) {
   $("locked-text").textContent = text;
   $("unlock").hidden = !button;
+  // They go over everything, and they name the terminals.
+  motion?.cancel();
+  motion = null;
+  for (const d of document.querySelectorAll("dialog[open]")) d.close();
   for (const s of document.querySelectorAll("section")) s.hidden = s.id !== "locked";
 }
-/** The terminal of a notification that was touched, once there is a link. */
-let going = null;
 async function follows() {
   const { computer, terminal } = going, c = computers.find(c => c.id === computer);
   going = null;
-  if (!c || current?.row.id === terminal) return;
+  if (!c || current?.row.id === terminal) return land();
   const list = await call(c.id, "term_list").catch(() => null);
   const row = list && rows(list).find(r => r.id === terminal);
-  if (!row || !open || screen === "locked") return;
+  if (!open || screen === "locked") return;
+  if (!row) return land();
+  closeMenu();
   go(c, row);
 }
 const home = () => computers.length ? "list" : "link";

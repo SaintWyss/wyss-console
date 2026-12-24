@@ -54,8 +54,8 @@ export function rows(terminals, sessions) {
 }
 export const waitingFirst = rows => rows.toSorted((a, b) => (b.kind === "waiting") - (a.kind === "waiting"));
 
-/** The last rows of a terminal that say something, for its card: without blanks or drawn lines. */
-export const glance = (lines, count) => lines.map(l => l.trimEnd()).filter(l => /[^\s\u2500-\u259f]/.test(l)).slice(-count);
+/** By project, each where its first terminal is in the computer. */
+export const groups = rows => [...Map.groupBy(rows, r => r.folder)];
 
 const LINK = /https?:\/\/[^\s<>"'`|\\^{}\u2500-\u259f]+/g;
 

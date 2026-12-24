@@ -12,7 +12,7 @@
 <svg hidden>
   <symbol id="back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
   <symbol id="send" viewBox="0 0 24 24"><path d="M4 12L20 5l-4 15-4.500-6zM11.500 14L20 5"/></symbol>
-  <symbol id="all-open" viewBox="0 0 24 24"><path d="M4 5h16v6H4zM4 15h16v5H4z"/></symbol>
+  <symbol id="lines" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10"/></symbol>
   <symbol id="up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
   <symbol id="down" viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></symbol>
   <symbol id="left" viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></symbol>
@@ -37,10 +37,8 @@
   <button id="unlock" class="primary" hidden>Desbloquear</button>
 </section>
 <section id="list" hidden>
-  <header><h1>Terminales</h1><button id="notices" class="icon" aria-label="Avisos" aria-pressed="false"><svg><use href="#bell-off"/></svg></button><button id="add" class="icon" aria-label="Vincular otra PC"><svg><use href="#scanner"/></svg></button></header>
-  <p id="list-text" role="status" hidden></p>
-  <div id="update" hidden><p id="update-text" role="status"></p><button class="primary">Actualizar</button></div>
-  <div id="computers"></div>
+  <header class="bar"><button class="icon burger"><svg aria-hidden="true"><use href="#lines"/></svg><i hidden></i></button><h1>Wyss Console</h1></header>
+  <div class="nothing"><p id="empty" role="status"></p><button id="start" class="primary" hidden>Abrir una terminal</button></div>
 </section>
 <section id="link" hidden>
   <header><button class="icon back" aria-label="Volver"><svg><use href="#back"/></svg></button><h1>Vincular PC</h1></header>
@@ -50,7 +48,7 @@
   <p id="link-text" role="status"></p>
 </section>
 <section id="terminal" hidden>
-  <header><button class="icon back" aria-label="Ver todas las terminales"><svg><use href="#all-open"/></svg></button><nav id="tabs" aria-label="Terminales"></nav><button id="launch" class="icon" aria-label="Launch"><svg aria-hidden="true"><use href="#plus"/></svg></button><p id="state" role="status"></p></header>
+  <header class="bar"><button class="icon burger"><svg aria-hidden="true"><use href="#lines"/></svg><i hidden></i></button><div><h1 id="name"></h1><p id="about"></p></div><button id="launch" class="icon" aria-label="Abrir otra"><svg aria-hidden="true"><use href="#plus"/></svg></button><p id="state" role="status"></p></header>
   <div id="screen"></div>
   <div id="keys" role="toolbar" aria-label="Teclas"><button id="take" type="button">Copiar</button></div>
   <form id="write"><textarea id="text" rows="1" aria-label="Texto para la terminal" placeholder="Escribir…" autocapitalize="off" autocomplete="off" spellcheck="false"></textarea><button class="primary icon" aria-label="Enviar"><svg aria-hidden="true"><use href="#send"/></svg></button></form>
@@ -61,7 +59,13 @@
   </div>
 </section>
 <dialog id="confirm"><p id="question"></p><p id="detail" class="muted"></p><form method="dialog"><button class="secondary" value="no">Cancelar</button><button id="yes" value="yes"></button></form></dialog>
-<dialog id="open" class="sheet"><h2 id="open-title"></h2><p id="open-text" role="status"></p><div id="open-list"></div><button id="open-cancel" class="secondary">Cancelar</button></dialog>
+<dialog id="menu" aria-labelledby="menu-title">
+  <header><h1 id="menu-title" tabindex="-1" autofocus></h1><button id="menu-close" class="icon" aria-label="Cerrar el menú"><svg aria-hidden="true"><use href="#close"/></svg></button></header>
+  <div id="update" hidden><p id="update-text" role="status"></p><button class="primary">Actualizar</button></div>
+  <p id="list-text" role="status" hidden></p>
+  <div id="computers"></div>
+  <footer><button id="notices" aria-pressed="false"><svg aria-hidden="true"><use href="#bell-off"/></svg>Avisos</button><button id="add"><svg aria-hidden="true"><use href="#scanner"/></svg>Vincular PC</button></footer>
+</dialog>
 <script src="xterm.js"></script>
 <script src="addon-fit.js"></script>
 <script src="jsqr.js"></script>
