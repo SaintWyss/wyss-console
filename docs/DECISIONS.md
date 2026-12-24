@@ -12,3 +12,5 @@
 - **Token OAuth.** El arranque por shell usa brevemente un archivo con permisos 0600 para entregar el token.
 - **Hooks del proyecto.** Claude Code carga los hooks de `.claude/settings.json` del repositorio y Wyss los deja pasar sin filtrar.
 - **Alcance de la aprobación.** La huella de aprobación excluye el contenido de los scripts que invoquen los comandos.
+- **Celulares.** Apagado de fábrica. El código sirve una vez, vence en 2 minutos, se anula a los 5 intentos fallidos y no alcanza solo: el dueño acepta el celular en la PC. Cada celular se reconoce por su clave pública; quitarlo corta su conexión en el momento. En el celular la clave queda sellada por el Keystore de Android y se abre con huella o PIN. Un envío cuya respuesta se perdió no se repite. El celular presta su tamaño a la terminal y la PC lo recupera al salir, a los 15 segundos sin lecturas o cuando alguien escribe en la ventana.
+- **`remote/` aparte.** iroh y tokio quedan en su propio `Cargo.lock`: la ventana y el host no los enlazan.

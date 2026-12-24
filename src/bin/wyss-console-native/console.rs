@@ -2068,6 +2068,8 @@ pub fn build(
             page.upcast()
         }
     });
+    settings_sections.add("phone-symbolic", t!("Phones"), crate::phones::build);
+    if cfg.host.is_some() && std::env::var_os("WYSS_CONSOLE_HOST").is_none() { crate::phones::start(); }
     settings_sections.add("dialog-password-symbolic", t!("Credentials"), || crate::credentials::build().upcast());
     settings_sections.add("emblem-synchronizing-symbolic", t!("Synchronization"), || crate::arsenal::build_sync().upcast());
     personal_button.connect_clicked({

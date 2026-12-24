@@ -4,3 +4,7 @@ __pycache__/
 *.pyc
 /.claude/
 /third_party/
+/remote/target/
+/mobile/node_modules/
+/mobile/build/
+*.apk

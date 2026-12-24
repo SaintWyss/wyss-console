@@ -18,6 +18,7 @@ mod layout;
 mod native;
 mod palette;
 mod personalization;
+mod phones;
 mod prefs;
 mod procinfo;
 mod project_instructions;

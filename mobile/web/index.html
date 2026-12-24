@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:; media-src blob: mediastream:">
+<title>Wyss Console</title>
+<link rel="stylesheet" href="xterm.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<svg hidden>
+  <symbol id="back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
+  <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="trash" viewBox="0 0 24 24"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></symbol>
+  <symbol id="prompt" viewBox="0 0 24 24"><path d="M5 7l5 5-5 5M12 17h7"/></symbol>
+  <symbol id="working" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 1-9 9"/></symbol>
+  <symbol id="done" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+  <symbol id="waiting" viewBox="0 0 24 24"><path d="M12 5v9M12 18.5v.5"/></symbol>
+</svg>
+<section id="locked">
+  <svg class="mark"><use href="#prompt"/></svg>
+  <h1>Wyss Console</h1>
+  <p id="locked-text" role="status"></p>
+  <button id="unlock" class="primary" hidden>Desbloquear</button>
+</section>
+<section id="list" hidden>
+  <header><h1>Terminales</h1><button id="add" class="icon" aria-label="Vincular otra PC"><svg><use href="#plus"/></svg></button></header>
+  <div id="computers"></div>
+</section>
+<section id="link" hidden>
+  <header><button class="icon back" aria-label="Volver"><svg><use href="#back"/></svg></button><h1>Vincular PC</h1></header>
+  <p>En la PC, abrí Ajustes, Celulares y tocá «Vincular celular».</p>
+  <div id="camera"><video id="video" muted playsinline></video><button id="scan" class="primary">Escanear código</button></div>
+  <form id="paste"><input id="code" aria-label="Código" placeholder="O pegá el código" autocomplete="off" autocapitalize="off" spellcheck="false"><button class="secondary">Vincular</button></form>
+  <p id="link-text" role="status"></p>
+</section>
+<section id="terminal" hidden>
+  <header><button class="icon back" aria-label="Volver"><svg><use href="#back"/></svg></button><div><h1 id="title"></h1><p id="state" role="status"></p></div></header>
+  <div id="screen"></div>
+  <div id="keys" role="toolbar" aria-label="Teclas"></div>
+  <form id="write"><textarea id="text" rows="1" aria-label="Texto para la terminal" placeholder="Escribir…" autocapitalize="off" autocomplete="off" spellcheck="false"></textarea><button class="primary">Enviar</button></form>
+</section>
+<dialog id="confirm"><p id="question"></p><p id="detail" class="muted"></p><form method="dialog"><button class="secondary" value="no">Cancelar</button><button class="danger" value="yes">Quitar</button></form></dialog>
+<script src="xterm.js"></script>
+<script src="addon-fit.js"></script>
+<script src="jsqr.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

@@ -5,6 +5,8 @@
 | `wyss-console` | GTK4, entrada y dibujo, pestañas, paneles y layout. Invoca los servicios locales de Workspace, Personalización y Ajustes. |
 | `wyss-host` | Retiene PTY, salida y sesiones al cerrar una ventana. |
 | `wyss-screen` | Procesa la salida bajo aislamiento. El host puede reiniciarlo y reconstruir la pantalla con el búfer disponible. |
+| `wyss-remote` | Con el acceso activado en Ajustes, Celulares, atiende por iroh a los celulares vinculados y pasa al host una lista cerrada de pedidos: listar, leer, escribir, cambiar el tamaño, pedir la pantalla y ver la actividad. Sigue vivo al cerrar la ventana. |
+| App Android (`mobile/`) | Una página en un WebView sin acceso a la red y una biblioteca Rust (`remote/src/android.rs`) que habla con `wyss-remote`. |
 
 La UI se conecta a `$XDG_RUNTIME_DIR/wyss-console/host.sock`. Si el socket está ausente o quedó obsoleto, arranca el `wyss-host` que está junto a su ejecutable. Una instancia activa con el mismo protocolo se reutiliza. El directorio del socket es privado, el socket queda con modo 0600 y el servidor valida el UID del cliente. Cada conexión transporta una solicitud y una respuesta JSON con prefijo de longitud de cuatro bytes big-endian.
 

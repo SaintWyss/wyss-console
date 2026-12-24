@@ -132,6 +132,8 @@ enum Input {
 enum Out {
     Data(Vec<u8>),
     Resize(u16, u16),
+    /// Someone is using this window: the terminal goes back to its size.
+    Claim,
 }
 
 impl Input {
@@ -147,9 +149,13 @@ impl Input {
     }
 }
 
+/// How often typing looks at the size the terminal has in the host.
+const SIZE_CHECK: Duration = Duration::from_secs(1);
+
 /// Sends input and resizes to the host in order, merging consecutive writes into one call.
 fn host_writer(host: Host, tid: String, rx: mpsc::Receiver<Out>) {
     let mut pending: Option<Out> = None;
+    let (mut own, mut checked): (Option<(u16, u16)>, Option<std::time::Instant>) = (None, None);
     loop {
         let first = match pending.take() {
             Some(m) => m,
@@ -160,12 +166,25 @@ fn host_writer(host: Host, tid: String, rx: mpsc::Receiver<Out>) {
         };
         match first {
             Out::Resize(rows, cols) => {
+                own = Some((rows, cols));
                 let _ = host.resize(&tid, rows, cols);
+            }
+            Out::Claim => {
+                // A linked phone may have the terminal at its own size.
+                if let Some((rows, cols)) = own
+                    && checked.is_none_or(|at| at.elapsed() > SIZE_CHECK)
+                {
+                    checked = Some(std::time::Instant::now());
+                    if host.size(&tid).is_ok_and(|now| now != (rows, cols)) {
+                        let _ = host.resize(&tid, rows, cols);
+                    }
+                }
             }
             Out::Data(mut buf) => {
                 while let Ok(m) = rx.try_recv() {
                     match m {
                         Out::Data(more) if buf.len() < host::WRITE_CHUNK => buf.extend_from_slice(&more),
+                        Out::Claim => {}
                         other => {
                             pending = Some(other);
                             break;
@@ -368,6 +387,10 @@ impl State {
 
     fn send_input(&self, bytes: &[u8]) {
         self.input_revision.set(self.input_revision.get().saturating_add(1));
+        // Only what a person does: the answers to a program's queries do not come through here.
+        if let Input::Host(tx) = &self.input {
+            let _ = tx.send(Out::Claim);
+        }
         self.input.send(bytes);
     }
 

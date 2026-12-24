@@ -220,6 +220,13 @@ impl Host {
         Ok(n)
     }
 
+    /// Rows and columns the terminal has now.
+    pub fn size(&self, id: &str) -> Result<(u16, u16), HostError> {
+        let v = self.call("term_status", json!({"terminal_id": id}))?;
+        let side = |name: &str| v["size"][name].as_u64().and_then(|n| u16::try_from(n).ok());
+        side("rows").zip(side("cols")).ok_or_else(|| HostError::Protocol("no size".into()))
+    }
+
     /// Long-poll: answers when there is output past `from`, or after `wait_ms`.
     pub fn read(&self, id: &str, from: u64, wait_ms: u64) -> Result<ReadOut, HostError> {
         let t = Instant::now();

@@ -10,7 +10,8 @@ bindir="$HOME/.local/bin"
 link="$bindir/wyss-console-native"
 panel="$bindir/wyss-panel"
 build="${CARGO_TARGET_DIR:-$repo/target}/release"
-bins=(wyss-console wyss-host wyss-screen)
+bins=(wyss-console wyss-host wyss-screen wyss-remote)
+remote="${CARGO_TARGET_DIR:-$repo/remote/target}/release/wyss-remote"
 ghostty="$repo/third_party/ghostty/lib/libghostty-vt.so.0"
 
 die() { printf 'install.sh: %s\n' "$*" >&2; exit 1; }
@@ -36,8 +37,10 @@ case "${1:-status}" in
                 die "lanzador ocupado: $panel"
         fi
         for bin in "${bins[@]}"; do
+            [[ $bin != wyss-remote ]] || continue
             [[ -x "$build/$bin" ]] || die "falta $build/$bin"
         done
+        [[ -x "$remote" ]] || die "falta $remote: compilá también remote/"
         [[ -f "$ghostty" ]] || die "falta $ghostty"
 
         mkdir -p -- "$(dirname -- "$prefix")" "$apps" "$bindir"
@@ -46,7 +49,9 @@ case "${1:-status}" in
         mkdir -- "$stage/bin" "$stage/lib"
         install -m 755 -- "$ghostty" "$stage/lib/libghostty-vt.so.0"
         for bin in "${bins[@]}"; do
-            install -m 755 -- "$build/$bin" "$stage/bin/$bin"
+            source="$build/$bin"
+            [[ $bin != wyss-remote ]] || source="$remote"
+            install -m 755 -- "$source" "$stage/bin/$bin"
         done
         libraries=$(ldd "$stage/bin/wyss-console")
         if grep -q 'not found' <<< "$libraries"; then

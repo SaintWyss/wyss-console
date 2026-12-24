@@ -8,7 +8,7 @@ test -x "$B"
 # con umask 002: se prueba con copias 755 de los binarios hermanos, una vez por corrida.
 if [[ ! -x "$R/bin/${B##*/}" ]]; then
     mkdir -p -- "$R/bin"
-    for f in "${B%/*}"/wyss-{console,host,panel,screen}; do
+    for f in "${B%/*}"/wyss-{console,host,panel,screen,remote}; do
         [[ -f "$f" ]] && install -m 755 -- "$f" "$R/bin/"
     done
 fi

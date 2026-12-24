@@ -381,7 +381,7 @@ fn category_panel(pages: &gtk::Stack, category: &Category) -> gtk::Box {
     panel
 }
 
-fn field(
+pub(super) fn field(
     parent: &gtk::Box,
     name: &str,
     control: &impl IsA<gtk::Widget>,

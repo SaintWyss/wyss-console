@@ -1,0 +1,63 @@
+// What can be decided without a phone: tested with `pnpm test`.
+export const CHUNK = 4096;
+
+export const KEYS = [
+  ["Esc", "\x1b"], ["Tab", "\t"], ["Ctrl", null],
+  ["←", "D"], ["↑", "A"], ["↓", "B"], ["→", "C"],
+  ["Enter", "\r"], ["Borrar", "\x7f"], ["Shift Tab", "\x1b[Z"], ["Ctrl C", "\x03"],
+];
+
+/** Arrows change with the mode the program asked for. */
+export function keyBytes(sequence, applicationCursor) {
+  return /^[A-D]$/.test(sequence) ? (applicationCursor ? "\x1bO" : "\x1b[") + sequence : sequence;
+}
+
+/** Ctrl with a letter, or nothing when there is no such key. */
+export function control(letter) {
+  const code = letter.toUpperCase().charCodeAt(0);
+  return letter.length === 1 && code >= 64 && code <= 95 ? String.fromCharCode(code - 64) : null;
+}
+
+/** Several lines go as one paste when the program understands it, so a line break does not run them one by one. */
+export function pasted(text, bracketed) {
+  const clean = text.replaceAll("\x1b", "").replace(/\r?\n/g, "\r");
+  return bracketed && clean.includes("\r") ? `\x1b[200~${clean}\x1b[201~` : clean;
+}
+
+/** Bytes in requests of a bounded size. */
+export function chunks(text) {
+  const bytes = [...new TextEncoder().encode(text)], parts = [];
+  for (let i = 0; i < bytes.length; i += CHUNK) parts.push(bytes.slice(i, i + CHUNK));
+  return parts;
+}
+
+export function bytes(base64) {
+  return Uint8Array.from(atob(base64), c => c.charCodeAt(0));
+}
+
+const SIGNALS = {
+  working: ["working", "Trabajando"], done: ["done", "Terminó"],
+  question: ["waiting", "Te espera"], blocked: ["waiting", "Te espera"],
+};
+
+/** The rows to show: who waits for you first, then the computer's order. */
+export function rows(terminals, sessions) {
+  const signals = new Map((sessions ?? []).map(s => [s.terminal_id, s.signal]));
+  return terminals.filter(t => t.terminal.state === "running" || t.terminal.state === "starting").map(t => {
+    const id = t.terminal.terminal_id, [kind, text] = SIGNALS[signals.get(id)] ?? ["", ""];
+    const folder = (t.terminal.cwd ?? "").split("/").filter(Boolean).at(-1) ?? "/";
+    const name = t.title || t.native?.agent_name || (t.terminal.shell ?? "").split("/").at(-1) || "Terminal";
+    return { id, name, folder: t.native?.project || folder, kind, text };
+  }).sort((a, b) => (b.kind === "waiting") - (a.kind === "waiting"));
+}
+
+export const FAILURES = {
+  unreachable: "No se pudo conectar con la PC.",
+  not_linked: "Esta PC ya no reconoce el celular. Vinculalo otra vez.",
+  code_refused: "El código venció o no fue aceptado. Generá otro en la PC.",
+  bad_code: "Ese no es un código de Wyss Console.",
+  too_many: "La PC ya tiene 8 celulares. Quitá uno primero.",
+  outcome_unknown: "Se cortó la conexión. No se sabe si llegó lo último.",
+  host_unavailable: "Wyss Console no está abierto en la PC.",
+};
+export const failure = code => FAILURES[code] ?? "No se pudo completar. Probá de nuevo.";

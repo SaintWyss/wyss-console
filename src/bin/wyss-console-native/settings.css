@@ -53,3 +53,24 @@
     padding: 6px;
     border-bottom: 1px solid @line;
 }
+
+.phone-pairing {
+    margin-top: 22px;
+    padding: 20px;
+    background: @surface;
+    border: 1px solid @line;
+    border-radius: 8px;
+}
+.phones button.primary {
+    background: @accent;
+    border-color: @accent;
+    color: @text_on_accent;
+    font-weight: 600;
+}
+.phones button.primary:hover { background: @accent_strong; }
+.phones button.primary, .phones button.secondary, .phones button.danger {
+    min-height: 38px;
+    padding: 0 14px;
+}
+.phones button.danger { color: @error; }
+.phones button:disabled { opacity: 0.5; }

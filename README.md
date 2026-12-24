@@ -64,6 +64,7 @@ Hay una sola ventana. Si ya está abierta, `wyss-console …` abre una pestaña 
 
 ```sh
 cargo build --release --offline --locked
+(cd remote && cargo build --release --locked)
 target/release/wyss-console
 ```
 
