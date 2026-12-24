@@ -44,7 +44,7 @@ function el(tag, className, text) {
 // Menu: every terminal by project, what can be opened and the rest of the app.
 const menu = $("menu"), still = matchMedia("(prefers-reduced-motion: reduce)");
 const saved = new Map(), folds = new Map(); // computer id → its launches, or why there are none; its list of them, shown or not
-let opening = null, trouble = null, drawn = "";
+let shown = null, opening = null, trouble = null, drawn = ""; // `shown`: the computer the menu is on
 const same = (a, c, id) => a?.pc === c.id && a.id === id;
 function item(kind, name, hint, act) {
   const b = el("button", `item ${kind}`);
@@ -52,6 +52,16 @@ function item(kind, name, hint, act) {
   if (hint) b.append(el("small", "", hint));
   b.onclick = act;
   return b;
+}
+const waiting = c => (seen.get(c.id)?.rows ?? []).filter(r => r.kind === "waiting").length;
+/** Turns the menu to one computer; the terminal on screen stays. */
+function turn(c) {
+  shown = c.id;
+  trouble = null;
+  draw();
+  $("computers").scrollTop = 0;
+  $("pcs").querySelector("[aria-current]")?.scrollIntoView({ inline: "nearest", block: "nearest" });
+  call(c.id, "launches").then(list => saved.set(c.id, list), e => { if (!Array.isArray(saved.get(c.id))) saved.set(c.id, { error: failure(e.code) }); }).then(draw);
 }
 function entry(c, id, name, full, run) {
   const now = same(opening, c, id), b = item("plus", name, now ? "Abriendo…" : full ? "Acceso total" : "", () => launch(c, id, run));
@@ -62,14 +72,23 @@ function entry(c, id, name, full, run) {
 function draw() {
   drawTitle();
   if (!menu.open) return;
-  const now = JSON.stringify([computers, [...seen], [...saved], opening, trouble, current?.row.id]);
+  const now = JSON.stringify([shown, computers, [...seen], [...saved], opening, trouble, current?.row.id]);
   if (now === drawn) return;
   drawn = now;
   $("menu-title").textContent = computers.length === 1 ? computers[0].name : "Wyss Console";
+  $("pcs").hidden = computers.length < 2;
+  $("pcs").replaceChildren(...computers.map(c => {
+    const b = el("button", seen.get(c.id)?.error ? "off" : ""), some = waiting(c);
+    b.append(el("span", "", c.name));
+    if (some) b.append(el("i", "", some));
+    b.setAttribute("aria-label", [c.name, some && `${some} te ${some > 1 ? "esperan" : "espera"}`, seen.get(c.id)?.error && "sin conexión"].filter(Boolean).join(", "));
+    if (c.id === shown) b.setAttribute("aria-current", "true");
+    b.onclick = () => turn(c);
+    return b;
+  }));
   const at = $("computers").scrollTop;
-  $("computers").replaceChildren(...computers.map(c => {
+  $("computers").replaceChildren(...computers.filter(c => c.id === shown).map(c => {
     const box = el("div", "computer"), state = seen.get(c.id), fold = el("details"), launches = saved.get(c.id);
-    if (computers.length > 1) box.append(el("h2", "", c.name));
     if (!state) box.append(el("p", "", "Conectando…"));
     else if (state.error) {
       box.append(el("p", "error", failure(state.error)));
@@ -84,7 +103,7 @@ function draw() {
       }));
     }
     if (state?.rows) {
-      fold.open = folds.get(c.id) ?? computers.length === 1;
+      fold.open = folds.get(c.id) ?? true;
       fold.ontoggle = () => folds.set(c.id, fold.open);
       fold.append(el("summary", "", "Abrir"), ...entry(c, "", "Terminal nueva", false, () => call(c.id, "term_create", { size: { rows: 24, cols: 80 } }).then(t => ({ id: t.terminal_id, name: "Terminal" }))));
       if (Array.isArray(launches)) fold.append(...launches.flatMap(l => entry(c, l.id, l.name, l.full_access, () => call(c.id, "launch", { id: l.id }).then(t => ({ id: t.terminal_id, name: t.title || l.name })))));
@@ -98,7 +117,7 @@ function draw() {
 }
 /** The bar over the terminal, and what there is to see in the menu. */
 function drawTitle() {
-  const all = current ? seen.get(current.computer.id)?.rows ?? [] : [...seen.values()].flatMap(s => s.rows ?? []);
+  const all = [...seen.values()].flatMap(s => s.rows ?? []);
   const row = current && (all.find(r => r.id === current.row.id) ?? current.row), others = all.filter(r => r.kind === "waiting" && r.id !== row?.id).length;
   if (row) {
     $("name").textContent = row.name;
@@ -147,12 +166,10 @@ function openMenu(from) {
   $("text").blur();
   byBack = false;
   drawn = "";
-  trouble = null;
   if (!menu.open) menu.showModal();
   if (from === undefined) slide(-menu.offsetWidth, 0); else menu.style.transform = `translateX(${from}px)`;
-  draw();
+  turn(current?.computer ?? computers.find(waiting) ?? computers.find(c => seen.get(c.id)?.rows) ?? computers[0]);
   refresh();
-  for (const c of computers) call(c.id, "launches").then(list => saved.set(c.id, list), e => { if (!Array.isArray(saved.get(c.id))) saved.set(c.id, { error: failure(e.code) }); }).then(draw);
 }
 function closeMenu(from = 0) { if (menu.open) slide(from, -menu.offsetWidth, () => { menu.close(); }); }
 menu.addEventListener("cancel", event => { event.preventDefault(); closeMenu(); });
@@ -173,10 +190,10 @@ for (const end of ["touchend", "touchcancel"]) menu.addEventListener(end, () => 
 });
 /** What `plus` is for: the menu, at what can be opened in this computer. */
 function openAt() {
-  const c = current?.computer ?? computers.find(c => seen.get(c.id)?.rows) ?? computers[0];
-  folds.set(c.id, true);
   openMenu();
-  $("computers").children[computers.indexOf(c)]?.querySelector("details")?.scrollIntoView({ block: "start" });
+  folds.set(shown, true);
+  $("computers").querySelector("details")?.setAttribute("open", "");
+  $("computers").querySelector("details")?.scrollIntoView({ block: "start" });
 }
 $("launch").onclick = $("start").onclick = openAt;
 
@@ -191,9 +208,11 @@ function land() {
   }
 }
 const busy = new Set();
-function refresh() {
+let ticks = 0;
+/** The terminal on screen asks for its own computer; the others only every now and then, for who waits there. */
+function refresh(all = true) {
   if (!open || screen !== "list" && !current) return;
-  for (const c of current && !menu.open ? [current.computer] : computers) {
+  for (const c of current && !menu.open && !all ? [current.computer] : computers) {
     if (busy.has(c.id)) continue;
     busy.add(c.id);
     Promise.all([call(c.id, "term_list"), call(c.id, "native_activity", { sample: false }).catch(() => null)])
@@ -202,11 +221,11 @@ function refresh() {
         seen.set(c.id, { rows: rows(list, activity?.sessions) });
         if (first) { c.at = Date.now(); save(); offer(c); }
         watch(c);
-      }, e => { if (e.code !== "locked" && !(current?.computer === c)) seen.set(c.id, { error: e.code === "outcome_unknown" ? "unreachable" : e.code }); })
+      }, e => { if (e.code !== "locked") seen.set(c.id, { error: e.code === "outcome_unknown" ? "unreachable" : e.code }); })
       .finally(() => { busy.delete(c.id); land(); draw(); });
   }
 }
-setInterval(refresh, 3000);
+setInterval(() => refresh(++ticks % 5 === 0), 3000);
 
 async function sure(question, detail, verb, danger = true) {
   $("question").textContent = question;
@@ -224,6 +243,7 @@ async function forget(c) {
   seen.delete(c.id);
   save();
   if (current?.computer === c) drop();
+  if (shown === c.id && computers.length && menu.open) turn(computers[0]);
   if (!computers.length) { menu.close(); show("link"); }
   else if (!current) show("list");
   draw();
