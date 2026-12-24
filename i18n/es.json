@@ -716,6 +716,7 @@
     "Remove {name}?": "¿Quitar {name}?",
     "It is disconnected right away. To use it again you link it with another code.": "Se desconecta en el momento. Para usarlo otra vez hay que vincularlo con otro código.",
     "Remove": "Quitar",
+    "Link it only if the phone shows {code}.": "Vinculalo solo si el celular muestra {code}.",
     "Link {name}?": "¿Vincular {name}?",
     "It will be able to use every terminal of this computer.": "Va a poder usar todas las terminales de esta PC.",
     "Do not link": "No vincular",

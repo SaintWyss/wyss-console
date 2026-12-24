@@ -206,6 +206,7 @@ pub const ES: &[(&str, &str)] = &[
     ("Light", "Claro"),
     ("Link", "Vincular"),
     ("Link a phone", "Vincular celular"),
+    ("Link it only if the phone shows {code}.", "Vinculalo solo si el celular muestra {code}."),
     ("Link {name}?", "¿Vincular {name}?"),
     ("Linux", "Linux"),
     ("Load", "Cargar"),

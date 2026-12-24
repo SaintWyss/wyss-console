@@ -40,6 +40,15 @@ struct Decision {
     review: InstructionReview,
 }
 
+/// Whether every instruction the owner chose from is gone, or what they chose cannot be read.
+pub fn emptied(launch: &ArsenalLaunch, project: &str) -> bool {
+    let Ok(snapshot) = Snapshot::read(Path::new(project)) else { return true };
+    snapshot.sources.is_empty()
+        && !environment::directory()
+            .and_then(|d| snapshot.remembered(&d, &launch.selection).ok())
+            .is_some_and(|r| r.same(&snapshot))
+}
+
 /// Runs on a launch worker. Only the dialog and its widget updates run on GTK's thread.
 pub fn select(
     launch: &mut ArsenalLaunch,
@@ -51,6 +60,12 @@ pub fn select(
     let read_error = || tr(t!("The project instruction files could not be inspected."));
     let snapshot = Arc::new(Snapshot::read(Path::new(project)).map_err(|_| read_error())?);
     if snapshot.sources.is_empty() && !(restart && launch.project_instructions_reviewed) {
+        // Nothing to review at the computer. Once started here, a phone may start it too.
+        if emptied(launch, project)
+            && let Some(directory) = environment::directory()
+        {
+            let _ = snapshot.remember(&directory, &launch.selection, &BTreeSet::new());
+        }
         return Ok(true);
     }
     let data_error = || {

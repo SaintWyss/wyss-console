@@ -628,6 +628,8 @@ impl Daemon {
             "off" => {
                 self.enable(false)?;
                 *lock(&self.code) = None;
+                // Now, and not when the loop gets to it.
+                self.disconnect(None);
                 self.stop.notify_one();
             }
             "stop" => self.stop.notify_one(),

@@ -733,6 +733,13 @@ mod tests {
         f.write("AGENTS.md", "# Same\nunchanged\n");
         let shorter = f.snapshot();
         assert!(!shorter.remembered(&f.0, "p1").unwrap().same(&shorter));
+        fs::remove_file(f.project().join("AGENTS.md")).unwrap();
+        let none = f.snapshot();
+        assert!(!none.remembered(&f.0, "p1").unwrap().same(&none), "taking everything out is a change too");
+        assert!(none.remembered(&f.0, "never").unwrap().same(&none));
+        none.remember(&f.0, "p1", &BTreeSet::new()).unwrap();
+        assert!(none.remembered(&f.0, "p1").unwrap().same(&none));
+        first.remember(&f.0, "p1", &ids).unwrap();
         f.write(
             "AGENTS.md",
             "# Same\nunchanged\n# Edited\nchanged\n# New\nmore\n",

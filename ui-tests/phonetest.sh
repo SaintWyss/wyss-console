@@ -31,7 +31,7 @@ code=$(timeout 3 xclip -selection clipboard -o || true)
 for ((i = 0; i < 40; i++)); do [[ $(ctl status | get ok waiting) == null ]] || break; sleep 0.5; done
 sleep 1.5; timeout 5 import -window root "$S/phones-confirm.png"
 [[ $(ctl status | get ok phones) == "[]" ]] || fail "quedó vinculado sin que el dueño aceptara"
-click 420 372                                   # Vincular
+click 430 409                                   # Vincular
 wait "$pair"; id=$(get ok id < paired.json) || fail "no vinculó: $(cat paired.json) (ver $S/phones-confirm.png)"
 sleep 1.5; timeout 5 import -window root "$S/phones-linked.png"
 tid=$("$phone" key call "$id" term_list '{}' | get ok 0 terminal terminal_id)

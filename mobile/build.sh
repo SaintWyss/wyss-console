@@ -6,6 +6,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 sdk="${ANDROID_HOME:-/mnt/hdd/Data/Proyectos/android/Android/Sdk}"
 ndk="${ANDROID_NDK_HOME:-/mnt/hdd/android-ndk/ndk/27.3.13750724}"
+export WYSS_KEYSTORE_PASS="${WYSS_KEYSTORE_PASS:-android}"
 keystore="${WYSS_KEYSTORE:-$HOME/.android/debug.keystore}"
 tools="$sdk/build-tools/35.0.0" platform="$sdk/platforms/android-35/android.jar" llvm="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
 case "${ABI:=arm64-v8a}" in
@@ -37,7 +38,7 @@ with zipfile.ZipFile(f"{out}/base.apk", "a", zipfile.ZIP_DEFLATED) as z:
     z.write(lib, f"lib/{abi}/libwyss_remote.so")
 PY
 "$tools/zipalign" -f -p 4 "$out/base.apk" "$out/aligned.apk"
-"$tools/apksigner" sign --ks "$keystore" --ks-pass "pass:${WYSS_KEYSTORE_PASS:-android}" --out "$out/wyss-console.apk" "$out/aligned.apk"
+"$tools/apksigner" sign --ks "$keystore" --ks-pass env:WYSS_KEYSTORE_PASS --out "$out/wyss-console.apk" "$out/aligned.apk"
 "$tools/apksigner" verify "$out/wyss-console.apk"
 echo "$code" > "$out/version"
 ls -l "$out/wyss-console.apk"

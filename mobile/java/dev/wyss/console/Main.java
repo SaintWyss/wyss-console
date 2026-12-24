@@ -242,6 +242,11 @@ public final class Main extends Activity {
         }
         @JavascriptInterface public void call(int number, String id, String op, String params) { answer(number, () -> Link.call(Link.APP, id, op, params)); }
         @JavascriptInterface public void pair(int number, String code) { answer(number, () -> Link.pair(code, Build.MANUFACTURER + " " + Build.MODEL)); }
+        /** What the computer shows of this phone's key, for the owner to compare. */
+        @JavascriptInterface public String check() {
+            String now = key, id = now == null ? "" : Link.publicId(now);
+            return id.length() < 6 ? "" : id.substring(0, 6).toUpperCase(java.util.Locale.ROOT);
+        }
         @JavascriptInterface public String computers() { return store.getString("computers", "[]"); }
         @JavascriptInterface public boolean saveComputers(String json) {
             boolean saved = store.edit().putString("computers", json).commit();

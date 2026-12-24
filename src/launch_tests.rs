@@ -1060,3 +1060,10 @@ fn saving_variants_does_not_approve_hidden_base_commands() {
     let (_, print) = get_with_fingerprint(&places, &visible.id).unwrap();
     check_commands(&approvals(&places), &print, &visible).unwrap();
 }
+
+#[test]
+fn a_command_before_the_start_ends_with_who_waits_for_it() {
+    use std::os::unix::process::ExitStatusExt;
+    let mut child = std::thread::spawn(|| before_process("sleep 5; exit 0", Path::new("/")).spawn().unwrap()).join().unwrap();
+    assert_eq!(child.wait().unwrap().signal(), Some(nix::libc::SIGKILL));
+}

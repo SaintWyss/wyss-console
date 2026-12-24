@@ -238,7 +238,7 @@ $("paste").onsubmit = event => { event.preventDefault(); stopCamera(); link($("c
 async function link(code) {
   if (linking) return;
   linking = true;
-  say("Aceptá el celular en la PC.");
+  say(`Aceptá el celular en la PC solo si ahí dice ${Phone.check()}.`);
   const answer = await ask("pair", code);
   linking = false;
   $("code").value = "";

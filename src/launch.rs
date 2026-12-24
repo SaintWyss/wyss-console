@@ -997,7 +997,7 @@ pub fn run_before(
         .collect())
 }
 
-fn run_one(command: &str, folder: &Path, timeout: Duration) -> String {
+fn before_process(command: &str, folder: &Path) -> Command {
     let mut process = Command::new("/bin/sh");
     process
         .arg("-c")
@@ -1014,7 +1014,19 @@ fn run_one(command: &str, folder: &Path, timeout: Duration) -> String {
     }
     // Its own process group, so that a timeout stops what it started too.
     std::os::unix::process::CommandExt::process_group(&mut process, 0);
-    let Ok(mut child) = process.spawn() else {
+    // And it ends with who waits for it: a phone that is removed stops the launch it asked for.
+    // SAFETY: only an async-signal-safe call (prctl) between fork and exec.
+    unsafe {
+        std::os::unix::process::CommandExt::pre_exec(&mut process, || {
+            nix::libc::prctl(nix::libc::PR_SET_PDEATHSIG, nix::libc::SIGKILL, 0, 0, 0);
+            Ok(())
+        });
+    }
+    process
+}
+
+fn run_one(command: &str, folder: &Path, timeout: Duration) -> String {
+    let Ok(mut child) = before_process(command, folder).spawn() else {
         return "not_started".into();
     };
     let started = Instant::now();

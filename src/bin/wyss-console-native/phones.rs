@@ -70,6 +70,9 @@ fn launch(id: &str) -> Result<Value, Value> {
         .or_else(|| std::env::var("HOME").ok()).unwrap_or_default();
     let approvals = wyss_console::launch::Approvals::from_env();
     let opened = native::open_launch_select(&host, &launch, &print, &home, &native::run_before, approvals.as_ref(), &|launch, agent, directory, restart| {
+        if crate::project_instructions::emptied(launch, directory) {
+            return Ok(false);
+        }
         crate::project_instructions::select(launch, agent, directory, restart, crate::project_instructions::Review::repeat)
     });
     match opened.map_err(|e| refused(e.0))? {
@@ -270,6 +273,9 @@ impl Page {
         if let Some(id) = waiting["id"].as_str() {
             let copy = vertical(12);
             copy.append(&label(&trf("Link {name}?", &[("name", waiting["name"].as_str().unwrap_or_default())]), "lbl"));
+            // The same six characters of its key are on the phone: a name can be copied, this cannot.
+            let check = id.get(..6).unwrap_or(id).to_uppercase();
+            copy.append(&label(&trf("Link it only if the phone shows {code}.", &[("code", &check)]), "lbl"));
             copy.append(&label(&tr("It will be able to use every terminal of this computer."), "hint"));
             let actions = horizontal(8);
             actions.append(&self.act(t!("Do not link"), "secondary", "reject", id));

@@ -26,8 +26,9 @@ pub const MIN_RATIO: f64 = 0.1;
 pub const MAX_PANES: usize = 16;
 /// Splits nest at most this deep.
 pub const MAX_DEPTH: usize = 6;
-/// At most this many tabs are kept.
-pub const MAX_TABS: usize = 16;
+/// A saved layout with more tabs is not one of ours. Nothing stops the window at this number, so it
+/// is far above what anyone opens.
+pub const MAX_TABS: usize = 512;
 pub const LAYOUT_VERSION: u64 = 1;
 
 pub fn leaf(id: &str) -> Node {
