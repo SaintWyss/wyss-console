@@ -12,7 +12,7 @@ use iroh::{
 };
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
@@ -20,21 +20,43 @@ use std::{
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{UnixListener, UnixStream},
-    sync::{Notify, Semaphore, oneshot},
+    sync::{Notify, Semaphore, oneshot, watch},
     time::timeout,
 };
 
 const MAX_FAILURES: u32 = 5;
 const HANDSHAKES: usize = 32;
+/// Those with a code to try, apart: they cannot take the place of linked phones.
+const PAIRING: usize = 4;
 const STREAMS: u32 = 16;
 /// A phone that stops reading a terminal gives its size back after this.
 const SIZE_LEASE: Duration = Duration::from_secs(15);
 const TICK: Duration = Duration::from_secs(5);
+/// How long a phone waits for news in one request, and how often the host is asked meanwhile.
+const WATCH: Duration = Duration::from_secs(240);
+const WATCH_STEP: Duration = Duration::from_secs(3);
+/// A launch may run commands for minutes before it starts.
+const LAUNCH: Duration = Duration::from_secs(300);
 
-/// Everything a linked phone can ask the host. Stopping the host, opening agents, credentials and
-/// settings are not here on purpose.
+/// Which of a phone's two keys a connection was made with.
+#[derive(Clone, Copy, PartialEq)]
+enum Role {
+    Full,
+    Watcher,
+}
+
+fn role(state: &State, id: EndpointId) -> Option<(&Phone, Role)> {
+    state.phones.iter().find_map(|p| match id {
+        _ if p.id == id => Some((p, Role::Full)),
+        _ if p.watcher == Some(id) => Some((p, Role::Watcher)),
+        _ => None,
+    })
+}
+
+/// Everything a linked phone can ask the host. Stopping the host, starting an agent of its own
+/// making, credentials and settings are not here on purpose.
 pub fn allowed(op: &str) -> bool {
-    matches!(op, "term_list" | "term_read" | "term_write" | "term_resize" | "term_screen" | "native_activity")
+    matches!(op, "term_list" | "term_read" | "term_write" | "term_resize" | "term_screen" | "term_create" | "term_close" | "native_activity")
 }
 
 struct Waiting {
@@ -64,9 +86,16 @@ pub struct Daemon {
     host: PathBuf,
     state: Mutex<State>,
     code: Mutex<Option<Code>>,
-    links: Mutex<Vec<(EndpointId, Connection)>>,
+    /// Each with the phone it belongs to.
+    links: Mutex<Vec<(EndpointId, Role, Connection)>>,
+    /// The window's program, asked for the saved launches.
+    console: PathBuf,
+    launching: tokio::sync::Mutex<()>,
+    /// Told each time a phone loses its access.
+    revoked: watch::Sender<()>,
     leases: Mutex<HashMap<String, Lease>>,
     handshakes: Arc<Semaphore>,
+    pairings: Semaphore,
     stop: Notify,
 }
 
@@ -98,14 +127,17 @@ pub async fn bind(key: SecretKey, relay: Option<&str>) -> Result<Endpoint> {
 }
 
 impl Daemon {
-    pub fn new(endpoint: Endpoint, store: Store, host: PathBuf) -> Result<Arc<Self>> {
+    pub fn new(endpoint: Endpoint, store: Store, host: PathBuf, console: PathBuf) -> Result<Arc<Self>> {
         Ok(Arc::new(Self {
             state: Mutex::new(store.state()?),
-            endpoint, store, host,
+            endpoint, store, host, console,
+            launching: tokio::sync::Mutex::default(),
+            revoked: watch::Sender::new(()),
             code: Mutex::default(),
             links: Mutex::default(),
             leases: Mutex::default(),
             handshakes: Arc::new(Semaphore::new(HANDSHAKES)),
+            pairings: Semaphore::new(PAIRING),
             stop: Notify::new(),
         }))
     }
@@ -149,34 +181,47 @@ impl Daemon {
         let Ok(Ok(c)) = timeout(Duration::from_secs(10), incoming).await else { return };
         match c.alpn() {
             PAIR => {
+                drop(permit);
+                let expected = lock(&self.code).as_ref().is_some_and(|c| c.expires > Instant::now());
+                let Some(_place) = self.pairings.try_acquire().ok().filter(|_| expected) else {
+                    c.close(0u32.into(), b"no code");
+                    return;
+                };
                 self.pairing(&c).await;
                 // Leave the phone time to read the answer; it is the one that closes.
                 let _ = timeout(Duration::from_secs(5), c.closed()).await;
                 c.close(0u32.into(), b"done");
             }
             LINK => {
-                let id = c.remote_id();
                 // Checked and registered under the same lock: removing a phone cannot miss it.
-                let name = {
+                let known = {
                     let state = lock(&self.state);
-                    let name = state.phones.iter().find(|p| p.id == id).filter(|_| state.enabled).map(|p| p.name.clone());
-                    if name.is_some() {
-                        lock(&self.links).push((id, c.clone()));
+                    let known = role(&state, c.remote_id()).filter(|_| state.enabled).map(|(p, role)| (p.id, p.name.clone(), role));
+                    if let Some((id, _, role)) = &known {
+                        let mut links = lock(&self.links);
+                        // One for each key is all a phone needs.
+                        for (_, _, old) in links.iter().filter(|(phone, other, _)| phone == id && other == role) {
+                            old.close(0u32.into(), b"replaced");
+                        }
+                        links.push((*id, *role, c.clone()));
                     }
-                    name
+                    known
                 };
                 drop(permit);
-                let Some(name) = name else {
+                let Some((id, name, role)) = known else {
                     c.close(NOT_LINKED.into(), b"not linked");
                     return;
                 };
-                self.store.log(&name, "conectado");
+                let who = if role == Role::Full { name } else { format!("{name} (avisos)") };
+                self.store.log(&who, "conectado");
                 self.serve(&c).await;
                 let conn = c.stable_id();
-                lock(&self.links).retain(|(_, other)| other.stable_id() != conn);
+                lock(&self.links).retain(|(_, _, other)| other.stable_id() != conn);
                 self.give_back(|lease| lease.conn == conn).await;
-                self.seen(id);
-                self.store.log(&name, "desconectado");
+                if role == Role::Full {
+                    self.seen(id);
+                }
+                self.store.log(&who, "desconectado");
             }
             _ => c.close(0u32.into(), b"protocol"),
         }
@@ -198,21 +243,46 @@ impl Daemon {
                     Ok(Ok(body)) => daemon.request(&c, &body).await,
                     _ => error("bad_request"),
                 };
-                let _ = send.write_all(answer.to_string().as_bytes()).await;
+                let _ = timeout(Duration::from_secs(20), send.write_all(answer.to_string().as_bytes())).await;
                 let _ = send.finish();
             });
         }
     }
 
+    fn welcome(&self, c: &Connection) -> bool {
+        let state = lock(&self.state);
+        state.enabled && role(&state, c.remote_id()).is_some()
+    }
+
+    /// Ends when the phone loses its access; a connection that only dropped does not end it.
+    async fn unwelcome(&self, c: &Connection) {
+        let mut revoked = self.revoked.subscribe();
+        while self.welcome(c) {
+            let _ = revoked.changed().await;
+        }
+    }
+
     async fn request(&self, c: &Connection, body: &[u8]) -> Value {
         // The connection of a removed phone is closed; a request already read stops here.
-        if !lock(&self.state).phones.iter().any(|p| p.id == c.remote_id()) {
+        if !self.welcome(c) {
             return error("not_linked");
         }
+        let Some((phone, role)) = role(&lock(&self.state), c.remote_id()).map(|(p, role)| (p.id, role)) else {
+            return error("not_linked");
+        };
         let Ok(Value::Object(mut request)) = serde_json::from_slice(body) else { return error("bad_request") };
         let params = request.remove("params").unwrap_or_else(|| json!({}));
         let Some(op) = request.get("op").and_then(Value::as_str) else { return error("bad_request") };
         let terminal = params["terminal_id"].as_str().unwrap_or_default().to_owned();
+        if op == "watch" {
+            return tokio::select! {
+                answer = self.watch(&params) => answer,
+                _ = c.closed() => error("not_linked"),
+            };
+        }
+        if role == Role::Watcher {
+            return error("not_allowed");
+        }
         match op {
             "hello" => json!({"ok": {"name": computer()}}),
             "leave" => {
@@ -220,8 +290,25 @@ impl Daemon {
                 self.release(|id, lease| id == terminal && lease.conn == conn).await;
                 json!({"ok": null})
             }
+            "watcher" => self.set_watcher(phone, &params),
+            "launches" => self.launches(&["launches"]).await,
+            "launch" => match params["id"].as_str() {
+                Some(id) => {
+                    let Ok(_one) = self.launching.try_lock() else { return error("busy") };
+                    let args = ["launch", id];
+                    // It may take minutes: without access it is stopped before it opens anything.
+                    tokio::select! {
+                        biased;
+                        () = self.unwelcome(c) => error("not_linked"),
+                        answer = self.launches(&args) => answer,
+                    }
+                }
+                None => error("bad_request"),
+            },
+            // A shell in the owner's folder. What else the host accepts here is not for a phone.
+            "term_create" => self.host(op, json!({"size": params["size"]})).await,
             op if !allowed(op) => error("not_allowed"),
-            "term_resize" => self.resize(c.stable_id(), &terminal, params).await,
+            "term_resize" => self.resize(c, &terminal, params).await,
             op => {
                 if op == "term_read" && let Some(lease) = lock(&self.leases).get_mut(&terminal)
                     && lease.conn == c.stable_id() {
@@ -238,18 +325,86 @@ impl Daemon {
         }
     }
 
+    /// `wyss-console remote …`: the window's own code reads, checks and opens the launch.
+    async fn launches(&self, args: &[&str]) -> Value {
+        let run = tokio::process::Command::new(&self.console)
+            .arg("remote").args(args).current_dir("/")
+            .stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null())
+            .kill_on_drop(true).output();
+        match timeout(LAUNCH, run).await {
+            Ok(Ok(out)) => serde_json::from_slice(&out.stdout).unwrap_or_else(|_| error("outcome_unknown")),
+            Ok(Err(_)) => error("internal"),
+            Err(_) => error("outcome_unknown"),
+        }
+    }
+
+    /// Gives a phone's second key its place, or takes it away.
+    fn set_watcher(&self, phone: EndpointId, params: &Value) -> Value {
+        let watcher = match &params["id"] {
+            Value::Null => None,
+            id => match id.as_str().and_then(|id| id.parse::<EndpointId>().ok()) {
+                Some(id) => Some(id),
+                None => return error("bad_request"),
+            },
+        };
+        let mut state = lock(&self.state);
+        let mut next = state.clone();
+        if watcher.is_some_and(|id| role(&next, id).is_some_and(|(p, role)| p.id != phone || role == Role::Full)) {
+            return error("bad_request");
+        }
+        let Some(entry) = next.phones.iter_mut().find(|p| p.id == phone) else { return error("not_linked") };
+        if entry.watcher != watcher {
+            entry.watcher = watcher;
+            if self.store.save(&next).is_err() {
+                return error("not_saved");
+            }
+            *state = next;
+            for (id, role, c) in lock(&self.links).iter() {
+                if *id == phone && *role == Role::Watcher {
+                    c.close(NOT_LINKED.into(), b"closed");
+                }
+            }
+        }
+        json!({"ok": null})
+    }
+
+    /// Answers when the agents that finished or wait are not the ones in `known`.
+    async fn watch(&self, params: &Value) -> Value {
+        let known: HashSet<&str> = params["known"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        let start = Instant::now();
+        loop {
+            let activity = self.host("native_activity", json!({})).await;
+            let Some(sessions) = activity["ok"]["sessions"].as_array() else { return error("host_unavailable") };
+            let mut items: Vec<Value> = sessions.iter().filter_map(news).collect();
+            let now: HashSet<&str> = items.iter().filter_map(|i| i["key"].as_str()).collect();
+            if now != known || start.elapsed() > WATCH {
+                let list = self.host("term_list", json!({})).await;
+                for item in &mut items {
+                    let title = list["ok"].as_array().into_iter().flatten()
+                        .find(|t| t["terminal"]["terminal_id"] == item["terminal_id"]).map(|t| t["title"].clone());
+                    item["title"] = title.unwrap_or_default();
+                }
+                return json!({"ok": {"items": items}});
+            }
+            tokio::time::sleep(WATCH_STEP).await;
+        }
+    }
+
     async fn size(&self, terminal: &str) -> Option<Value> {
         self.host("term_status", json!({"terminal_id": terminal})).await["ok"].get("size").cloned()
     }
 
-    async fn resize(&self, conn: usize, terminal: &str, params: Value) -> Value {
+    async fn resize(&self, c: &Connection, terminal: &str, params: Value) -> Value {
         let Some(current) = self.size(terminal).await else { return error("unknown_terminal") };
+        if !self.welcome(c) {
+            return error("not_linked");
+        }
         let answer = self.host("term_resize", params).await;
         if let Some(size) = answer["ok"].get("size") {
             let mut leases = lock(&self.leases);
             // Another phone's size is not the computer's: what is given back stays the same.
             let before = leases.get(terminal).filter(|l| l.phone == current).map_or(current, |l| l.before.clone());
-            leases.insert(terminal.to_owned(), Lease { before, phone: size.clone(), conn, seen: Instant::now() });
+            leases.insert(terminal.to_owned(), Lease { before, phone: size.clone(), conn: c.stable_id(), seen: Instant::now() });
         }
         answer
     }
@@ -338,12 +493,13 @@ impl Daemon {
             (code.secret, code.expires)
         };
         let accepted = tokio::select! {
+            biased;
             accepted = owner => accepted.unwrap_or(false),
             () = tokio::time::sleep_until(expires.into()) => false,
             _ = c.closed() => false,
         };
         {
-            // Used once, whatever the answer. A newer code on screen is not this one.
+            // Spent too when nobody answered. A newer code on screen is not this one.
             let mut slot = lock(&self.code);
             if slot.as_ref().is_some_and(|c| same(&c.secret, &secret)) {
                 *slot = None;
@@ -354,11 +510,15 @@ impl Daemon {
         }
         let mut state = lock(&self.state);
         let mut next = state.clone();
+        // The key kept without a fingerprint never becomes one that can do everything.
+        if role(&next, id).is_some_and(|(_, role)| role == Role::Watcher) {
+            return Err("code_refused");
+        }
         next.phones.retain(|p| p.id != id);
         if next.phones.len() >= MAX_PHONES {
             return Err("too_many");
         }
-        next.phones.push(Phone { id, name: name.clone(), added_at: now(), seen_at: now() });
+        next.phones.push(Phone { id, name: name.clone(), added_at: now(), seen_at: now(), watcher: None });
         self.store.save(&next).map_err(|_| "not_saved")?;
         *state = next;
         self.store.log(&name, "vinculado");
@@ -367,11 +527,12 @@ impl Daemon {
 
     /// Closes one phone's connections, or everybody's.
     fn disconnect(&self, id: Option<EndpointId>) {
-        for (other, c) in lock(&self.links).iter() {
+        for (other, _, c) in lock(&self.links).iter() {
             if id.is_none_or(|id| id == *other) {
                 c.close(if id.is_some() { NOT_LINKED } else { 0 }.into(), b"closed");
             }
         }
+        self.revoked.send_replace(());
     }
 
     async fn local(self: Arc<Self>, mut stream: UnixStream) {
@@ -419,7 +580,10 @@ impl Daemon {
             "accept" | "reject" => {
                 // `arg` is the phone the owner saw on screen, so the answer cannot reach another one.
                 let mut code = lock(&self.code);
-                let waiting = code.as_mut().and_then(|c| c.waiting.take_if(|w| w.id.to_string() == arg)).context("nobody_waiting")?;
+                let waiting = code.as_mut().filter(|c| c.expires > Instant::now())
+                    .and_then(|c| c.waiting.take_if(|w| w.id.to_string() == arg)).context("nobody_waiting")?;
+                // Used once, whatever the answer: nobody else fits in after it.
+                *code = None;
                 let _ = waiting.answer.send(op == "accept");
             }
             "remove" => {
@@ -461,7 +625,7 @@ impl Daemon {
 
     fn status(&self) -> Value {
         let state = lock(&self.state).clone();
-        let connected: Vec<EndpointId> = lock(&self.links).iter().map(|(id, _)| *id).collect();
+        let connected: Vec<EndpointId> = lock(&self.links).iter().filter(|(_, role, _)| *role == Role::Full).map(|(id, _, _)| *id).collect();
         let code = lock(&self.code);
         let code = code.as_ref().filter(|c| c.expires > Instant::now());
         let mut view = view(&state, |id| connected.contains(id));
@@ -470,6 +634,19 @@ impl Daemon {
         view["waiting"] = json!(code.and_then(|c| c.waiting.as_ref()).map(|w| json!({"id": w.id.to_string(), "name": w.name})));
         view
     }
+}
+
+/// An agent that finished or waits for its owner. The key changes with each turn.
+fn news(session: &Value) -> Option<Value> {
+    let turn = &session["turn"];
+    let signal = turn["signal"].as_str().or_else(|| session["signal"].as_str())?;
+    let kind = match signal {
+        "done" => "done",
+        "question" | "blocked" => "waiting",
+        _ => return None,
+    };
+    let terminal = session["terminal_id"].as_str()?;
+    Some(json!({"key": format!("{terminal}:{kind}:{}", turn["id"]), "terminal_id": terminal, "kind": kind}))
 }
 
 /// What Settings shows.

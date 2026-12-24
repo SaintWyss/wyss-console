@@ -36,4 +36,10 @@ test("rows: closed ones out, who waits first", () => {
   assert.equal(rows([t("1", "a")], undefined)[0].text, "");
 });
 
+test("the signal of a turn wins over the one beside it", () => {
+  const t = [{ title: "x", terminal: { terminal_id: "1", state: "running" } }];
+  assert.equal(rows(t, [{ terminal_id: "1", turn: { signal: "blocked" }, signal: "done" }])[0].kind, "waiting");
+  assert.equal(rows(t, [{ terminal_id: "1", turn: null, signal: "done" }])[0].kind, "done");
+});
+
 test("an unknown failure still says something", () => assert.ok(failure("zzz")));

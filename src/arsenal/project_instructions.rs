@@ -516,6 +516,12 @@ pub enum Change {
 }
 
 impl Remembered {
+    /// Nothing new, changed or taken out since the owner chose.
+    pub fn same(&self, snapshot: &Snapshot) -> bool {
+        self.0.len() == snapshot.sections().count()
+            && snapshot.sections().all(|s| self.status(s).1 == Change::Unchanged)
+    }
+
     pub fn status(&self, section: &Section) -> (bool, Change) {
         self.0
             .get(&section.id)
@@ -723,6 +729,10 @@ mod tests {
         let stored = fs::read_to_string(f.0.join(FILE)).unwrap();
         assert!(!stored.contains("secret project text"));
         assert!(!stored.contains("AGENTS.md"));
+        assert!(first.remembered(&f.0, "p1").unwrap().same(&first));
+        f.write("AGENTS.md", "# Same\nunchanged\n");
+        let shorter = f.snapshot();
+        assert!(!shorter.remembered(&f.0, "p1").unwrap().same(&shorter));
         f.write(
             "AGENTS.md",
             "# Same\nunchanged\n# Edited\nchanged\n# New\nmore\n",

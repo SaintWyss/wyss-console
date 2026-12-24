@@ -99,6 +99,7 @@ pub struct Screen {
 pub struct ListEntry {
     pub id: String,
     pub state: String,
+    pub title: String,
     /// Set when the terminal is an agent's (`NativeTag`).
     pub native: Option<crate::native::Tag>,
 }
@@ -294,7 +295,7 @@ pub fn parse_list(v: &Value) -> Result<Vec<ListEntry>, HostError> {
         .iter()
         .filter_map(|r| {
             let t = &r["terminal"];
-            Some(ListEntry { id: t["terminal_id"].as_str()?.to_owned(), state: t["state"].as_str()?.to_owned(), native: crate::native::parse_tag(&r["native"]) })
+            Some(ListEntry { id: t["terminal_id"].as_str()?.to_owned(), state: t["state"].as_str()?.to_owned(), title: r["title"].as_str().unwrap_or("").to_owned(), native: crate::native::parse_tag(&r["native"]) })
         })
         .collect())
 }

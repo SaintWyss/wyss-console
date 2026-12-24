@@ -57,6 +57,12 @@ fn main() -> glib::ExitCode {
             }
         };
     }
+    let first = std::env::args().nth(1);
+    if first.as_deref() == Some("remote") {
+        // For `wyss-remote`: the launches of a linked phone, without a window.
+        println!("{}", phones::command(&std::env::args().skip(2).collect::<Vec<_>>()));
+        return glib::ExitCode::SUCCESS;
+    }
     let service = SettingsService::from_environment();
     let snapshot = settings::Snapshot::load(&service);
     // One window: a later `wyss-console …` (a shortcut, Dolphin, a menu entry that needs a

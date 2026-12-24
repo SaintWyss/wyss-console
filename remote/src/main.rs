@@ -113,7 +113,7 @@ async fn serve() -> Result<()> {
     let endpoint = daemon::bind(store.key()?, store.state()?.relay.as_deref()).await?;
     let socket = runtime.join("remote.sock");
     let control = daemon::control(&socket)?;
-    daemon::Daemon::new(endpoint, store, runtime.join("host.sock"))?.run(control).await;
+    daemon::Daemon::new(endpoint, store, runtime.join("host.sock"), std::env::current_exe()?.with_file_name("wyss-console"))?.run(control).await;
     let _ = std::fs::remove_file(socket);
     Ok(())
 }

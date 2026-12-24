@@ -49,6 +49,23 @@ own=$(cols); host term_resize "{\"terminal_id\":\"$tid\",\"size\":{\"rows\":20,\
 sleep 1.5; [[ $(cols) == 44 ]] || fail "control: el tamaño ajeno no quedó puesto: $(cols), era $own"
 click 25 24; click 600 400; timeout 3 xdotool key a; sleep 1.5; timeout 5 import -window root "$S/phones-back.png"
 [[ $(cols) == "$own" ]] || fail "la ventana no recuperó su tamaño al escribir: $(cols), era $own"
+# Lo que abre el celular aparece como pestaña, sin mover la que se está usando, y se va con su terminal.
+call() { "$phone" key call "$id" "$@"; }
+tabs() { python3 -I -c 'import json,sys;print(open(sys.argv[1]).read().count(sys.argv[2]))' "$XDG_STATE_HOME/wyss-console/session.json" "$1" 2>/dev/null || echo 0; }
+new=$(call term_create '{"size":{"rows":24,"cols":80},"cwd":"/etc"}' | get ok terminal_id)
+[[ $(host term_status "{\"terminal_id\":\"$new\"}" | get ok cwd) == "$HOME" ]] || fail "la terminal nueva no abrió en la carpeta personal"
+sleep 6; timeout 5 import -window root "$S/phones-adopted.png"
+timeout 3 xdotool type 'pwd > "$HOME/foco-$PPID"'; timeout 3 xdotool key ctrl+c
+folder="$XDG_CONFIG_HOME/wyss-console/launch"; mkdir -p "$folder"
+printf 'name = "Sin aprobar"\ndirectory = "~"\ncommands = ["touch $HOME/no-debia"]\n' > "$folder/ajeno.toml"
+call launches '{}' > launches.json; [[ $(get ok 0 id < launches.json) == ajeno ]] || fail "no llegaron los lanzamientos: $(cat launches.json)"
+[[ $(call launch '{"id":"ajeno"}' | get err code) == needs_approval ]] || fail "un lanzamiento sin aprobar no pidió la PC: $(call launch '{"id":"ajeno"}')"
+[[ $(call launch '{"id":"../../../etc/passwd"}' | get err code) == refused ]] || fail "aceptó una ruta como lanzamiento"
+sleep 1; [[ ! -e $HOME/no-debia ]] || fail "corrió sin aprobación"
+before=$(terminals | wc -l)
+call term_close "{\"terminal_id\":\"$new\"}" >/dev/null
+sleep 4; timeout 5 import -window root "$S/phones-closed.png"
+[[ $(terminals | wc -l) == $((before - 1)) ]] || fail "la terminal cerrada sigue en el host"
 ctl remove "$(ctl status | get ok phones 0 id)" >/dev/null
 [[ $("$phone" key call "$id" term_list '{}' | get err code) == not_linked ]] || fail "un celular quitado siguió entrando"
-echo "OK celulares: apagado de fábrica, código, confirmación, escritura, tamaño y corte"
+echo "OK celulares: apagado de fábrica, código, confirmación, escritura, tamaño, abrir, cerrar y corte"

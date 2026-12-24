@@ -275,6 +275,19 @@ fn label(text: &str) -> gtk::Label {
 }
 
 impl Review {
+    /// Without a window: starts with what the owner chose last time in this very text. Any section
+    /// new, changed or taken out since then ends the launch, as closing the dialog does.
+    pub fn repeat(self) {
+        if !self.remembered.same(&self.snapshot) {
+            return;
+        }
+        let selection = self.snapshot.sections().filter(|s| self.remembered.status(s).0).map(|s| s.id.clone()).collect();
+        if let Ok(choice) = self.snapshot.compose(self.choice.as_ref(), &selection).into_choice() {
+            let review = InstructionReview { choice: Some(choice), reviewed: true, model: None };
+            let _ = self.answer.send(Decision { selection, review });
+        }
+    }
+
     pub fn show(self, parent: &impl IsA<gtk::Window>) -> gtk::Window {
         let window = gtk::Window::builder()
             .title(tr(t!("Project instructions")))

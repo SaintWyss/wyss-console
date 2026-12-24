@@ -16,6 +16,7 @@ struct Rig {
     addr: EndpointAddr,
     seen: Seen,
     size: Arc<Mutex<Value>>,
+    activity: Arc<Mutex<Value>>,
     dir: PathBuf,
 }
 
@@ -26,14 +27,18 @@ impl Drop for Rig {
 }
 
 async fn endpoint() -> Endpoint {
+    with_key(SecretKey::generate()).await
+}
+
+async fn with_key(key: SecretKey) -> Endpoint {
     Endpoint::builder(presets::Minimal)
-        .secret_key(SecretKey::generate())
+        .secret_key(key)
         .alpns(vec![LINK.to_vec(), PAIR.to_vec()])
         .relay_mode(RelayMode::Disabled)
         .bind().await.unwrap()
 }
 
-async fn host(path: PathBuf, seen: Seen, size: Arc<Mutex<Value>>) {
+async fn host(path: PathBuf, seen: Seen, size: Arc<Mutex<Value>>, activity: Arc<Mutex<Value>>) {
     let listener = UnixListener::bind(path).unwrap();
     loop {
         let (mut s, _) = listener.accept().await.unwrap();
@@ -48,6 +53,7 @@ async fn host(path: PathBuf, seen: Seen, size: Arc<Mutex<Value>>) {
                 json!({"size": params["size"]})
             }
             "term_read" => json!({"data": [104, 105], "next": 2}),
+            "native_activity" => activity.lock().unwrap().clone(),
             _ => json!(op),
         };
         seen.lock().unwrap().push((op, params));
@@ -65,15 +71,16 @@ async fn rig() -> Rig {
     assert!(!state.enabled, "access is off until the owner turns it on");
     state.enabled = true;
     store.save(&state).unwrap();
+    let activity = Arc::new(Mutex::new(json!({"sessions": []})));
     let (seen, size) = (Seen::default(), Arc::new(Mutex::new(json!({"rows": 50, "cols": 200}))));
-    tokio::spawn(host(dir.join("host.sock"), seen.clone(), size.clone()));
+    tokio::spawn(host(dir.join("host.sock"), seen.clone(), size.clone(), activity.clone()));
     let ep = endpoint().await;
     let addr = ep.addr();
-    let daemon = Daemon::new(ep, store, dir.join("host.sock")).unwrap();
+    let daemon = Daemon::new(ep, store, dir.join("host.sock"), dir.join("console")).unwrap();
     let control = daemon::control(&dir.join("remote.sock")).unwrap();
     let run = daemon.clone();
     tokio::spawn(async move { run.run(control).await });
-    Rig { daemon, addr, seen, size, dir }
+    Rig { daemon, addr, seen, size, activity, dir }
 }
 
 impl Rig {
@@ -126,7 +133,7 @@ async fn a_linked_phone_uses_the_closed_list_and_nothing_else() {
     let phone = rig.linked().await;
     assert_eq!(phone.call(rig.addr.clone(), "term_list", json!({})).await["ok"], "term_list");
     assert_eq!(phone.call(rig.addr.clone(), "term_read", json!({"terminal_id": "t", "from": 0})).await["ok"]["data"], "aGk=");
-    for op in ["shutdown", "term_create", "term_close", "native_start", "native_stop", "native_profile", "remove", "pair", "accept", ""] {
+    for op in ["shutdown", "native_start", "native_stop", "native_profile", "remove", "pair", "accept", ""] {
         assert_eq!(code_of(&phone.call(rig.addr.clone(), op, json!({})).await), "not_allowed", "{op}");
     }
     assert!(rig.seen.lock().unwrap().iter().all(|(op, _)| daemon::allowed(op)));
@@ -211,4 +218,153 @@ async fn turning_access_off_ends_everything_and_a_damaged_list_lets_nobody_in() 
     assert!(!store.state().unwrap().enabled);
     std::fs::write(store.path("state.json"), "{").unwrap();
     assert!(store.state().is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_terminal_takes_only_a_size_and_launches_go_through_the_window_program() {
+    use std::os::unix::fs::PermissionsExt;
+    let rig = rig().await;
+    let phone = rig.linked().await;
+    phone.call(rig.addr.clone(), "term_create", json!({"size": {"rows": 24, "cols": 80}, "cwd": "/etc", "title": "x"})).await;
+    assert_eq!(rig.seen.lock().unwrap().last().unwrap(), &("term_create".into(), json!({"size": {"rows": 24, "cols": 80}})));
+    let console = rig.dir.join("console");
+    std::fs::write(&console, "#!/bin/sh\nprintf '{\"ok\":\"%s|%s|%s|%s\"}' \"$#\" \"$1\" \"$2\" \"$3\"\n").unwrap();
+    std::fs::set_permissions(&console, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(phone.call(rig.addr.clone(), "launches", json!({})).await["ok"], "2|remote|launches|");
+    // The id is one argument, whatever it carries.
+    assert_eq!(phone.call(rig.addr.clone(), "launch", json!({"id": "a; rm -rf x"})).await["ok"], "3|remote|launch|a; rm -rf x");
+    assert_eq!(code_of(&phone.call(rig.addr.clone(), "launch", json!({})).await), "bad_request");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_second_key_only_hears_the_news_and_goes_with_its_phone() {
+    let rig = rig().await;
+    let phone = rig.linked().await;
+    let ep = endpoint().await;
+    let id = ep.id().to_string();
+    let watcher = Client::new(ep);
+    assert_eq!(code_of(&watcher.call(rig.addr.clone(), "watch", json!({})).await), "not_linked");
+    let own = rig.status().await["phones"][0]["id"].clone();
+    assert_eq!(code_of(&phone.call(rig.addr.clone(), "watcher", json!({"id": own})).await), "bad_request");
+    assert_eq!(phone.call(rig.addr.clone(), "watcher", json!({"id": id})).await, json!({"ok": null}));
+    for op in ["term_list", "term_write", "term_create", "launch", "watcher", "hello", "native_activity"] {
+        assert_eq!(code_of(&watcher.call(rig.addr.clone(), op, json!({"id": null})).await), "not_allowed", "{op}");
+    }
+    // Quiet until something happens; Claude's signal is in the turn and Codex's beside it.
+    let waiting = watcher.call(rig.addr.clone(), "watch", json!({"known": []}));
+    let change = async {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        *rig.activity.lock().unwrap() = json!({"sessions": [
+            {"terminal_id": "a", "turn": {"id": 7, "signal": "question"}, "signal": null},
+            {"terminal_id": "b", "turn": null, "signal": "done"},
+            {"terminal_id": "c", "turn": {"id": 1, "signal": "working"}, "signal": null},
+        ]});
+    };
+    let (news, ()) = tokio::join!(waiting, change);
+    let keys: Vec<&str> = news["ok"]["items"].as_array().unwrap().iter().map(|i| i["key"].as_str().unwrap()).collect();
+    assert_eq!(keys, ["a:waiting:7", "b:done:null"]);
+    let id = own.as_str().unwrap();
+    rig.daemon.command("remove", id).await.unwrap();
+    assert_eq!(code_of(&watcher.call(rig.addr.clone(), "watch", json!({})).await), "not_linked");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_one_launch_runs_at_a_time_and_none_waits_in_line() {
+    use std::os::unix::fs::PermissionsExt;
+    let rig = rig().await;
+    let phone = rig.linked().await;
+    let console = rig.dir.join("console");
+    std::fs::write(&console, "#!/bin/sh\necho \"$3\" >> \"${0%/*}/ran\"\nsleep 2\necho '{\"ok\":null}'\n").unwrap();
+    std::fs::set_permissions(&console, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let id = rig.status().await["phones"][0]["id"].as_str().unwrap().to_owned();
+    let first = phone.call(rig.addr.clone(), "launch", json!({"id": "one"}));
+    let second = async {
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        phone.call(rig.addr.clone(), "launch", json!({"id": "two"})).await
+    };
+    let remove = async {
+        tokio::time::sleep(Duration::from_millis(1000)).await;
+        rig.daemon.command("remove", &id).await.unwrap();
+    };
+    let (_, second, ()) = tokio::join!(first, second, remove);
+    assert_eq!(code_of(&second), "busy");
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert_eq!(std::fs::read_to_string(rig.dir.join("ran")).unwrap(), "one\n");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_second_key_holds_one_connection() {
+    let rig = rig().await;
+    let phone = rig.linked().await;
+    let key = SecretKey::generate();
+    phone.call(rig.addr.clone(), "watcher", json!({"id": key.public().to_string()})).await;
+    let known = json!({"known": []});
+    let (old, new) = (Client::new(with_key(key.clone()).await), Client::new(with_key(key).await));
+    let waiting = async { tokio::time::timeout(Duration::from_secs(6), old.call(rig.addr.clone(), "watch", known.clone())).await };
+    let other = async {
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        let _ = tokio::time::timeout(Duration::from_secs(1), new.call(rig.addr.clone(), "watch", known.clone())).await;
+    };
+    let (old, ()) = tokio::join!(waiting, other);
+    assert!(old.is_ok(), "the older connection is let go");
+}
+
+/// On one thread nothing else runs between the owner's answer and the question after it.
+#[tokio::test]
+async fn an_answered_code_is_spent_at_once() {
+    for op in ["accept", "reject"] {
+        let rig = rig().await;
+        let phone = Client::new(endpoint().await);
+        let secret = rig.code();
+        let answer = async {
+            rig.answer(op).await;
+            rig.status().await["seconds"].clone()
+        };
+        let (_, left) = tokio::join!(phone.pair(rig.addr.clone(), &secret, "x"), answer);
+        assert!(left.is_null(), "{op}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_key_cannot_be_linked_as_a_phone() {
+    let rig = rig().await;
+    let phone = rig.linked().await;
+    let key = SecretKey::generate();
+    phone.call(rig.addr.clone(), "watcher", json!({"id": key.public().to_string()})).await;
+    let watcher = Client::new(with_key(key).await);
+    let secret = rig.code();
+    let (paired, ()) = tokio::join!(watcher.pair(rig.addr.clone(), &secret, "x"), rig.answer("accept"));
+    assert_eq!(code_of(&paired), "code_refused");
+    assert_eq!(rig.status().await["phones"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_launch_under_way_stops_when_its_phone_is_removed() {
+    use std::os::unix::fs::PermissionsExt;
+    let rig = rig().await;
+    let phone = rig.linked().await;
+    let console = rig.dir.join("console");
+    std::fs::write(&console, "#!/bin/sh\ntouch \"${0%/*}/began\"\nsleep 1\ntouch \"${0%/*}/opened\"\n").unwrap();
+    std::fs::set_permissions(&console, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let id = rig.status().await["phones"][0]["id"].as_str().unwrap().to_owned();
+    let remove = async {
+        while !rig.dir.join("began").exists() { tokio::time::sleep(Duration::from_millis(10)).await; }
+        rig.daemon.command("remove", &id).await.unwrap();
+    };
+    tokio::join!(phone.call(rig.addr.clone(), "launch", json!({"id": "one"})), remove);
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert!(!rig.dir.join("opened").exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn strangers_who_say_nothing_do_not_keep_a_phone_out() {
+    let rig = rig().await;
+    let phone = rig.linked().await;
+    let stranger = endpoint().await;
+    let mut idle = Vec::new();
+    for _ in 0..32 { idle.push(stranger.connect(rig.addr.clone(), PAIR).await.unwrap()); }
+    let other = Client::new(endpoint().await);
+    assert_eq!(code_of(&other.call(rig.addr.clone(), "term_list", json!({})).await), "not_linked", "it is answered, not turned away");
+    assert_eq!(phone.call(rig.addr.clone(), "term_list", json!({})).await["ok"], "term_list");
+    tokio::time::timeout(Duration::from_secs(2), idle[0].closed()).await.expect("nobody waits for a code that is not there");
 }

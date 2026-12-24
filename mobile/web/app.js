@@ -11,7 +11,7 @@ function ask(method, ...args) {
 }
 async function call(computer, op, params = {}) {
   const answer = await ask("call", computer, op, JSON.stringify(params));
-  if (answer.err) throw Object.assign(new Error(answer.err.code), { code: answer.err.code });
+  if (answer.err) throw Object.assign(new Error(answer.err.code), { code: answer.err.code, text: answer.err.text });
   return answer.ok;
 }
 
@@ -47,10 +47,15 @@ function draw() {
   drawn = now;
   $("computers").replaceChildren(...computers.map(c => {
     const box = el("div", "computer"), head = el("div", "computer-head"), remove = el("button", "icon"), state = seen.get(c.id);
+    const add = el("button", "icon");
+    add.setAttribute("aria-label", `Abrir una terminal en ${c.name}`);
+    add.append(icon("plus"));
+    add.onclick = () => choose(c);
+    add.disabled = !state?.rows;
     remove.setAttribute("aria-label", `Quitar ${c.name}`);
     remove.append(icon("trash"));
     remove.onclick = () => forget(c);
-    head.append(el("h2", "", c.name), remove);
+    head.append(el("h2", "", c.name), remove, add);
     box.append(head);
     if (!state) box.append(el("p", "muted", "Conectando…"));
     else if (state.error) {
@@ -79,24 +84,99 @@ function refresh() {
         const first = !seen.get(c.id)?.rows;
         seen.set(c.id, { rows: rows(list, activity?.sessions) });
         if (first) { c.at = Date.now(); save(); }
+        watch(c);
       }, e => { if (e.code !== "locked") seen.set(c.id, { error: e.code === "outcome_unknown" ? "unreachable" : e.code }); })
       .finally(() => { busy.delete(c.id); if (screen === "list") draw(); });
   }
 }
 setInterval(refresh, 3000);
 
-async function forget(c) {
-  $("question").textContent = `¿Quitar ${c.name}?`;
-  $("detail").textContent = "Para usarla otra vez hay que vincularla con otro código.";
+async function sure(question, detail, verb, danger = true) {
+  $("question").textContent = question;
+  $("detail").textContent = detail;
+  $("yes").textContent = verb;
+  $("yes").className = danger ? "danger" : "primary";
   $("confirm").returnValue = "no";
   $("confirm").showModal();
   await new Promise(done => { $("confirm").onclose = done; });
-  if ($("confirm").returnValue !== "yes") return;
+  return $("confirm").returnValue === "yes";
+}
+async function forget(c) {
+  if (!await sure(`¿Quitar ${c.name}?`, "Para usarla otra vez hay que vincularla con otro código.", "Quitar")) return;
   computers = computers.filter(other => other !== c);
   seen.delete(c.id);
   save();
   show(computers.length ? "list" : "link");
 }
+
+// Open: a new terminal or one of the launches saved in the computer.
+let choosing = null;
+async function choose(c) {
+  const mine = choosing = {};
+  $("open-title").textContent = `Abrir en ${c.name}`;
+  $("open-text").textContent = "";
+  $("open-text").className = "";
+  const plain = option("Terminal nueva", "", false, () => call(c.id, "term_create", { size: { rows: 24, cols: 80 } }).then(t => ({ id: t.terminal_id, name: "Terminal" })));
+  $("open-list").replaceChildren(plain);
+  $("open").showModal();
+  function option(name, kind, full, run) {
+    const row = el("button", "row"), copy = el("div");
+    copy.append(el("b", "", name));
+    if (kind) copy.append(el("span", "", kind));
+    if (full) copy.append(el("span", "full", "Acceso total"));
+    row.append(icon("prompt"), copy);
+    row.onclick = async () => {
+      for (const b of $("open-list").children) b.disabled = true;
+      $("open-text").className = "";
+      $("open-text").textContent = "Abriendo…";
+      try {
+        const made = await run();
+        if (choosing !== mine) return;
+        $("open").close();
+        if (screen === "list") enter(c, { ...made, fresh: true });
+      } catch (e) {
+        if (choosing !== mine) return;
+        $("open-text").className = "error";
+        $("open-text").textContent = e.code === "outcome_unknown" ? "La PC no confirmó. Fijate en la lista si se abrió antes de repetir." : e.text || failure(e.code);
+        for (const b of $("open-list").children) b.disabled = false;
+      }
+    };
+    return row;
+  }
+  try {
+    const saved = await call(c.id, "launches");
+    if (choosing === mine) $("open-list").append(...saved.map(l => option(l.name, l.kind, l.full_access,
+      () => call(c.id, "launch", { id: l.id }).then(t => ({ id: t.terminal_id, name: t.title || l.name })))));
+  } catch (e) {
+    if (choosing === mine && !$("open-text").textContent) $("open-text").textContent = `No se pudieron leer los lanzamientos. ${failure(e.code)}`;
+  }
+}
+$("open").onclose = () => { choosing = null; refresh(); };
+$("open-cancel").onclick = () => $("open").close();
+
+// News: the computer learns the key that only hears them.
+let watcher = Phone.watcher();
+function paintNotices() {
+  $("notices").setAttribute("aria-pressed", !!watcher);
+  $("notices").querySelector("use").setAttribute("href", watcher ? "#bell" : "#bell-off");
+}
+function watch(c) {
+  if ((c.watcher ?? "") === watcher) return;
+  const now = watcher;
+  call(c.id, "watcher", { id: now || null }).then(() => { c.watcher = now; save(); }, () => {});
+}
+$("notices").onclick = async () => {
+  if (watcher) { if (await sure("¿Apagar los avisos?", "El celular deja de avisarte cuando un agente termina o te espera.", "Apagar", false)) Phone.notices(false); }
+  else if (await sure("¿Activar los avisos?", "Te avisa cuando un agente termina o te espera, también con la app cerrada. Deja una conexión abierta y gasta algo de batería.", "Activar", false)) Phone.notices(true);
+};
+let quiet;
+function tellList(text) {
+  $("list-text").textContent = text;
+  $("list-text").hidden = false;
+  clearTimeout(quiet);
+  quiet = setTimeout(() => { $("list-text").hidden = true; }, 6000);
+}
+paintNotices();
 
 // Link
 let stream = null, linking = false;
@@ -175,6 +255,7 @@ function enter(computer, row) {
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
   current = { computer, row, term, fit, live: false, over: false, size: null, sending: Promise.resolve() };
+  if (row.fresh) answerFor(current);
   $("title").textContent = row.name;
   $("screen").replaceChildren();
   show("terminal");
@@ -183,6 +264,17 @@ function enter(computer, row) {
   term.open($("screen"));
   status("Conectando…");
   follow(current);
+}
+/** A program asks its terminal what it can do as it starts. Until the window of the computer takes a
+ * new terminal in, nobody but this screen can answer. */
+function answerFor(t) {
+  const until = Date.now() + 3000;
+  t.term.options.disableStdin = false;
+  t.term.attachCustomKeyEventHandler(() => false);
+  const answers = t.term.onData(data => {
+    if (Date.now() < until && data.startsWith("\x1b")) call(t.computer.id, "term_write", { terminal_id: t.row.id, data: chunks(data)[0] }).catch(() => {});
+  });
+  setTimeout(() => { answers.dispose(); if (current === t) t.term.options.disableStdin = true; }, 3000);
 }
 /** Asks for the size of this screen; the computer keeps the one it had to put it back. */
 async function claim(t) {
@@ -213,7 +305,8 @@ async function follow(t) {
         if (s.available) { adopt(t, s.size); await write(t, bytes(s.repaint)); from = s.at; }
         else from = 0;
         t.live = true;
-        status("Conectado");
+        if (t.unsure) status("La PC no confirmó el último envío. Mirá la terminal antes de repetirlo.", true);
+        else status("Conectado");
       }
       const r = await call(t.computer.id, "term_read", { terminal_id, from, wait_ms: 2000 });
       if (current !== t) return;
@@ -237,10 +330,11 @@ async function follow(t) {
 function send(t, text) {
   const job = t.sending.then(async () => {
     if (current !== t || !t.live) return false;
+    if (t.unsure) { t.unsure = false; status("Conectado"); }
     if (t.size && t.own && (t.size.rows !== t.own.rows || t.size.cols !== t.own.cols)) await claim(t).catch(() => {});
     for (const data of chunks(text)) {
       try { await call(t.computer.id, "term_write", { terminal_id: t.row.id, data }); }
-      catch (e) { t.live = false; if (current === t) status(failure(e.code), true); return false; }
+      catch (e) { t.live = false; t.unsure = e.code === "outcome_unknown"; if (current === t) status(failure(e.code), true); return false; }
     }
     return true;
   });
@@ -310,6 +404,14 @@ let settle;
 new ResizeObserver(() => { clearTimeout(settle); settle = setTimeout(() => { if (current?.live) claim(current).catch(() => {}); }, 250); }).observe($("screen"));
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { if (current) current.term.options.theme = theme(); });
 
+$("end").onclick = async () => {
+  const t = current;
+  if (!t || t.over) return t && leave();
+  if (!await sure(`¿Cerrar ${t.row.name}?`, "Se corta lo que esté corriendo ahí.", "Cerrar") || current !== t) return;
+  try { await call(t.computer.id, "term_close", { terminal_id: t.row.id }); t.over = true; if (current === t) leave(); }
+  catch (e) { if (current === t) status(e.code === "outcome_unknown" ? "La PC no confirmó el cierre." : failure(e.code), true); }
+};
+
 function leave() {
   const t = current;
   current = null;
@@ -319,6 +421,7 @@ function leave() {
   show("list");
 }
 function back() {
+  if ($("open").open) { $("open").close(); return true; }
   if ($("confirm").open) { $("confirm").close("no"); return true; }
   if (screen === "terminal") { leave(); return true; }
   if (screen === "link" && computers.length) { show("list"); return true; }
@@ -332,6 +435,18 @@ function lockedScreen(text, button) {
   $("unlock").hidden = !button;
   for (const s of document.querySelectorAll("section")) s.hidden = s.id !== "locked";
 }
+/** The terminal of a notification that was touched, once there is a link. */
+let going = null;
+async function go() {
+  const { computer, terminal } = going, c = computers.find(c => c.id === computer);
+  going = null;
+  if (!c || current?.row.id === terminal) return;
+  const list = await call(c.id, "term_list").catch(() => null);
+  const row = list && rows(list).find(r => r.id === terminal);
+  if (!row || !open || screen === "locked") return;
+  if (current) leave();
+  enter(c, row);
+}
 const home = () => computers.length ? "list" : "link";
 window.app = {
   answer(n, json) { const done = asked.get(n); asked.delete(n); done?.(JSON.parse(json)); },
@@ -342,12 +457,22 @@ window.app = {
       open = true;
       seen.clear();
       show(screen === "locked" ? home() : screen);
+      if (going) go();
       return;
+    }
+    if (name === "go") { going = JSON.parse(detail); if (open) go(); return; }
+    if (name === "notices") {
+      if (detail === "refused") return tellList("Android no permite avisos de esta app. Activalos en los ajustes del celular.");
+      watcher = detail;
+      paintNotices();
+      for (const c of computers) if (open) watch(c);
+      return tellList(watcher ? "Avisos activados." : "Avisos apagados.");
     }
     open = false;
     if (current) { current.live = false; status("Reconectando…", true); }
     if (name === "closed") return stopCamera();
     if (name === "key_lost") {
+      watcher = ""; paintNotices();
       computers = []; screen = "locked"; current = null;
       return lockedScreen("Cambió el bloqueo del celular. Desbloqueá y vinculá la PC otra vez.", true);
     }

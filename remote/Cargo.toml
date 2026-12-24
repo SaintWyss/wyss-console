@@ -15,7 +15,7 @@ crate-type = ["rlib", "cdylib"]
 
 [features]
 default = ["server"]
-server = ["dep:nix", "dep:qrcode", "dep:base64"]
+server = ["tokio/process", "dep:nix", "dep:qrcode", "dep:base64"]
 
 [[bin]]
 name = "wyss-remote"

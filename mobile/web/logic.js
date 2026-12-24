@@ -42,7 +42,8 @@ const SIGNALS = {
 
 /** The rows to show: who waits for you first, then the computer's order. */
 export function rows(terminals, sessions) {
-  const signals = new Map((sessions ?? []).map(s => [s.terminal_id, s.signal]));
+  // Claude Code's travels in its turn and Codex's beside it.
+  const signals = new Map((sessions ?? []).map(s => [s.terminal_id, s.turn?.signal ?? s.signal]));
   return terminals.filter(t => t.terminal.state === "running" || t.terminal.state === "starting").map(t => {
     const id = t.terminal.terminal_id, [kind, text] = SIGNALS[signals.get(id)] ?? ["", ""];
     const folder = (t.terminal.cwd ?? "").split("/").filter(Boolean).at(-1) ?? "/";
@@ -58,6 +59,10 @@ export const FAILURES = {
   bad_code: "Ese no es un código de Wyss Console.",
   too_many: "La PC ya tiene 8 celulares. Quitá uno primero.",
   outcome_unknown: "Se cortó la conexión. No se sabe si llegó lo último.",
+  busy: "La PC todavía está abriendo otro lanzamiento.",
+  needs_approval: "Este lanzamiento no está aprobado. Abrilo una vez en la PC.",
+  needs_review: "Cambiaron las instrucciones del proyecto. Abrilo una vez en la PC para revisarlas.",
+  not_allowed: "La PC tiene una versión anterior de Wyss Console. Actualizala.",
   host_unavailable: "Wyss Console no está abierto en la PC.",
 };
 export const failure = code => FAILURES[code] ?? "No se pudo completar. Probá de nuevo.";

@@ -162,6 +162,8 @@ struct Ui {
     host: Option<Host>,
     home: Option<String>,
     refreshing: Cell<bool>,
+    /// Host terminals without a tab in the last reading: opened by a phone, or by this window right now.
+    strangers: RefCell<Vec<String>>,
     activity_refreshing: Cell<bool>,
     activity_strip: activity::Strip,
     activity: RefCell<wyss_console::native::service::ActivityView>,
@@ -1172,6 +1174,7 @@ impl Ui {
         let agents: Vec<(String, String)> = self.panes.borrow().values().filter_map(|p| p.native.borrow().as_ref().map(|t| (p.key.clone(), t.session_id.clone()))).collect();
         std::thread::spawn(move || {
             let results: Vec<Res> = jobs.into_iter().map(|j| probe(host.as_ref(), j)).collect();
+            let list = host.as_ref().and_then(|h| h.list().ok()).unwrap_or_default();
             let states: Vec<(String, String)> = match (&host, agents.is_empty()) {
                 (Some(h), false) => native::sessions(h)
                     .map(|all| agents.iter().filter_map(|(key, sid)| all.iter().find(|s| &s.id == sid).map(|s| (key.clone(), s.state.clone()))).collect())
@@ -1182,6 +1185,7 @@ impl Ui {
                 UI.with(|u| {
                     if let Some(ui) = u.borrow().clone() {
                         ui.apply(results, states);
+                        ui.adopt(list);
                     }
                 });
             });
@@ -1204,6 +1208,24 @@ impl Ui {
             self.refresh_tab_labels(i);
         }
         self.update_status();
+    }
+
+    /// Gives a tab, without moving to it, to each terminal a phone opened. One this window is opening
+    /// has its tab by the second reading.
+    fn adopt(self: &Rc<Self>, list: Vec<host::ListEntry>) {
+        let Some(host) = self.host.clone() else { return };
+        let mut unknown: Vec<host::ListEntry> = list.into_iter().filter(|e| e.state == "running" && self.tab_of(&e.id).is_none()).collect();
+        let before = self.strangers.replace(unknown.iter().map(|e| e.id.clone()).collect());
+        unknown.retain(|e| before.contains(&e.id) && !self.opening.get());
+        for entry in unknown {
+            let source = term::Source::Host { host: host.clone(), tid: entry.id.clone(), attach: term::Attach::Replay };
+            let pane = self.new_pane(source, Some(entry.id), entry.native);
+            let n = self.next_n.get();
+            self.next_n.set(n + 1);
+            let title = Some(entry.title).filter(|t| !t.is_empty() && t != "Terminal");
+            self.add_tab(n, title, layout::leaf(&pane.key), pane.key.clone());
+            self.save_soon();
+        }
     }
 
     // ---- the Launch menu and the agent lifecycle -----------------------------------------------
@@ -1841,6 +1863,7 @@ pub fn build(
         host: cfg.host.clone(),
         home: std::env::var("HOME").ok(),
         refreshing: Cell::new(false),
+        strangers: RefCell::default(),
         activity_refreshing: Cell::new(false),
         activity_strip,
         activity: RefCell::new(Default::default()),

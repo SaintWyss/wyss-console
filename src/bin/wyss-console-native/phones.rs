@@ -7,9 +7,10 @@ use std::time::Duration;
 
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::i18n::{tr, trf};
+use crate::{launches, native};
 use crate::personalization::{button, clear, horizontal, label, vertical};
 use crate::t;
 
@@ -29,6 +30,53 @@ fn ctl(op: &str, arg: &str) -> Result<Value, String> {
     match answer.get_mut("ok") {
         Some(ok) => Ok(ok.take()),
         None => Err(answer["err"]["code"].as_str().unwrap_or("unknown").to_owned()),
+    }
+}
+
+/// `wyss-console remote launches` and `wyss-console remote launch ID`, asked by `wyss-remote`. The
+/// phone names a saved launch and nothing else; what the owner has not approved here does not start.
+pub fn command(args: &[String]) -> Value {
+    let service = wyss_console::settings::SettingsService::from_environment();
+    crate::i18n::set(crate::settings::language(crate::settings::Snapshot::load(&service).preferences()));
+    let answer = match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        ["launches"] => saved(),
+        ["launch", id] => launch(id),
+        _ => Err(json!({"code": "bad_request"})),
+    };
+    answer.map_or_else(|err| json!({"err": err}), |ok| json!({"ok": ok}))
+}
+
+fn refused(text: String) -> Value {
+    json!({"code": "refused", "text": text})
+}
+
+fn saved() -> Result<Value, Value> {
+    let folder = launches::folder().ok_or_else(|| json!({"code": "internal"}))?;
+    let mut list = launches::read_folder(&folder, &system()).launches;
+    launches::order(&mut list, &std::env::var("HOME").unwrap_or_default());
+    Ok(list.iter().map(|l| json!({"id": l.id, "name": l.name, "kind": l.type_name(), "full_access": l.full_access()})).collect())
+}
+
+fn system() -> launches::System {
+    launches::System::read(std::path::Path::new("/etc/os-release"))
+}
+
+fn launch(id: &str) -> Result<Value, Value> {
+    let folder = launches::folder().ok_or_else(|| json!({"code": "internal"}))?;
+    let (launch, print) = launches::get_with_fingerprint(&folder, id, &system()).map_err(refused)?;
+    let socket = wyss_console::host::server::socket_path().ok_or_else(|| json!({"code": "host_unavailable"}))?;
+    let host = crate::host::Host::new(socket);
+    let home = native::launcher(&host).map_err(|e| refused(native::Refusal::from(e).0))?.home
+        .or_else(|| std::env::var("HOME").ok()).unwrap_or_default();
+    let approvals = wyss_console::launch::Approvals::from_env();
+    let opened = native::open_launch_select(&host, &launch, &print, &home, &native::run_before, approvals.as_ref(), &|launch, agent, directory, restart| {
+        crate::project_instructions::select(launch, agent, directory, restart, crate::project_instructions::Review::repeat)
+    });
+    match opened.map_err(|e| refused(e.0))? {
+        native::Opened::Terminal { terminal_id, title } => Ok(json!({"terminal_id": terminal_id, "title": title, "notes": []})),
+        native::Opened::Agent { started, title, notes } => Ok(json!({"terminal_id": started.terminal_id, "title": title, "notes": notes})),
+        native::Opened::NeedsApproval(_) => Err(json!({"code": "needs_approval"})),
+        native::Opened::Cancelled => Err(json!({"code": "needs_review"})),
     }
 }
 

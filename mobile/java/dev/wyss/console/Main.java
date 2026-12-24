@@ -3,6 +3,8 @@ package dev.wyss.console;
 import android.Manifest;
 import android.app.Activity;
 import android.app.KeyguardManager;
+import android.app.NotificationManager;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -11,7 +13,10 @@ import android.graphics.Insets;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
+import android.net.Uri;
 import android.os.Looper;
+import android.os.PowerManager;
+import android.provider.Settings;
 import android.security.keystore.KeyPermanentlyInvalidatedException;
 import android.view.View;
 import android.view.WindowInsets;
@@ -35,7 +40,7 @@ import org.json.JSONObject;
 /** One page from the APK (web/) and the bridge it uses. Nothing here loads anything from the network. */
 public final class Main extends Activity {
     private static final String ORIGIN = "https://wyss.invalid/";
-    private static final int UNLOCK = 1, CAMERA = 2;
+    private static final int UNLOCK = 1, CAMERA = 2, NOTICES = 3;
     private static final long KEEP_MS = 60_000;
 
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -49,7 +54,11 @@ public final class Main extends Activity {
     private SharedPreferences store;
     /** Only while the app is open, and up to a minute after leaving it. */
     private String key;
-    private boolean asking, visible, ready;
+    private boolean asking, ready;
+    /** Whether the owner is looking at the app: then there is nothing to notify. */
+    static volatile boolean visible;
+    /** The terminal of the notification that was touched. */
+    private String go;
     private PermissionRequest camera;
 
     @Override protected void onCreate(Bundle saved) {
@@ -90,6 +99,7 @@ public final class Main extends Activity {
         frame.setFitsSystemWindows(Build.VERSION.SDK_INT < 30);
         frame.addView(web);
         setContentView(frame);
+        go = noticed(getIntent());
         web.loadUrl(ORIGIN + "index.html");
     }
 
@@ -107,6 +117,17 @@ public final class Main extends Activity {
     @Override public void onConfigurationChanged(Configuration now) {
         super.onConfigurationChanged(now);
         look();
+    }
+
+    /** The terminal of a notification. The name is that of the entry other apps cannot start. */
+    private String noticed(Intent intent) {
+        return intent.getComponent() != null && intent.getComponent().getClassName().endsWith(".Notice") ? intent.getStringExtra("go") : null;
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        go = noticed(intent);
+        if (key != null && visible) connect();
     }
 
     private final class Pages extends WebViewClient {
@@ -147,6 +168,7 @@ public final class Main extends Activity {
         } catch (KeyPermanentlyInvalidatedException | UnrecoverableKeyException gone) {
             try { vault.reset(); } catch (Exception ignored) { /* the next unlock tries again */ }
             store.edit().remove("computers").commit();
+            News.turnOff(this);
             tell("key_lost", "");
         } catch (Exception failed) {
             tell("locked", "retry");
@@ -156,7 +178,8 @@ public final class Main extends Activity {
     private void connect() {
         String now = key;
         if (now == null || !visible) return;
-        order.execute(() -> tell(Link.start(getApplicationContext(), now) ? "open" : "locked", ""));
+        order.execute(() -> tell(Link.start(Link.APP, getApplicationContext(), now) ? "open" : "locked", ""));
+        if (go != null) { tell("go", go); go = null; }
     }
 
     @Override protected void onStart() {
@@ -171,7 +194,7 @@ public final class Main extends Activity {
         visible = false;
         tell("closed", "");
         // Leaving closes the link: the computer gets its terminal size back at once.
-        order.execute(Link::stop);
+        order.execute(() -> Link.stop(Link.APP));
         main.postDelayed(forget, KEEP_MS);
     }
 
@@ -184,10 +207,23 @@ public final class Main extends Activity {
     }
 
     @Override public void onRequestPermissionsResult(int request, String[] names, int[] results) {
+        if (request == NOTICES) { notices(); return; }
         if (request != CAMERA || camera == null) return;
         if (results.length == 1 && results[0] == PackageManager.PERMISSION_GRANTED) camera.grant(camera.getResources());
         else camera.deny();
         camera = null;
+    }
+
+    /** Turns the news on when Android lets them through, asking first for what is missing. */
+    private void notices() {
+        if (!getSystemService(NotificationManager.class).areNotificationsEnabled()) { tell("notices", "refused"); return; }
+        PowerManager power = getSystemService(PowerManager.class);
+        if (!power.isIgnoringBatteryOptimizations(getPackageName())) {
+            // Without it Android cuts the network off a while after the screen goes dark.
+            try { startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName()))); }
+            catch (ActivityNotFoundException none) { /* the news still work with the screen on */ }
+        }
+        tell("notices", News.turnOn(this));
     }
 
     @Override public void onBackPressed() {
@@ -204,10 +240,24 @@ public final class Main extends Activity {
                 main.post(() -> web.evaluateJavascript("app.answer(" + number + "," + JSONObject.quote(json) + ")", null));
             });
         }
-        @JavascriptInterface public void call(int number, String id, String op, String params) { answer(number, () -> Link.call(id, op, params)); }
+        @JavascriptInterface public void call(int number, String id, String op, String params) { answer(number, () -> Link.call(Link.APP, id, op, params)); }
         @JavascriptInterface public void pair(int number, String code) { answer(number, () -> Link.pair(code, Build.MANUFACTURER + " " + Build.MODEL)); }
         @JavascriptInterface public String computers() { return store.getString("computers", "[]"); }
-        @JavascriptInterface public boolean saveComputers(String json) { return store.edit().putString("computers", json).commit(); }
+        @JavascriptInterface public boolean saveComputers(String json) {
+            boolean saved = store.edit().putString("computers", json).commit();
+            main.post(() -> News.refresh(Main.this));
+            return saved;
+        }
+        /** The public half of the key for the news, or nothing when they are off. */
+        @JavascriptInterface public String watcher() { return News.publicId(Main.this); }
+        @JavascriptInterface public void notices(boolean on) {
+            main.post(() -> {
+                if (!on) { News.turnOff(Main.this); tell("notices", ""); }
+                else if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+                    requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, NOTICES);
+                else Main.this.notices();
+            });
+        }
         @JavascriptInterface public void unlock() { main.post(Main.this::unlock); }
     }
 }

@@ -20,6 +20,9 @@ pub struct Phone {
     pub added_at: u64,
     #[serde(default)]
     pub seen_at: u64,
+    /// The phone's second key, which can only wait for news of the agents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watcher: Option<EndpointId>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

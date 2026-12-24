@@ -12,6 +12,10 @@
 <svg hidden>
   <symbol id="back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
   <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="scanner" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5M8 12h8"/></symbol>
+  <symbol id="bell" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10.5 21h3"/></symbol>
+  <symbol id="bell-off" viewBox="0 0 24 24"><path d="M8 6.500a6 6 0 0 1 10 4.500v4M6 11v5l-1.500 2H16M10.500 21h3M4 4l16 16"/></symbol>
   <symbol id="trash" viewBox="0 0 24 24"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></symbol>
   <symbol id="prompt" viewBox="0 0 24 24"><path d="M5 7l5 5-5 5M12 17h7"/></symbol>
   <symbol id="working" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 1-9 9"/></symbol>
@@ -25,7 +29,8 @@
   <button id="unlock" class="primary" hidden>Desbloquear</button>
 </section>
 <section id="list" hidden>
-  <header><h1>Terminales</h1><button id="add" class="icon" aria-label="Vincular otra PC"><svg><use href="#plus"/></svg></button></header>
+  <header><h1>Terminales</h1><button id="notices" class="icon" aria-label="Avisos" aria-pressed="false"><svg><use href="#bell-off"/></svg></button><button id="add" class="icon" aria-label="Vincular otra PC"><svg><use href="#scanner"/></svg></button></header>
+  <p id="list-text" role="status" hidden></p>
   <div id="computers"></div>
 </section>
 <section id="link" hidden>
@@ -36,12 +41,13 @@
   <p id="link-text" role="status"></p>
 </section>
 <section id="terminal" hidden>
-  <header><button class="icon back" aria-label="Volver"><svg><use href="#back"/></svg></button><div><h1 id="title"></h1><p id="state" role="status"></p></div></header>
+  <header><button class="icon back" aria-label="Volver"><svg><use href="#back"/></svg></button><div><h1 id="title"></h1><p id="state" role="status"></p></div><button id="end" class="icon" aria-label="Cerrar terminal"><svg><use href="#close"/></svg></button></header>
   <div id="screen"></div>
   <div id="keys" role="toolbar" aria-label="Teclas"></div>
   <form id="write"><textarea id="text" rows="1" aria-label="Texto para la terminal" placeholder="Escribir…" autocapitalize="off" autocomplete="off" spellcheck="false"></textarea><button class="primary">Enviar</button></form>
 </section>
-<dialog id="confirm"><p id="question"></p><p id="detail" class="muted"></p><form method="dialog"><button class="secondary" value="no">Cancelar</button><button class="danger" value="yes">Quitar</button></form></dialog>
+<dialog id="confirm"><p id="question"></p><p id="detail" class="muted"></p><form method="dialog"><button class="secondary" value="no">Cancelar</button><button id="yes" value="yes"></button></form></dialog>
+<dialog id="open" class="sheet"><h2 id="open-title"></h2><p id="open-text" role="status"></p><div id="open-list"></div><button id="open-cancel" class="secondary">Cancelar</button></dialog>
 <script src="xterm.js"></script>
 <script src="addon-fit.js"></script>
 <script src="jsqr.js"></script>
