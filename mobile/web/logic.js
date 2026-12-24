@@ -40,7 +40,7 @@ const SIGNALS = {
   question: ["waiting", "Te espera"], blocked: ["waiting", "Te espera"],
 };
 
-/** The rows to show: who waits for you first, then the computer's order. */
+/** The rows to show, in the computer's order. */
 export function rows(terminals, sessions) {
   // Claude Code's travels in its turn and Codex's beside it.
   const signals = new Map((sessions ?? []).map(s => [s.terminal_id, s.turn?.signal ?? s.signal]));
@@ -49,8 +49,9 @@ export function rows(terminals, sessions) {
     const folder = (t.terminal.cwd ?? "").split("/").filter(Boolean).at(-1) ?? "/";
     const name = t.title || t.native?.agent_name || (t.terminal.shell ?? "").split("/").at(-1) || "Terminal";
     return { id, name, folder: t.native?.project || folder, kind, text };
-  }).sort((a, b) => (b.kind === "waiting") - (a.kind === "waiting"));
+  });
 }
+export const waitingFirst = rows => rows.toSorted((a, b) => (b.kind === "waiting") - (a.kind === "waiting"));
 
 const LINK = /https?:\/\/[^\s<>"'`|\\^{}\u2500-\u259f]+/g;
 
@@ -67,13 +68,24 @@ function rest(row, next, widths) {
   return same || word === text || /[/=&%?_\d]/.test(word) ? text : null;
 }
 
-/** The rows as they were written: what wrapped comes back together, and so does a broken link. */
-export function whole(lines, widths) {
+/** What the computer cut from a link that was whole before, when only one fits. */
+function cut(row, next, widths, known) {
+  const last = row.text.match(LINK)?.at(-1), word = next?.text.trim().split(/\s/)[0];
+  if (!last || !row.text.endsWith(last) || !widths.includes(row.length) || known.includes(last)) return null;
+  const old = known.filter(url => url.startsWith(last));
+  return old.length !== 1 || word && old[0].startsWith(last + word) ? null : old[0].slice(last.length);
+}
+
+/** The rows as they were written: what wrapped comes back together, and so does a broken link.
+ * `known` are the links seen before in that terminal. */
+export function whole(lines, widths, known = []) {
   const rows = [], joined = [];
   lines.forEach((line, at) => { if (line.wrapped && rows.length) rows.at(-1).text += line.text; else rows.push({ at, text: line.text }); });
   for (const row of rows) { row.text = row.text.trimEnd(); row.length = row.text.length; }
   for (const row of rows) {
-    const before = joined.at(-1), more = before ? rest(before, row, widths) : null;
+    const before = joined.at(-1), lost = before ? cut(before, row, widths, known) : null;
+    if (lost !== null) { before.text += lost; joined.push(row); continue; }
+    const more = before ? rest(before, row, widths) : null;
     if (more === null) joined.push(row);
     else { before.text += more; before.length = row.length; }
   }

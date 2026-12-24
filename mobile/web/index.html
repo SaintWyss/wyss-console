@@ -43,9 +43,9 @@
   <p id="link-text" role="status"></p>
 </section>
 <section id="terminal" hidden>
-  <header><button class="icon back" aria-label="Volver"><svg><use href="#back"/></svg></button><div><h1 id="title"></h1><p id="state" role="status"></p></div><button id="take" class="icon" aria-label="Copiar de la terminal"><svg><use href="#copy"/></svg></button><button id="end" class="icon" aria-label="Cerrar terminal"><svg><use href="#close"/></svg></button></header>
+  <header><button class="icon back" aria-label="Volver"><svg><use href="#back"/></svg></button><nav id="tabs" aria-label="Terminales"></nav><button id="launch" class="launch"><svg aria-hidden="true"><use href="#plus"/></svg>Launch</button><p id="state" role="status"></p></header>
   <div id="screen"></div>
-  <div id="keys" role="toolbar" aria-label="Teclas"></div>
+  <div id="keys" role="toolbar" aria-label="Teclas"><button id="take" type="button"><svg aria-hidden="true"><use href="#copy"/></svg>Copiar</button></div>
   <form id="write"><textarea id="text" rows="1" aria-label="Texto para la terminal" placeholder="Escribir…" autocapitalize="off" autocomplete="off" spellcheck="false"></textarea><button class="primary">Enviar</button></form>
   <div id="copying" role="dialog" aria-labelledby="copying-title" hidden>
     <header><button class="icon back" aria-label="Volver a la terminal"><svg><use href="#back"/></svg></button><h1 id="copying-title">Copiar</h1><button id="all" class="secondary">Copiar todo</button></header>

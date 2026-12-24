@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CHUNK, bytes, chunks, control, failure, keyBytes, links, newer, pasted, rows, whole } from "../web/logic.js";
+import { CHUNK, bytes, chunks, control, failure, keyBytes, links, newer, pasted, rows, waitingFirst, whole } from "../web/logic.js";
 
 test("keys", () => {
   assert.equal(keyBytes("A", false), "\x1b[A");
@@ -28,7 +28,7 @@ test("text is split without losing a byte", () => {
 
 test("rows: closed ones out, who waits first", () => {
   const t = (terminal_id, title, state = "running", native = null) => ({ title, native, terminal: { terminal_id, state, cwd: "/home/x/proyecto", shell: "/bin/fish" } });
-  const list = rows([t("1", null), t("2", "Claude", "running", { agent_name: "Claude", project: "agro" }), t("3", "x", "exited")], [{ terminal_id: "2", signal: "question" }]);
+  const list = waitingFirst(rows([t("1", null), t("2", "Claude", "running", { agent_name: "Claude", project: "agro" }), t("3", "x", "exited")], [{ terminal_id: "2", signal: "question" }]));
   assert.deepEqual(list, [
     { id: "2", name: "Claude", folder: "agro", kind: "waiting", text: "Te espera" },
     { id: "1", name: "fish", folder: "proyecto", kind: "", text: "" },
@@ -84,4 +84,12 @@ test("a link the computer drew at its own width comes whole in the list and in t
   const all = whole([...lines, { text: "listo".padEnd(narrow), wrapped: false }], [narrow, wide]);
   assert.deepEqual(links(all), [url]);
   assert.deepEqual(all.map(row => row.text), [url, "listo"]);
+});
+
+test("a link the computer cut is completed with the one seen before", () => {
+  const url = "https://a.io/entero?x=1", lines = screen(16, url.slice(0, 16), "listo");
+  const text = known => whole(lines, [16], known).map(row => row.text);
+  assert.deepEqual(text([url]), [url, "listo"]);
+  assert.deepEqual(text([url, url + "2"]), text([])); // two fit: no guess
+  assert.deepEqual(whole(screen(16, url.slice(0, 16), url.slice(16)), [16], [url]).map(row => row.text), [url]);
 });

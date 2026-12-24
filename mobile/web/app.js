@@ -1,4 +1,4 @@
-import { KEYS, bytes, chunks, control, failure, keyBytes, links, newer, pasted, rows, whole } from "./logic.js";
+import { KEYS, bytes, chunks, control, failure, keyBytes, links, newer, pasted, rows, waitingFirst, whole } from "./logic.js";
 
 const $ = id => document.getElementById(id);
 const sleep = ms => new Promise(done => setTimeout(done, ms));
@@ -47,9 +47,9 @@ function draw() {
   drawn = now;
   $("computers").replaceChildren(...computers.map(c => {
     const box = el("div", "computer"), head = el("div", "computer-head"), remove = el("button", "icon"), state = seen.get(c.id);
-    const add = el("button", "icon");
-    add.setAttribute("aria-label", `Abrir una terminal en ${c.name}`);
-    add.append(icon("plus"));
+    const add = el("button", "launch primary");
+    add.setAttribute("aria-label", `Launch en ${c.name}`);
+    add.append(icon("plus"), "Launch");
     add.onclick = () => choose(c);
     add.disabled = !state?.rows;
     remove.setAttribute("aria-label", `Quitar ${c.name}`);
@@ -62,7 +62,7 @@ function draw() {
       box.append(el("p", "error", failure(state.error)));
       if (c.at) box.append(el("p", "muted", `Última conexión: ${new Date(c.at).toLocaleString("es-AR", { dateStyle: "short", timeStyle: "short" })}`));
     } else if (!state.rows.length) box.append(el("p", "muted", "No hay terminales abiertas."));
-    else for (const r of state.rows) {
+    else for (const r of waitingFirst(state.rows)) {
       const row = el("button", `row ${r.kind}`), copy = el("div");
       copy.append(el("b", "", r.name), el("span", "", r.folder));
       if (r.text) copy.append(el("span", "signal", r.text));
@@ -75,8 +75,8 @@ function draw() {
 }
 const busy = new Set();
 function refresh() {
-  if (!open || screen !== "list") return;
-  for (const c of computers) {
+  if (!open || screen !== "list" && !current) return;
+  for (const c of current ? [current.computer] : computers) {
     if (busy.has(c.id)) continue;
     busy.add(c.id);
     Promise.all([call(c.id, "term_list"), call(c.id, "native_activity", { sample: false }).catch(() => null)])
@@ -85,8 +85,8 @@ function refresh() {
         seen.set(c.id, { rows: rows(list, activity?.sessions) });
         if (first) { c.at = Date.now(); save(); offer(c); }
         watch(c);
-      }, e => { if (e.code !== "locked") seen.set(c.id, { error: e.code === "outcome_unknown" ? "unreachable" : e.code }); })
-      .finally(() => { busy.delete(c.id); if (screen === "list") draw(); });
+      }, e => { if (e.code !== "locked" && !current) seen.set(c.id, { error: e.code === "outcome_unknown" ? "unreachable" : e.code }); })
+      .finally(() => { busy.delete(c.id); if (screen === "list") draw(); else drawTabs(); });
   }
 }
 setInterval(refresh, 3000);
@@ -133,7 +133,7 @@ async function choose(c) {
         const made = await run();
         if (choosing !== mine) return;
         $("open").close();
-        if (screen === "list") enter(c, { ...made, fresh: true });
+        if (open && (screen === "list" || current)) go(c, { ...made, fresh: true });
       } catch (e) {
         if (choosing !== mine) return;
         $("open-text").className = "error";
@@ -255,9 +255,10 @@ $("add").onclick = () => { say(""); show("link"); };
 // Terminal
 function status(text, wrong) {
   $("state").textContent = text;
+  $("state").classList.toggle("quiet", text === "Conectado");
   $("state").classList.toggle("error", !!wrong);
   const live = !!current?.live;
-  for (const e of document.querySelectorAll("#keys button, #write button, #text")) e.disabled = !live;
+  for (const e of document.querySelectorAll("#keys button:not(#take), #write button, #text")) e.disabled = !live;
 }
 // The terminal colors of src/bin/wyss-console-native/palette.rs, in ANSI order.
 const NAMES = ["Black", "Red", "Green", "Yellow", "Blue", "Magenta", "Cyan", "White"];
@@ -272,6 +273,40 @@ function theme() {
     ...(dark ? { background: "#0e0e0e", foreground: "#ececec", cursor: "#e8e3d8" } : { background: "#ffffff", foreground: "#111111", cursor: "#4a4337" }),
   };
 }
+// Tabs: the terminals of the computer in use.
+const drafts = new Map(), known = new Map(); // terminal id → what was being written; its links
+let tabbed = "";
+function tabs() {
+  const all = seen.get(current.computer.id)?.rows ?? [];
+  return all.some(r => r.id === current.row.id) ? all : [...all, current.row];
+}
+function drawTabs() {
+  if (!current) return;
+  const now = JSON.stringify([current.row.id, tabs()]);
+  if (now === tabbed) return;
+  const moved = !tabbed.startsWith(JSON.stringify([current.row.id]).slice(0, -1));
+  tabbed = now;
+  const at = $("tabs").scrollLeft;
+  $("tabs").replaceChildren(...tabs().map(r => {
+    const mine = r.id === current.row.id, tab = el("div", `tab ${r.kind ?? ""}`), pick = el("button");
+    pick.append(icon(r.kind || "prompt"), el("span", "", r.name));
+    pick.setAttribute("aria-label", r.text ? `${r.name}, ${r.text}` : r.name);
+    tab.append(pick);
+    if (mine) {
+      const end = el("button", "icon");
+      pick.setAttribute("aria-current", "true");
+      end.setAttribute("aria-label", `Cerrar ${r.name}`);
+      end.append(icon("close"));
+      end.onclick = close;
+      tab.append(end);
+    } else pick.onclick = () => go(current.computer, r);
+    return tab;
+  }));
+  $("tabs").scrollLeft = at;
+  if (moved) $("tabs").querySelector("[aria-current]").parentNode.scrollIntoView({ inline: "center", block: "nearest" });
+}
+$("launch").onclick = () => { if (current) choose(current.computer); };
+
 let ctrl = false;
 function setCtrl(on) { ctrl = on; $("ctrl").setAttribute("aria-pressed", on); }
 
@@ -282,9 +317,11 @@ function enter(computer, row) {
   current = { computer, row, term, fit, live: false, over: false, size: null, widths: new Set(), sending: Promise.resolve() };
   if (row.fresh) answerFor(current);
   closeCopy();
-  $("title").textContent = row.name;
+  $("text").value = drafts.get(row.id) ?? "";
   $("screen").replaceChildren();
   show("terminal");
+  drawTabs();
+  refresh();
   setCtrl(false);
   // ponytail: xterm's own keyboard and its answers to queries are not used; the computer already answers them.
   term.open($("screen"));
@@ -403,18 +440,22 @@ $("write").onsubmit = async event => {
 };
 
 // Copy: what the terminal has right now, held still, as text that Android itself selects.
-function openCopy() {
-  if (!current || !$("copying").hidden) return;
-  const { term } = current, buffer = term.buffer.active, lines = [];
+function written(t) {
+  const buffer = t.term.buffer.active, lines = [];
   for (let i = 0; i < buffer.length; i++) {
     const line = buffer.getLine(i);
     lines.push({ text: line.translateToString(false), wrapped: line.isWrapped });
   }
-  const all = whole(lines, [...current.widths]), text = some => document.createTextNode(some.map(row => row.text).join("\n"));
+  return whole(lines, [...t.widths], known.get(t.row.id));
+}
+const seenLinks = (t, all) => [...new Set([...links(all), ...known.get(t.row.id) ?? []])];
+function openCopy() {
+  if (!current || !$("copying").hidden) return;
+  const { term } = current, buffer = term.buffer.active, all = written(current), text = some => document.createTextNode(some.map(row => row.text).join("\n"));
   const before = text(all.filter(row => row.at < buffer.viewportY)), now = text(all.filter(row => row.at >= buffer.viewportY));
   now.data = now.data.trimEnd();
   if (before.data) before.data += "\n";
-  $("links").replaceChildren(...links(all).map(url => {
+  $("links").replaceChildren(...seenLinks(current, all).map(url => {
     const row = el("button", "row"), text = el("div");
     text.append(el("span", "", url));
     row.setAttribute("aria-label", `Copiar ${url}`);
@@ -480,22 +521,30 @@ let settle;
 new ResizeObserver(() => { clearTimeout(settle); settle = setTimeout(() => { if (current?.live) claim(current).catch(() => {}); }, 250); }).observe($("screen"));
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { if (current) current.term.options.theme = theme(); });
 
-$("end").onclick = async () => {
+async function close() {
   const t = current;
-  if (!t || t.over) return t && leave();
+  if (!t || t.over) return t && next();
   if (!await sure(`¿Cerrar ${t.row.name}?`, "Se corta lo que esté corriendo ahí.", "Cerrar") || current !== t) return;
-  try { await call(t.computer.id, "term_close", { terminal_id: t.row.id }); t.over = true; if (current === t) leave(); }
+  try { await call(t.computer.id, "term_close", { terminal_id: t.row.id }); t.over = true; if (current === t) next(); }
   catch (e) { if (current === t) status(e.code === "outcome_unknown" ? "La PC no confirmó el cierre." : failure(e.code), true); }
-};
-
-function leave() {
+}
+/** The tab beside the one that closed, or the list. */
+function next() {
+  const t = current, all = tabs(), at = all.findIndex(r => r.id === t.row.id), beside = all[at + 1] ?? all[at - 1], state = seen.get(t.computer.id);
+  if (state?.rows) state.rows = state.rows.filter(r => r.id !== t.row.id);
+  if (beside) go(t.computer, beside); else leave();
+}
+function go(computer, row) { if (current) drop(); enter(computer, row); }
+function leave() { drop(); show("list"); }
+function drop() {
   const t = current;
+  if (t.over) { drafts.delete(t.row.id); known.delete(t.row.id); }
+  else { drafts.set(t.row.id, $("text").value); known.set(t.row.id, seenLinks(t, written(t)).slice(0, 50)); }
   current = null;
   closeCopy();
   if (open && !t.over) call(t.computer.id, "leave", { terminal_id: t.row.id }).catch(() => {});
   t.term.dispose();
   $("text").value = "";
-  show("list");
 }
 function back() {
   if ($("open").open) { $("open").close(); return true; }
@@ -515,15 +564,14 @@ function lockedScreen(text, button) {
 }
 /** The terminal of a notification that was touched, once there is a link. */
 let going = null;
-async function go() {
+async function follows() {
   const { computer, terminal } = going, c = computers.find(c => c.id === computer);
   going = null;
   if (!c || current?.row.id === terminal) return;
   const list = await call(c.id, "term_list").catch(() => null);
   const row = list && rows(list).find(r => r.id === terminal);
   if (!row || !open || screen === "locked") return;
-  if (current) leave();
-  enter(c, row);
+  go(c, row);
 }
 const home = () => computers.length ? "list" : "link";
 window.app = {
@@ -536,10 +584,10 @@ window.app = {
       open = true;
       seen.clear();
       show(screen === "locked" ? home() : screen);
-      if (going) go();
+      if (going) follows();
       return;
     }
-    if (name === "go") { going = JSON.parse(detail); if (open) go(); return; }
+    if (name === "go") { going = JSON.parse(detail); if (open) follows(); return; }
     if (name === "notices") {
       if (detail === "refused") return tellList("Android no permite avisos de esta app. Activalos en los ajustes del celular.");
       watcher = detail;

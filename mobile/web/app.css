@@ -15,7 +15,7 @@ section { height: 100%; display: flex; flex-direction: column; }
 h1, h2, p { margin: 0; }
 h1 { font-size: 1.25rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 h2 { font-size: 1rem; font-weight: 600; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.muted, #state, .row span { color: var(--muted); font-size: 0.875rem; }
+.muted, .row span { color: var(--muted); font-size: 0.875rem; }
 svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 button, input, textarea { font: inherit; color: inherit; border-radius: 5px; min-height: 48px; }
 button { flex: none; padding: 0 16px; border: 1px solid var(--line-strong); background: var(--control); white-space: nowrap; }
@@ -65,6 +65,27 @@ header > h1, header > div { flex: 1; }
 #screen .xterm { height: 100%; }
 #screen .xterm-viewport { background: none !important; }
 #terminal { position: relative; }
+#terminal > header { position: relative; gap: 0; min-height: 56px; padding: 0; align-items: stretch; }
+#terminal > header > .back { align-self: center; }
+#tabs { display: flex; flex: 1; overflow-x: auto; scrollbar-width: none; }
+.tab { display: flex; flex: none; align-items: center; border-left: 1px solid var(--line); color: var(--muted); }
+.tab:last-child { border-right: 1px solid var(--line); }
+.tab:has([aria-current]) { background: var(--terminal); color: var(--text); font-weight: 600; }
+.tab > button { height: 100%; border: 0; border-radius: 0; background: none; }
+.tab > button:not(.icon) { display: flex; align-items: center; gap: 8px; max-width: 168px; padding: 0 12px; }
+.tab > [aria-current] { padding-right: 0 !important; }
+.tab :focus-visible, #launch:focus-visible { outline-offset: -3px; }
+.tab span { overflow: hidden; text-overflow: ellipsis; }
+.tab svg { width: 18px; height: 18px; }
+.tab.waiting button:not(.icon) svg { color: var(--warn); }
+.tab.done button:not(.icon) svg { color: var(--ok); }
+.tab.working button:not(.icon) svg { color: var(--accent); animation: turn 1s linear infinite; }
+.launch { display: flex; align-items: center; gap: 6px; padding: 0 14px 0 10px; }
+#launch { align-self: center; margin: 0 4px; padding: 0 10px 0 6px; gap: 4px; }
+/* Over the terminal: a row of its own would resize the one in the computer. */
+#state { position: absolute; z-index: 5; top: 100%; left: 0; right: 0; padding: 8px 16px; background: var(--strong); color: var(--text); font-size: 0.875rem; }
+#state.quiet { clip-path: inset(50%); }
+#take { display: flex; align-items: center; gap: 6px; }
 /* Over the terminal and not in its place: resizing it would resize the one in the computer. */
 #copying { position: absolute; inset: 0; z-index: 10; display: flex; flex-direction: column; background: var(--terminal); }
 #copying header { flex: none; }
@@ -87,7 +108,7 @@ dialog #question { font-weight: 600; margin-bottom: 4px; }
 dialog form { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
 
 @media (min-width: 768px) { #computers { max-width: 720px; width: 100%; margin: 0 auto; } #link { max-width: 560px; margin: 0 auto; } }
-@media (prefers-reduced-motion: reduce) { .row.working svg { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .row.working svg, .tab.working svg { animation: none !important; } }
 
 #update { display: flex; align-items: center; gap: 12px; min-height: 64px; margin: 0 16px 8px; padding: 8px 8px 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--chrome); }
 #update p { flex: 1; }
