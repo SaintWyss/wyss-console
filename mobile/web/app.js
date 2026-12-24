@@ -44,11 +44,11 @@ function el(tag, className, text) {
 // Menu: every terminal by project, what can be opened and the rest of the app.
 const menu = $("menu"), still = matchMedia("(prefers-reduced-motion: reduce)");
 const saved = new Map(), folds = new Map(); // computer id → its launches, or why there are none; its list of them, shown or not
-let shown = null, opening = null, trouble = null, drawn = ""; // `shown`: the computer the menu is on
+let shown = null, picking = false, opening = null, trouble = null, drawn = ""; // `shown`: the computer the menu is on
 const same = (a, c, id) => a?.pc === c.id && a.id === id;
 function item(kind, name, hint, act) {
   const b = el("button", `item ${kind}`);
-  b.append(icon(kind || "prompt"), el("span", "", name));
+  b.append(icon(kind.split("-")[0] || "prompt"), el("span", "", name));
   if (hint) b.append(el("small", "", hint));
   b.onclick = act;
   return b;
@@ -57,10 +57,10 @@ const waiting = c => (seen.get(c.id)?.rows ?? []).filter(r => r.kind === "waitin
 /** Turns the menu to one computer; the terminal on screen stays. */
 function turn(c) {
   shown = c.id;
+  picking = false;
   trouble = null;
   draw();
   $("computers").scrollTop = 0;
-  $("pcs").querySelector("[aria-current]")?.scrollIntoView({ inline: "nearest", block: "nearest" });
   call(c.id, "launches").then(list => saved.set(c.id, list), e => { if (!Array.isArray(saved.get(c.id))) saved.set(c.id, { error: failure(e.code) }); }).then(draw);
 }
 function entry(c, id, name, full, run) {
@@ -72,18 +72,20 @@ function entry(c, id, name, full, run) {
 function draw() {
   drawTitle();
   if (!menu.open) return;
-  const now = JSON.stringify([shown, computers, [...seen], [...saved], opening, trouble, current?.row.id]);
+  const now = JSON.stringify([shown, picking, computers, [...seen], [...saved], opening, trouble, current?.row.id]);
   if (now === drawn) return;
   drawn = now;
-  $("menu-title").textContent = computers.length === 1 ? computers[0].name : "Wyss Console";
-  $("pcs").hidden = computers.length < 2;
+  const several = computers.length > 1, elsewhere = computers.filter(c => c.id !== shown).reduce((sum, c) => sum + waiting(c), 0);
+  $("menu-title").textContent = computers.find(c => c.id === shown)?.name ?? "";
+  $("pc").disabled = !several;
+  $("pc").setAttribute("aria-expanded", picking);
+  $("pc").querySelector("i").textContent = elsewhere || "";
+  $("pc").querySelector("i").hidden = !elsewhere || picking;
+  $("pcs").hidden = !several || !picking;
   $("pcs").replaceChildren(...computers.map(c => {
-    const b = el("button", seen.get(c.id)?.error ? "off" : ""), some = waiting(c);
-    b.append(el("span", "", c.name));
-    if (some) b.append(el("i", "", some));
-    b.setAttribute("aria-label", [c.name, some && `${some} te ${some > 1 ? "esperan" : "espera"}`, seen.get(c.id)?.error && "sin conexión"].filter(Boolean).join(", "));
+    const some = waiting(c), off = seen.get(c.id)?.error, b = item("computer-item", c.name, some ? `${some} te ${some > 1 ? "esperan" : "espera"}` : off ? "Sin conexión" : "", () => turn(c));
+    b.classList.toggle("waiting", some > 0);
     if (c.id === shown) b.setAttribute("aria-current", "true");
-    b.onclick = () => turn(c);
     return b;
   }));
   const at = $("computers").scrollTop;
@@ -175,6 +177,10 @@ function closeMenu(from = 0) { if (menu.open) slide(from, -menu.offsetWidth, () 
 menu.addEventListener("cancel", event => { event.preventDefault(); closeMenu(); });
 menu.addEventListener("click", event => { if (event.target === menu && event.clientX > menu.offsetWidth) closeMenu(); });
 $("menu-close").onclick = () => closeMenu();
+function pick(on) { picking = on; draw(); }
+$("pc").onclick = event => { event.stopPropagation(); pick(!picking); };
+// A touch anywhere else only puts the list away.
+menu.addEventListener("click", event => { if (picking && !$("pcs").contains(event.target) && !$("menu-close").contains(event.target)) { event.stopPropagation(); event.preventDefault(); pick(false); } }, true);
 for (const b of document.querySelectorAll(".burger")) b.onclick = () => openMenu();
 let pull = null;
 menu.addEventListener("touchstart", e => { pull = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY, dx: 0, way: null } : null; }, { passive: true });
@@ -690,6 +696,7 @@ function drop() {
 function back() {
   if ($("confirm").open) { $("confirm").close("no"); return true; }
   // From a terminal it goes to the menu, and from there out; a menu that was opened to look only closes.
+  if (menu.open && picking) { pick(false); return true; }
   if (menu.open) { if (byBack) return false; closeMenu(); return true; }
   if (screen === "terminal" && !$("copying").hidden) { closeCopy(); return true; }
   if (screen === "terminal" && $("locked").hidden) { openMenu(); byBack = true; return true; }

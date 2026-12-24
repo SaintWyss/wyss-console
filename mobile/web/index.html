@@ -12,6 +12,8 @@
 <svg hidden>
   <symbol id="back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
   <symbol id="send" viewBox="0 0 24 24"><path d="M4 12L20 5l-4 15-4.500-6zM11.500 14L20 5"/></symbol>
+  <symbol id="unfold" viewBox="0 0 24 24"><path d="M7 10l5 5 5-5"/></symbol>
+  <symbol id="computer" viewBox="0 0 24 24"><path d="M4 5h16v11H4zM9 20h6M12 16v4"/></symbol>
   <symbol id="lines" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10"/></symbol>
   <symbol id="up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
   <symbol id="down" viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></symbol>
@@ -60,8 +62,8 @@
 </section>
 <dialog id="confirm"><p id="question"></p><p id="detail" class="muted"></p><form method="dialog"><button class="secondary" value="no">Cancelar</button><button id="yes" value="yes"></button></form></dialog>
 <dialog id="menu" aria-labelledby="menu-title">
-  <header><h1 id="menu-title" tabindex="-1" autofocus></h1><button id="menu-close" class="icon" aria-label="Cerrar el menú"><svg aria-hidden="true"><use href="#close"/></svg></button></header>
-  <div id="pcs" role="group" aria-label="PC" hidden></div>
+  <header><h1 tabindex="-1" autofocus><button id="pc" aria-controls="pcs"><span id="menu-title"></span><i hidden></i><svg aria-hidden="true"><use href="#unfold"/></svg></button></h1><button id="menu-close" class="icon" aria-label="Cerrar el menú"><svg aria-hidden="true"><use href="#close"/></svg></button></header>
+  <div id="pcs" role="group" aria-label="Cambiar de PC" hidden></div>
   <div id="update" hidden><p id="update-text" role="status"></p><button class="primary">Actualizar</button></div>
   <p id="list-text" role="status" hidden></p>
   <div id="computers"></div>
