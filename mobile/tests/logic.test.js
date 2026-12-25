@@ -106,3 +106,8 @@ test("terminals go by project, in the order of the computer", () => {
   assert.deepEqual(groups([r(1, "b"), r(2, "a"), r(3, "b")]).map(([name, all]) => [name, all.map(x => x.id)]), [["b", [1, 3]], ["a", [2]]]);
   assert.deepEqual(groups([]), []);
 });
+
+test("a link stops at a character that could disguise its address", () => {
+  for (const hidden of ["\u200b", "\u200f", "\u202e", "\u2060", "\u2066", "\ufeff"])
+    assert.deepEqual(links([{ text: `https://example.com/${hidden}moc.knab` }]), ["https://example.com/"], hidden.codePointAt(0).toString(16));
+});

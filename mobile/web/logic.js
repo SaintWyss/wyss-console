@@ -57,7 +57,8 @@ export const waitingFirst = rows => rows.toSorted((a, b) => (b.kind === "waiting
 /** By project, each where its first terminal is in the computer. */
 export const groups = rows => [...Map.groupBy(rows, r => r.folder)];
 
-const LINK = /https?:\/\/[^\s<>"'`|\\^{}\u2500-\u259f]+/g;
+// Without the invisible characters that could show another address than the one copied.
+const LINK = /https?:\/\/[^\s<>"'`|\\^{}\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\u2500-\u259f]+/g;
 
 /** What the next row adds to a link that ends this one, or nothing. The computer redraws a screen
  * without saying which rows wrapped, and programs break long links by themselves and indent the rest.
