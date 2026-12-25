@@ -114,6 +114,45 @@ fn apply(places: &Places, choices: &Choices) -> Result<(), String> {
     Ok(())
 }
 
+/// One box over all the others: on when every one is, half when only some are.
+fn select_all(checks: &[gtk::CheckButton]) -> gtk::CheckButton {
+    let all = gtk::CheckButton::with_label(&tr("Select all"));
+    // Weak: each box looks at the rest, and holding them would keep the closed window alive.
+    let boxes: Rc<Vec<_>> = Rc::new(checks.iter().map(|check| check.downgrade()).collect());
+    let changing = Rc::new(Cell::new(false));
+    let refresh: Rc<dyn Fn()> = {
+        let (all, boxes, changing) = (all.downgrade(), boxes.clone(), changing.clone());
+        Rc::new(move || {
+            let Some(all) = all.upgrade() else {
+                return;
+            };
+            if changing.replace(true) {
+                return;
+            }
+            let on = boxes.iter().filter_map(|check| check.upgrade()).filter(|check| check.is_active()).count();
+            all.set_active(on == boxes.len());
+            all.set_inconsistent(on > 0 && on < boxes.len());
+            changing.set(false);
+        })
+    };
+    refresh();
+    for check in checks {
+        let refresh = refresh.clone();
+        check.connect_toggled(move |_| refresh());
+    }
+    all.connect_toggled(move |all| {
+        if changing.replace(true) {
+            return;
+        }
+        all.set_inconsistent(false);
+        for check in boxes.iter().filter_map(|check| check.upgrade()) {
+            check.set_active(all.is_active());
+        }
+        changing.set(false);
+    });
+    all
+}
+
 fn show(screen: &Screen, found: Arrivals, targets: Vec<Target>, open: Rc<Cell<bool>>) {
     let Some(window) = screen.window.upgrade() else {
         return;
@@ -144,6 +183,10 @@ fn show(screen: &Screen, found: Arrivals, targets: Vec<Target>, open: Rc<Cell<bo
             group.append(&check);
         }
         skills.append(&group);
+    }
+    let checks: Vec<_> = boxes.iter().map(|(_, _, _, check)| check.clone()).collect();
+    if checks.len() > 1 {
+        content.append(&select_all(&checks));
     }
     let scrolled = scroll(&skills);
     scrolled.set_propagate_natural_height(true);
