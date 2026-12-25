@@ -1,8 +1,10 @@
+mod enroll;
 mod library;
 mod model;
 mod view;
 
 pub const CSS: &str = include_str!("arsenal.css");
+pub use enroll::start as start_enroll;
 pub use view::{build, build_sync, refresh_page};
 
 /// Applies what the owner's other computers changed while a window is open, whatever page it shows.

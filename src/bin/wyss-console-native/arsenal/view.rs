@@ -22,6 +22,7 @@ use wyss_console::{
 use std::{collections::{BTreeMap, BTreeSet}, path::PathBuf, sync::{Arc, atomic::AtomicBool}};
 
 use super::{
+    enroll,
     library::{self, Decided, Library},
     model::{self, SyncMark, TOOLS},
 };
@@ -1222,7 +1223,7 @@ fn reload(
     });
 }
 
-fn find_claude() -> Option<PathBuf> {
+pub(super) fn find_claude() -> Option<PathBuf> {
     std::env::var_os("PATH")?.to_string_lossy().split(':')
         .map(PathBuf::from).map(|dir| dir.join("claude"))
         .find(|path| path.is_file())
@@ -1398,11 +1399,50 @@ fn render_with(root: &gtk::Box, data: Data, selection: Selection) -> gtk::Box {
     }
     root.append(&inbox);
     watch_incoming(root, &inbox, data.device.clone(), data.sync_generation);
+    root.append(&enroll_line(root, &selection));
     root.append(&status);
     fill(&content, &data, &selection);
     root.append(&content);
     timing("ars:draw", drawn);
     content
+}
+
+/// The skill being described now, or the ones still without a sheet and the way to write them. Draws
+/// the page again, with what was open, when there is something new to show.
+fn enroll_line(root: &gtk::Box, selection: &Selection) -> gtk::Box {
+    let line = horizontal(8);
+    line.add_css_class("order-status");
+    let text = label("", "hint");
+    let write = button(t!("Write it"), "action");
+    write.connect_clicked(|_| enroll::retry());
+    line.append(&text);
+    line.append(&write);
+    let drawn = enroll::state().written;
+    let show = move |line: &gtk::Box, state: &enroll::State| {
+        let (words, waits) = match &state.working {
+            Some(name) => (trf("Writing the sheet of {name}…", &[("name", name)]), false),
+            None => (trf("Without a sheet: {names}.", &[("names", &state.waiting.join(", "))]), true),
+        };
+        text.set_text(&words);
+        write.set_visible(waits);
+        line.set_visible(!waits || !state.waiting.is_empty());
+    };
+    show(&line, &enroll::state());
+    let (weak, root, selection) = (line.downgrade(), root.downgrade(), selection.clone());
+    glib::timeout_add_seconds_local(1, move || {
+        let (Some(line), Some(root)) = (weak.upgrade(), root.upgrade()) else { return glib::ControlFlow::Break };
+        if line.parent().is_none() { return glib::ControlFlow::Break; }
+        let state = enroll::state();
+        show(&line, &state);
+        if state.written == drawn || !root.is_mapped() { return glib::ControlFlow::Continue; }
+        let (weak, selection) = (weak.clone(), selection.clone());
+        glib::spawn_future_local(async move {
+            let Ok(data) = gio::spawn_blocking(Data::load).await else { return };
+            if weak.upgrade().is_some_and(|line| line.parent().is_some()) { render_with(&root, data, selection); }
+        });
+        glib::ControlFlow::Break
+    });
+    line
 }
 
 pub fn build() -> gtk::Box {

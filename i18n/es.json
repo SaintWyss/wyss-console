@@ -729,6 +729,9 @@
     "Phone access": "Acceso desde el celular",
     "Whoever has a linked and unlocked phone controls this computer.": "Quien tenga un celular vinculado y desbloqueado controla esta PC.",
     "Link a phone": "Vincular celular",
-    "Add a phone": "Agregar un celular"
+    "Add a phone": "Agregar un celular",
+    "Writing the sheet of {name}…": "Escribiendo la ficha de {name}…",
+    "Without a sheet: {names}.": "Sin ficha: {names}.",
+    "Write it": "Escribir"
   }
 }

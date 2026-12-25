@@ -106,6 +106,7 @@ fn main() -> glib::ExitCode {
         0.into()
     });
     app.connect_startup(|_| arsenal::start_sync());
+    app.connect_startup(|_| arsenal::start_enroll());
     app.run()
 }
 

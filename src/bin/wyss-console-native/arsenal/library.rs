@@ -71,6 +71,29 @@ pub fn import(ids: &BTreeSet<String>) -> Result<(), Error> {
     import_candidates(ids, scan.candidates)
 }
 
+/// Copies the owner's skills the library never had. A changed one waits for the button: two
+/// computers with different copies would keep replacing each other's. Returns how many it copied.
+pub fn import_new() -> Result<usize, Error> {
+    let scan = catalogue::scan_process(None).ok_or(Error::Storage)?;
+    import_new_from(scan.candidates)
+}
+
+fn import_new_from(candidates: Vec<Candidate>) -> Result<usize, Error> {
+    let store = arsenal::open_read_only().ok();
+    let mut ids = BTreeSet::new();
+    for (id, candidate) in eligible(store.as_ref(), candidates.clone())? {
+        let known = store.as_ref().map(|store| store.current(&id)).transpose()?.flatten().is_some();
+        if candidate.kind == "skill" && !known {
+            ids.insert(id);
+        }
+    }
+    drop(store);
+    if !ids.is_empty() {
+        import_candidates(&ids, candidates)?;
+    }
+    Ok(ids.len())
+}
+
 fn import_candidates(ids: &BTreeSet<String>, candidates: Vec<Candidate>) -> Result<(), Error> {
     let (mut store, _) = arsenal::open()?;
     let mut result = Ok(());
@@ -256,9 +279,18 @@ mod tests {
         let revised = scan(&store);
         assert_eq!(revised.eligible, before.eligible);
         drop(store);
+        assert_eq!(import_new_from(candidates()), Ok(0), "a revision is not copied by itself");
+        let mut other = candidates();
+        other[0].name = "fixture-new".into();
+        assert_eq!(import_new_from(other.clone()), Ok(1));
+        assert_eq!(import_new_from(other), Ok(0));
+        let store = arsenal::open_read_only().unwrap();
+        assert_eq!(scan(&store).eligible, before.eligible);
+        assert_eq!(store.selections().unwrap()[0].items.len(), 0, "no selection takes it");
+        drop(store);
         import_candidates(&revised.eligible, candidates()).unwrap();
         let store = arsenal::open_read_only().unwrap();
-        assert_eq!(scan(&store).imported, 1);
+        assert_eq!(scan(&store).imported, 2);
         assert!(scan(&store).eligible.is_empty());
 
         drop(store);

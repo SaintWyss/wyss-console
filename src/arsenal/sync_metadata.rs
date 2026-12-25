@@ -77,7 +77,7 @@ fn read_snapshot(dir: &Dir, name: &str, max: u64) -> Result<Option<Vec<u8>>, Str
     Ok(Some(bytes))
 }
 
-fn valid(name: &str, bytes: &[u8]) -> Result<(), &'static str> {
+pub(in crate::arsenal) fn valid(name: &str, bytes: &[u8]) -> Result<(), &'static str> {
     // Scan every decoded string in the validated JSON, including earlier
     // values for duplicate map keys that deserialization would discard.
     let mut rest = bytes;
@@ -98,7 +98,9 @@ fn valid(name: &str, bytes: &[u8]) -> Result<(), &'static str> {
         }
         if rest.trim_ascii_start().starts_with(b":") {
             let after = rest.trim_ascii_start()[1..].trim_ascii_start();
-            key = after.starts_with(b"\"").then_some(text);
+            // In these two files `key` names an entry ("skill/name"); its value is still scanned.
+            let entry = text == "key" && matches!(name, "arsenal-cases.json" | "arsenal-choices.json");
+            key = (after.starts_with(b"\"") && !entry).then_some(text);
         }
     }
     // A real token, URL password, private key or assigned secret blocks. Two shapes in ordinary

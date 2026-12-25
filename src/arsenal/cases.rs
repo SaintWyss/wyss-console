@@ -14,9 +14,9 @@ use crate::native::store;
 
 pub const CASES: &str = "arsenal-cases.json";
 pub const CHOICES: &str = "arsenal-choices.json";
-const MAX_BYTES: u64 = 2 * 1024 * 1024;
-const MAX_CASES: usize = 2000;
-const MAX_OPTIONS: usize = 20;
+pub(super) const MAX_BYTES: u64 = 2 * 1024 * 1024;
+pub(super) const MAX_CASES: usize = 2000;
+pub(super) const MAX_OPTIONS: usize = 20;
 /// Bound of what one launch adds to the agent's instructions.
 const MAX_INSTRUCTIONS: usize = 24 * 1024;
 
@@ -63,11 +63,11 @@ struct ChoicesFile {
     chosen: BTreeMap<String, Chosen>,
 }
 
-fn line(text: &str, most: usize) -> bool {
+pub(super) fn line(text: &str, most: usize) -> bool {
     !text.trim().is_empty() && text.chars().count() <= most && !text.chars().any(char::is_control)
 }
 
-fn id_ok(id: &str) -> bool {
+pub(super) fn id_ok(id: &str) -> bool {
     !id.is_empty() && id.len() <= 100 && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
@@ -157,7 +157,7 @@ pub fn used<'a>(case: &'a Case, chosen: &BTreeMap<String, Chosen>) -> Option<&'a
 }
 
 /// A label that can only name a task: letters, digits, spaces and plain punctuation, short.
-fn label_ok(text: &str) -> bool {
+pub(super) fn label_ok(text: &str) -> bool {
     line(text, 80) && text.chars().all(|c| c.is_alphanumeric() || matches!(c, ' ' | ',' | '.' | '(' | ')' | '-' | '/'))
 }
 

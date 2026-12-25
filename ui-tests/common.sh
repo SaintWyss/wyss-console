@@ -24,6 +24,8 @@ export HOME="$fixture/home" XDG_RUNTIME_DIR="$fixture/run" XDG_CONFIG_HOME="$fix
 export XDG_STATE_HOME="$fixture/state" XDG_DATA_HOME="$fixture/data" XDG_CACHE_HOME="$fixture/cache"
 export TMPDIR="$fixture" SHELL=/bin/sh
 # Los scripts de teclado colocan los resultados seleccionados en este árbol.
+# Las skills inventadas no llaman al agente real; enrolltest.sh lo prende con uno falso.
+export WYSS_ARSENAL_ENROLL=off
 cd -- "$fixture"
 app_pid=
 host_pid=

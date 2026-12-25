@@ -5,6 +5,7 @@
 pub mod analysis;
 pub mod cases;
 pub mod data;
+pub mod enroll;
 pub mod environment;
 pub mod library;
 pub mod lock;

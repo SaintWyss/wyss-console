@@ -43,7 +43,7 @@ const LIBRARY_DEVICES: &str = "devices";
 const METADATA_DEVICES: &str = "metadata-devices";
 
 #[path = "sync_metadata.rs"]
-mod metadata;
+pub(super) mod metadata;
 /// A record lists file digests, never contents.
 const MAX_RECORD_BYTES: u64 = 256 * 1024;
 const MAX_DEVICES: usize = 16;
