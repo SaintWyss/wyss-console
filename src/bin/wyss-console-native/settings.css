@@ -1,35 +1,109 @@
+/* The list of sections: apart from the page, with room of its own. */
+.settings-side {
+    background: @chrome;
+    border-right: 1px solid @line;
+    padding: 28px 14px 16px;
+    min-width: 212px;
+}
+.settings-side-title {
+    color: @text;
+    font-size: 20px;
+    font-weight: 600;
+    margin: 0 12px 16px;
+}
+.settings-status { margin: 12px 12px 0; color: @muted; font-size: 13px; }
+.settings-index button {
+    min-height: 38px;
+    padding: 0 12px;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    color: @muted;
+    font-size: 14px;
+    transition: background 140ms ease-out, color 140ms ease-out;
+}
+/* What is of this window, what it connects to, and About. */
+.settings-index button:nth-child(5), .settings-index button:last-child { margin-top: 18px; }
+.settings-index button:hover { background: @surface_hover; color: @text; }
+.settings-index button:active { background: @accent_soft; border-color: @accent_line; color: @text; }
+.settings-index button:checked {
+    background: @accent;
+    color: @text_on_accent;
+    font-weight: 600;
+}
+.settings-index button:checked:hover { background: @accent_strong; }
+.settings-index button:focus-visible { outline: 2px solid @accent; outline-offset: 1px; }
+
 /* Match the Workspace editor's title, form spacing and destructive action. */
-.settings-panel {
+.settings-panel, .settings-list .distributors, .settings-list .credentials, .settings-list .sync-page {
     font-size: 15px;
-    padding: 0 32px 22px;
+    padding: 0 48px 36px;
 }
 .settings-heading {
-    margin-bottom: 14px;
-    padding-top: 20px;
+    margin-bottom: 10px;
+    padding-top: 28px;
 }
 .settings-title {
     color: @text;
-    font-size: 20px;
+    font-size: 22px;
     font-weight: 600;
 }
 .settings-panel .row {
     min-height: 40px;
-    padding: 18px 0;
+    padding: 16px 0;
     border-bottom: 1px solid @line;
 }
 .settings-panel .lbl { color: @text; font-weight: 600; }
 .settings-panel .hint { color: @muted; font-size: 14px; }
-.settings-status { margin-bottom: 3px; }
-.settings-panel dropdown > button {
-    min-height: 38px;
-    padding: 0 12px;
+.settings-reset { padding-top: 18px; }
+
+/* Each control answers the pointer, the press and the keyboard. */
+.settings-list button, .settings-list dropdown > button, .settings-list .sw {
+    transition: background 140ms ease-out, border-color 140ms ease-out, color 140ms ease-out;
+}
+.settings-list button, .settings-list dropdown > button {
+    min-height: 34px;
+    padding: 0 14px;
     border-color: @line_strong;
 }
-.settings-panel dropdown:focus-visible > button {
+.settings-list button:hover, .settings-list dropdown > button:hover {
+    background: @surface_hover;
+    border-color: @accent;
+}
+.settings-list button:active, .settings-list dropdown > button:checked {
+    background: @accent_soft;
+    border-color: @accent;
+}
+.settings-list button:disabled { border-color: @line; }
+.settings-list dropdown:focus-visible > button {
     outline: 2px solid @accent;
     outline-offset: -2px;
 }
-.settings-reset { padding-top: 18px; }
+.settings-list .sw:hover { border-color: @accent; }
+.settings-list button.primary, .settings-list button.credential-primary {
+    background: @accent;
+    border-color: @accent;
+    color: @text_on_accent;
+    font-weight: 600;
+}
+.settings-list button.primary:hover, .settings-list button.credential-primary:hover {
+    background: @accent_strong;
+    border-color: @accent_strong;
+}
+.settings-list button.primary:disabled, .settings-list button.credential-primary:disabled {
+    background: @surface_control;
+    border-color: @line;
+    color: @muted;
+}
+.settings-list button.danger {
+    margin-top: 8px;
+    border-color: @error_line;
+    color: @error_text;
+}
+.settings-list button.danger:hover, .settings-list button.danger:active {
+    background: @error_soft;
+    border-color: @error;
+}
 
 .settings-notice {
     color: @text;
@@ -37,7 +111,7 @@
     border: 1px solid @line;
     border-radius: 5px;
     padding: 10px 12px;
-    margin: 8px 32px 0;
+    margin: 8px 48px 0;
 }
 .settings-error {
     color: @error_text;
@@ -61,16 +135,4 @@
     border: 1px solid @line;
     border-radius: 8px;
 }
-.phones button.primary {
-    background: @accent;
-    border-color: @accent;
-    color: @text_on_accent;
-    font-weight: 600;
-}
-.phones button.primary:hover { background: @accent_strong; }
-.phones button.primary, .phones button.secondary, .phones button.danger {
-    min-height: 38px;
-    padding: 0 14px;
-}
-.phones button.danger { color: @error; }
-.phones button:disabled { opacity: 0.5; }
+.phones button.danger { margin-top: 0; }

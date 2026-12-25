@@ -1,10 +1,10 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::io::{self, Read};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use crate::personalization::{button, horizontal, label, rail_item, scroll, vertical};
+use crate::personalization::{button, clear, horizontal, label, scroll, single_line, vertical};
 
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
@@ -14,6 +14,7 @@ use wyss_console::settings::{
 };
 
 use crate::host::Host;
+use crate::icons::{self, Icon};
 use crate::i18n::{Lang, lang, tr, trf};
 use crate::{t, theme::Theme};
 
@@ -283,101 +284,204 @@ fn failure_text(error: SettingsFailure) -> &'static str {
 
 struct Category {
     title: &'static str,
-    icon: &'static str,
+    icon: Icon,
     description: &'static str,
 }
 
 const CATEGORIES: [Category; 5] = [
     Category {
         title: t!("General"),
-        icon: "preferences-system-symbolic",
+        icon: Icon::Settings,
         description: t!("How Wyss Console looks and behaves on this computer."),
     },
     Category {
         title: t!("Appearance"),
-        icon: "applications-graphics-symbolic",
+        icon: Icon::Palette,
         description: t!("The interface theme. It does not change agent or provider permissions."),
     },
     Category {
         title: t!("Terminal"),
-        icon: "utilities-terminal-symbolic",
+        icon: Icon::Terminal,
         description: t!("Applies to all terminals, open or new."),
     },
     Category {
         title: t!("Sessions"),
-        icon: "view-list-tree-symbolic",
+        icon: Icon::Windows,
         description: t!("What happens to your terminals when you close the window or log out."),
     },
     Category {
         title: t!("About"),
-        icon: "help-about-symbolic",
+        icon: Icon::Info,
         description: t!("Version and platform."),
     },
 ];
 
-fn adjacent_category(index: usize, next: bool) -> usize {
-    let count = CATEGORIES.len();
-    (index + if next { 1 } else { count - 1 }) % count
+/// The section being read: the last one whose top passed a line near the top of the view. In the
+/// last stretch the line slides down to the bottom, so the short sections at the end get their turn.
+fn section_at(tops: &[f64], value: f64, page: f64, upper: f64) -> usize {
+    let most = (upper - page).max(0.0);
+    let last = page.min(most);
+    let left = most - value;
+    let slide = if last > 0.0 && left < last { page * (1.0 - left / last) } else { 0.0 };
+    tops.iter().rposition(|top| *top <= value + 24.0 + slide).unwrap_or(0)
 }
 
-fn category_rail(pages: &gtk::Stack) -> gtk::Box {
-    let rail = vertical(2);
-    rail.add_css_class("personal-rail");
-    let buttons = CATEGORIES.each_ref().map(|category| {
-        let button = gtk::ToggleButton::new();
-        rail_item(&button, category.icon, category.title);
-        button.connect_toggled({
-            let pages = pages.downgrade();
-            move |button| {
-                if button.is_active()
-                    && let Some(pages) = pages.upgrade()
-                {
-                    pages.set_visible_child_name(category.title);
-                }
-            }
-        });
-        rail.append(&button);
-        button
-    });
-    let targets = buttons.each_ref().map(ObjectExt::downgrade);
-    for (index, button) in buttons.iter().enumerate() {
-        if index != 0 {
-            button.set_group(Some(&buttons[0]));
-        }
-        let keys = gtk::EventControllerKey::new();
-        keys.connect_key_pressed({
-            let targets = targets.clone();
-            move |_, key, _, _| {
-                let next = match key {
-                    gdk::Key::Up | gdk::Key::KP_Up => false,
-                    gdk::Key::Down | gdk::Key::KP_Down => true,
-                    _ => return glib::Propagation::Proceed,
-                };
-                if let Some(target) = targets[adjacent_category(index, next)].upgrade() {
-                    target.set_active(true);
-                    target.grab_focus();
-                }
-                glib::Propagation::Stop
-            }
-        });
-        button.add_controller(keys);
-    }
-    buttons[0].set_active(true);
-    rail
-}
-
-fn category_panel(pages: &gtk::Stack, category: &Category) -> gtk::Box {
-    let panel = vertical(0);
-    panel.add_css_class("settings-panel");
+/// The title and line of text that open a section.
+pub(super) fn heading(title: &str, description: Option<&str>) -> gtk::Box {
     let heading = vertical(3);
     heading.add_css_class("settings-heading");
-    let title = label(&tr(category.title), "settings-title");
+    let title = label(&tr(title), "settings-title");
     title.set_accessible_role(gtk::AccessibleRole::Heading);
     title.update_property(&[gtk::accessible::Property::Level(1)]);
     heading.append(&title);
-    heading.append(&label(&tr(category.description), "hint"));
-    panel.append(&heading);
-    pages.add_named(&scroll(&panel), Some(category.title));
+    if let Some(description) = description {
+        heading.append(&label(&tr(description), "hint"));
+    }
+    heading
+}
+
+type Open = Box<dyn Fn() -> gtk::Widget>;
+
+/// Every section one under the other, and the list that goes to each and marks the one in view.
+/// The buttons of `rail` and the children of `list` go in the same order.
+struct Index {
+    rail: gtk::Box,
+    list: gtk::Box,
+    view: gtk::ScrolledWindow,
+    /// The section gone to: it stays marked, and in place while others load, until they scroll.
+    held: Cell<Option<usize>>,
+    moving: Cell<bool>,
+    /// Sections other screens bring, made anew each time Settings is shown.
+    brought: RefCell<Vec<(gtk::Box, Open)>>,
+}
+
+impl Index {
+    fn new() -> Rc<Self> {
+        let rail = vertical(2);
+        rail.add_css_class("settings-index");
+        let list = vertical(0);
+        list.add_css_class("settings-list");
+        let view = scroll(&list);
+        let index = Rc::new(Self {
+            rail, list, view, held: Cell::new(Some(0)), moving: Cell::new(false), brought: RefCell::default(),
+        });
+        let position = index.view.vadjustment();
+        position.connect_value_changed({
+            let index = Rc::downgrade(&index);
+            move |_| {
+                if let Some(index) = index.upgrade() && !index.moving.get() {
+                    index.held.set(None);
+                    index.mark(index.current());
+                }
+            }
+        });
+        // A section above grew or shrank: once it has its place, go back to the one gone to.
+        position.connect_changed({
+            let index = Rc::downgrade(&index);
+            move |_| {
+                let index = index.clone();
+                glib::idle_add_local_once(move || {
+                    if let Some(index) = index.upgrade() && let Some(held) = index.held.get() {
+                        index.go(held);
+                    }
+                });
+            }
+        });
+        index
+    }
+
+    fn tops(&self) -> Vec<f64> {
+        children(&self.list)
+            .filter_map(|section| section.compute_bounds(&self.list))
+            .map(|bounds| f64::from(bounds.y()))
+            .collect()
+    }
+
+    fn current(&self) -> usize {
+        let position = self.view.vadjustment();
+        section_at(&self.tops(), position.value(), position.page_size(), position.upper())
+    }
+
+    fn mark(&self, section: usize) {
+        if let Some(button) = children(&self.rail).nth(section).and_downcast::<gtk::ToggleButton>() {
+            button.set_active(true);
+        }
+    }
+
+    fn go(&self, section: usize) {
+        self.held.set(Some(section));
+        self.mark(section);
+        if let Some(top) = self.tops().get(section) {
+            self.moving.set(true);
+            self.view.vadjustment().set_value(*top);
+            self.moving.set(false);
+        }
+    }
+
+    /// Puts a section and its button at the end, or above About, the last one.
+    fn add(self: &Rc<Self>, icon: Icon, title: &str, section: &gtk::Box, above_last: bool) {
+        let button = gtk::ToggleButton::new();
+        let row = horizontal(10);
+        row.append(&icons::widget(icon, 18));
+        row.append(&single_line(&tr(title), ""));
+        button.set_child(Some(&row));
+        button.update_property(&[gtk::accessible::Property::Label(&tr(title))]);
+        if let Some(first) = self.rail.first_child().and_downcast::<gtk::ToggleButton>() {
+            button.set_group(Some(&first));
+        }
+        let place = |parent: &gtk::Box, child: &gtk::Widget| {
+            let last = parent.last_child();
+            let after = if above_last { last.and_then(|last| last.prev_sibling()) } else { last };
+            parent.insert_child_after(child, after.as_ref());
+        };
+        place(&self.rail, button.upcast_ref());
+        place(&self.list, section.upcast_ref());
+        button.connect_clicked({
+            let index = Rc::downgrade(self);
+            move |button| {
+                let Some(index) = index.upgrade() else { return };
+                if let Some(section) = children(&index.rail).position(|child| child == *button) {
+                    index.go(section);
+                }
+            }
+        });
+        let keys = gtk::EventControllerKey::new();
+        keys.connect_key_pressed(|keys, key, _, _| {
+            let (Some(button), Some(rail)) = (keys.widget(), keys.widget().and_then(|w| w.parent())) else {
+                return glib::Propagation::Proceed;
+            };
+            let next = match key {
+                gdk::Key::Up | gdk::Key::KP_Up => button.prev_sibling().or_else(|| rail.last_child()),
+                gdk::Key::Down | gdk::Key::KP_Down => button.next_sibling().or_else(|| rail.first_child()),
+                _ => return glib::Propagation::Proceed,
+            };
+            if let Some(next) = next.and_downcast::<gtk::ToggleButton>() {
+                next.grab_focus();
+                next.emit_clicked();
+            }
+            glib::Propagation::Stop
+        });
+        button.add_controller(keys);
+    }
+
+    fn show(&self) {
+        for (slot, open) in &*self.brought.borrow() {
+            clear(slot);
+            slot.append(&open());
+        }
+        self.go(0);
+    }
+}
+
+fn children(parent: &gtk::Box) -> impl Iterator<Item = gtk::Widget> {
+    std::iter::successors(parent.first_child(), |child| child.next_sibling())
+}
+
+fn category_panel(index: &Rc<Index>, category: &Category) -> gtk::Box {
+    let panel = vertical(0);
+    panel.add_css_class("settings-panel");
+    panel.append(&heading(category.title, Some(category.description)));
+    index.add(category.icon, category.title, &panel, false);
     panel
 }
 
@@ -614,18 +718,24 @@ pub(super) fn build(
     failure.set_visible(false);
     content.append(&failure);
 
-    let pages = gtk::Stack::builder().vexpand(true).build();
+    let index = Index::new();
     let [general, appearance, terminal, sessions, about] =
-        CATEGORIES.each_ref().map(|category| category_panel(&pages, category));
-    let rail = category_rail(&pages);
-    root.append(&rail);
-    content.append(&pages);
-    let sections = Sections { rail, pages: pages.clone() };
-    root.append(&content);
-
+        CATEGORIES.each_ref().map(|category| category_panel(&index, category));
+    root.add_css_class("settings-view");
+    // What a change did is told here: the list stays in sight wherever the page is.
     let status = label("", "hint");
     status.add_css_class("settings-status");
-    general.append(&status);
+    let side = vertical(0);
+    side.add_css_class("settings-side");
+    side.append(&label(&tr("Settings"), "settings-side-title"));
+    side.append(&scroll(&index.rail));
+    side.append(&status);
+    root.append(&side);
+    content.append(&index.view);
+    root.append(&content);
+    let sections = Sections(index.clone());
+    root.connect_map(move |_| index.show());
+
     let general_fields = vertical(0);
     general.append(&general_fields);
     let appearance_fields = vertical(0);
@@ -745,7 +855,7 @@ pub(super) fn build(
     reset_section.add_css_class("settings-reset");
     reset_section.append(&label(&tr("Reset"), "lbl"));
     let reset_hint = label(
-        &tr("Restores the defaults on this screen. Nothing else is deleted."),
+        &tr("Restores the defaults of General, Appearance and Terminal. Nothing else is deleted."),
         "hint",
     );
     reset.update_relation(&[gtk::accessible::Relation::DescribedBy(&[reset_hint.upcast_ref()])]);
@@ -822,35 +932,15 @@ pub(super) fn build(
     (root, values.landing, sections)
 }
 
-/// Lets other screens add their own page to the Settings list, above About.
-pub(super) struct Sections {
-    rail: gtk::Box,
-    pages: gtk::Stack,
-}
+/// Lets other screens add their own section to Settings, above About.
+pub(super) struct Sections(Rc<Index>);
 
 impl Sections {
-    /// `open` runs each time the section is chosen and returns the page to show.
-    pub(super) fn add(&self, icon: &str, title: &'static str, open: impl Fn() -> gtk::Widget + 'static) {
-        let button = gtk::ToggleButton::new();
-        rail_item(&button, icon, title);
-        if let Some(first) = self.rail.first_child().and_downcast::<gtk::ToggleButton>() {
-            button.set_group(Some(&first));
-        }
-        // Above About, the last entry.
-        let about = self.rail.last_child();
-        let before_about = about.as_ref().and_then(gtk::Widget::prev_sibling);
-        self.rail.insert_child_after(&button, before_about.as_ref());
-        button.connect_toggled({
-            let pages = self.pages.downgrade();
-            move |button| {
-                if !button.is_active() { return; }
-                let Some(pages) = pages.upgrade() else { return };
-                let page = open();
-                if let Some(previous) = pages.child_by_name(title) { pages.remove(&previous); }
-                pages.add_named(&page, Some(title));
-                pages.set_visible_child(&page);
-            }
-        });
+    /// `open` runs each time Settings is shown and returns the section, without a scroll of its own.
+    pub(super) fn add(&self, icon: Icon, title: &'static str, open: impl Fn() -> gtk::Widget + 'static) {
+        let slot = vertical(0);
+        self.0.add(icon, title, &slot, true);
+        self.0.brought.borrow_mut().push((slot, Box::new(open)));
     }
 }
 
@@ -1039,17 +1129,19 @@ mod tests {
     use wyss_console::settings::{EventFilter, LandingPage};
 
     #[test]
-    fn category_order_and_arrow_navigation_follow_the_settings_rail() {
+    fn the_marked_section_follows_the_scroll_down_to_the_short_last_ones() {
         assert_eq!(
             CATEGORIES.each_ref().map(|category| category.title),
             ["General", "Appearance", "Terminal", "Sessions", "About"]
         );
-        assert_eq!(adjacent_category(0, false), 4);
-        assert_eq!(adjacent_category(4, true), 0);
-        for index in 0..CATEGORIES.len() - 1 {
-            assert_eq!(adjacent_category(index, true), index + 1);
-            assert_eq!(adjacent_category(index + 1, false), index);
-        }
+        // Three tall sections and two short ones: 2000 high seen through 600.
+        let tops = [0.0, 500.0, 1100.0, 1700.0, 1850.0];
+        let at = |value| section_at(&tops, value, 600.0, 2000.0);
+        assert_eq!([at(0.0), at(470.0), at(500.0)], [0, 0, 1]);
+        assert_eq!(at(1400.0), 4, "the end marks the last one, whose top never reaches the top");
+        let seen: std::collections::BTreeSet<_> = (0..=1400).map(|value| at(f64::from(value))).collect();
+        assert_eq!(seen.len(), tops.len(), "scrolling passes through every section");
+        assert_eq!(section_at(&tops, 0.0, 2500.0, 2500.0), 0, "everything fits");
     }
 
     #[test]

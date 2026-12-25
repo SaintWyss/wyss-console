@@ -9,7 +9,7 @@ use wyss_console::{
 use super::model::{self, Draft, KNOWN, SUGGESTED};
 use crate::{
     i18n::{tr, trf},
-    personalization::{button, clear, horizontal, label, scroll, single_line, timing, vertical},
+    personalization::{button, clear, horizontal, label, single_line, timing, vertical},
     t,
 };
 
@@ -499,9 +499,10 @@ pub fn build(
     window: &gtk::ApplicationWindow,
     run: Run,
     edit_launch: EditLaunch,
-) -> gtk::ScrolledWindow {
-    let root = vertical(12);
+) -> gtk::Box {
+    let root = vertical(0);
     root.add_css_class("distributors");
+    root.append(&crate::settings::heading(t!("Distributors"), None));
     let status = label("", "notice");
     status.set_visible(false);
     root.append(&status);
@@ -552,5 +553,5 @@ pub fn build(
         status.set_label(&tr("The distributors could not be reached."));
         status.set_visible(true);
     }
-    scroll(&root)
+    root
 }

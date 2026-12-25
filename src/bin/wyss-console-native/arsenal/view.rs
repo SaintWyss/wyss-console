@@ -1463,8 +1463,7 @@ pub fn build_sync() -> gtk::Box {
     let root = vertical(10);
     root.add_css_class("arsenal");
     root.add_css_class("sync-page");
-    root.set_vexpand(true);
-    root.append(&label(&tr("Synchronization"), "settings-title"));
+    root.append(&crate::settings::heading(t!("Synchronization"), None));
     let stripe = vertical(0);
     stripe.append(&label(&tr("Reading…"), "hint"));
     root.append(&stripe);

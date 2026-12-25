@@ -375,7 +375,7 @@
     "Reset preferences": "Restablecer preferencias",
     "Reset preferences…": "Restablecer preferencias…",
     "Resets in {time}": "Se reinicia en {time}",
-    "Restores the defaults on this screen. Nothing else is deleted.": "Restaura los valores por defecto de esta pantalla. No se borra nada más.",
+    "Restores the defaults of General, Appearance and Terminal. Nothing else is deleted.": "Vuelve General, Apariencia y Terminal a sus valores por defecto. No borra nada más.",
     "Save": "Guardar",
     "New skill": "Skill nueva",
     "Not now": "Ahora no",

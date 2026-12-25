@@ -16,7 +16,7 @@ use wyss_console::{
 use self::model::Model;
 use crate::{
     i18n::{Lang, lang, tr},
-    personalization::{button, clear, horizontal, label, scroll, timing, vertical},
+    personalization::{button, clear, horizontal, label, timing, vertical},
     t,
 };
 
@@ -352,11 +352,11 @@ fn enable_with_name(entry: &gtk::Entry, control: &gtk::Button) {
     });
 }
 
-pub fn build() -> gtk::ScrolledWindow {
+pub fn build() -> gtk::Box {
     let root = vertical(10);
     root.add_css_class("credentials");
-    root.set_vexpand(true);
     root.update_property(&[gtk::accessible::Property::Label(&tr("API credentials"))]);
+    root.append(&crate::settings::heading(t!("Credentials"), None));
     root.append(&label(&tr(
         "API keys for the AI services, kept sealed on this computer (the key that seals them is in your Secret Service). A key is typed in a window of its own and is never shown again, never sent to this page and never written unsealed. Only a name, the service and a short checksum are listed. Nothing here starts an agent with a key.",
     ), "credential-hint"));
@@ -380,7 +380,6 @@ pub fn build() -> gtk::ScrolledWindow {
     form.append(&add);
     root.append(&form);
     let items = vertical(0);
-    items.set_vexpand(true);
     items.update_property(&[gtk::accessible::Property::Label(&tr("Keys"))]);
     items.append(&label(&tr("Reading…"), "credential-hint"));
     root.append(&items);
@@ -429,7 +428,6 @@ pub fn build() -> gtk::ScrolledWindow {
             },
         );
     });
-    let screen = scroll(&root);
-    screen.connect_map(move |_| page.run("cred:list", None, |_| Ok(None)));
-    screen
+    root.connect_map(move |_| page.run("cred:list", None, |_| Ok(None)));
+    root
 }

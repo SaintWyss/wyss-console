@@ -348,7 +348,7 @@ pub const ES: &[(&str, &str)] = &[
     ("Reset preferences", "Restablecer preferencias"),
     ("Reset preferences…", "Restablecer preferencias…"),
     ("Resets in {time}", "Se reinicia en {time}"),
-    ("Restores the defaults on this screen. Nothing else is deleted.", "Restaura los valores por defecto de esta pantalla. No se borra nada más."),
+    ("Restores the defaults of General, Appearance and Terminal. Nothing else is deleted.", "Vuelve General, Apariencia y Terminal a sus valores por defecto. No borra nada más."),
     ("Review the suggested choices before starting. Hover over a suggested section to see its reason.", "Revisá la selección sugerida antes de iniciar. Pasá el cursor sobre una sección sugerida para ver el motivo."),
     ("Rosé Pine", "Rosé Pine"),
     ("Run this launch?", "¿Ejecutar este lanzamiento?"),

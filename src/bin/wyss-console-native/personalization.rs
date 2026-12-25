@@ -148,6 +148,17 @@ pub fn scroll(child: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {
         .build()
 }
 
+/// Whether any part of it shows inside the scrolled view it is in.
+pub fn in_view(widget: &impl IsA<gtk::Widget>) -> bool {
+    let Some(view) = widget.ancestor(gtk::ScrolledWindow::static_type()) else {
+        return widget.is_mapped();
+    };
+    widget.is_mapped()
+        && widget
+            .compute_bounds(&view)
+            .is_some_and(|bounds| bounds.y() < view.height() as f32 && bounds.y() + bounds.height() > 0.0)
+}
+
 pub fn clear(parent: &gtk::Box) {
     while let Some(child) = parent.first_child() {
         parent.remove(&child);
@@ -158,20 +169,6 @@ pub fn timing(action: &str, started: Instant) {
     if std::env::var_os("WYSS_WS_TIMING").is_some() {
         eprintln!("{action} {:.2} ms", started.elapsed().as_secs_f64() * 1000.);
     }
-}
-
-pub fn rail_item(button: &impl IsA<gtk::Button>, icon: &str, key: &str) -> gtk::Label {
-    let button = button.upcast_ref::<gtk::Button>();
-    let title = crate::i18n::tr(key);
-    let row = horizontal(8);
-    row.append(&gtk::Image::from_icon_name(icon));
-    let caption = single_line(&title, "");
-    row.append(&caption);
-    button.set_child(Some(&row));
-    button.set_tooltip_text(Some(&title));
-    button.update_property(&[gtk::accessible::Property::Label(&title)]);
-    button.add_css_class("flat");
-    caption
 }
 
 pub fn single_line(text: &str, class: &str) -> gtk::Label {

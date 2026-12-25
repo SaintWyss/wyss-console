@@ -311,14 +311,7 @@ pub fn build() -> gtk::Widget {
     let panel = vertical(0);
     panel.add_css_class("settings-panel");
     panel.add_css_class("phones");
-    let heading = vertical(3);
-    heading.add_css_class("settings-heading");
-    let title = label(&tr(t!("Phones")), "settings-title");
-    title.set_accessible_role(gtk::AccessibleRole::Heading);
-    title.update_property(&[gtk::accessible::Property::Level(1)]);
-    heading.append(&title);
-    heading.append(&label(&tr("Use the terminals of this computer from your phone."), "hint"));
-    panel.append(&heading);
+    panel.append(&crate::settings::heading(t!("Phones"), Some(t!("Use the terminals of this computer from your phone."))));
     let failure = label("", "settings-notice");
     failure.add_css_class("settings-error");
     failure.set_visible(false);
@@ -357,23 +350,22 @@ pub fn build() -> gtk::Widget {
         move |_| if let Some(page) = page.upgrade() { page.ask("pair", ""); }
     });
     page.ask("status", "");
-    let view = crate::personalization::scroll(&panel);
     // The page lives while it is the one in Settings; leaving it with a code on screen voids the code.
     glib::timeout_add_local(POLL, {
-        let view = view.downgrade();
+        let panel = panel.downgrade();
         let page = page.clone();
         move || {
-            let Some(view) = view.upgrade().filter(|v| v.parent().is_some()) else {
+            let Some(panel) = panel.upgrade().filter(|p| p.parent().is_some()) else {
                 if page.code.take().is_some() {
                     std::thread::spawn(|| { let _ = ctl("cancel", ""); });
                 }
                 return glib::ControlFlow::Break;
             };
-            if view.is_mapped() { page.ask("status", ""); }
+            if crate::personalization::in_view(&panel) { page.ask("status", ""); }
             glib::ControlFlow::Continue
         }
     });
-    view.upcast()
+    panel.upcast()
 }
 
 #[cfg(test)]

@@ -17,21 +17,21 @@ run_window phone.log "$B"; sleep 2
 timeout 3 xdotool windowsize "$W" 1200 800; sleep 1
 click() { timeout 3 xdotool mousemove --window "$W" "$1" "$2" click 1; sleep 1; }
 [[ $(ctl status | get ok enabled) == false ]] || fail "el acceso tiene que venir apagado"
-click 25 775; click 120 221; sleep 1            # Ajustes, Celulares
+click 25 775; click 120 322; sleep 1            # Ajustes, Celulares
 timeout 5 import -window root "$S/phones-off.png"
-click 1144 130; sleep 1.5                       # interruptor
+click 1126 133; sleep 1.5                       # interruptor
 [[ $(ctl status | get ok enabled) == true ]] || fail "el interruptor no activó el acceso (ver $S/phones-off.png)"
-click 1100 209                                  # Vincular celular
+click 1063 208                                  # Vincular celular
 for ((i = 0; i < 40; i++)); do [[ $(ctl status | get ok seconds) == null ]] || break; sleep 0.5; done
 sleep 1.5; timeout 5 import -window root "$S/phones-code.png"
-click 653 470                                   # Copiar código
+click 671 440                                   # Copiar código
 code=$(timeout 3 xclip -selection clipboard -o || true)
 [[ $code == WYSS1* && ${#code} == 133 ]] || fail "no se copió el código (ver $S/phones-code.png)"
 "$phone" key pair "$code" "Moto de prueba" > paired.json & pair=$!
 for ((i = 0; i < 40; i++)); do [[ $(ctl status | get ok waiting) == null ]] || break; sleep 0.5; done
 sleep 1.5; timeout 5 import -window root "$S/phones-confirm.png"
 [[ $(ctl status | get ok phones) == "[]" ]] || fail "quedó vinculado sin que el dueño aceptara"
-click 430 409                                   # Vincular
+click 502 405                                   # Vincular
 wait "$pair"; id=$(get ok id < paired.json) || fail "no vinculó: $(cat paired.json) (ver $S/phones-confirm.png)"
 sleep 1.5; timeout 5 import -window root "$S/phones-linked.png"
 tid=$("$phone" key call "$id" term_list '{}' | get ok 0 terminal terminal_id)

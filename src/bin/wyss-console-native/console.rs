@@ -2078,7 +2078,7 @@ pub fn build(
             }
         })
     };
-    settings_sections.add("package-x-generic-symbolic", t!("Distributors"), {
+    settings_sections.add(crate::icons::Icon::Package, t!("Distributors"), {
         let window = win.downgrade();
         let open_workspace = open_workspace.clone();
         move || {
@@ -2091,10 +2091,10 @@ pub fn build(
             page.upcast()
         }
     });
-    settings_sections.add("phone-symbolic", t!("Phones"), crate::phones::build);
+    settings_sections.add(crate::icons::Icon::Phone, t!("Phones"), crate::phones::build);
     if cfg.host.is_some() && std::env::var_os("WYSS_CONSOLE_HOST").is_none() { crate::phones::start(); }
-    settings_sections.add("dialog-password-symbolic", t!("Credentials"), || crate::credentials::build().upcast());
-    settings_sections.add("emblem-synchronizing-symbolic", t!("Synchronization"), || crate::arsenal::build_sync().upcast());
+    settings_sections.add(crate::icons::Icon::Key, t!("Credentials"), || crate::credentials::build().upcast());
+    settings_sections.add(crate::icons::Icon::Sync, t!("Synchronization"), || crate::arsenal::build_sync().upcast());
     personal_button.connect_clicked({
         let pages = pages.downgrade();
         let show_screen = show_screen.clone();

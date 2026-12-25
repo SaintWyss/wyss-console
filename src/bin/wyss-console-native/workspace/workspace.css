@@ -154,8 +154,7 @@
 .workspace textview { padding: 8px; }
 .workspace .context { padding-right: 22px; }
 .workspace label.warning { color: @warn; background: transparent; }
-.workspace .foot button.danger,
-.settings-reset button.danger {
+.workspace .foot button.danger {
     min-height: 38px;
     padding: 0;
     border-width: 1px 0;
@@ -164,8 +163,7 @@
     border-color: transparent;
     box-shadow: none;
 }
-.workspace .foot button.danger:hover,
-.settings-reset button.danger:hover { background: @surface_hover; }
+.workspace .foot button.danger:hover { background: @surface_hover; }
 .workspace .context progress { background: @accent; box-shadow: none; }
 .workspace .context trough { background: @line; box-shadow: none; }
 .workspace .context trough, .workspace .context progress { min-height: 4px; }

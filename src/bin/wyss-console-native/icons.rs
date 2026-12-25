@@ -15,6 +15,12 @@ pub enum Icon {
     Folder,
     Keyboard,
     Sidebar,
+    Windows,
+    Package,
+    Phone,
+    Key,
+    Sync,
+    Info,
 }
 
 fn line(b: &gsk::PathBuilder, pts: &[(f32, f32)], k: f32) {
@@ -74,6 +80,37 @@ fn paths(icon: Icon, k: f32) -> (gsk::Path, Option<gsk::Path>) {
         Icon::Sidebar => {
             rrect(&b, 3.0, 4.5, 18.0, 15.0, 2.5, k);
             line(&b, &[(9.5, 4.5), (9.5, 19.5)], k);
+        }
+        Icon::Windows => {
+            rrect(&b, 3.5, 8.5, 13.0, 11.0, 2.0, k);
+            line(&b, &[(8.0, 4.5), (18.5, 4.5), (20.5, 6.5), (20.5, 15.5)], k);
+        }
+        Icon::Package => {
+            line(&b, &[(12.0, 3.5), (20.0, 7.8), (20.0, 16.2), (12.0, 20.5), (4.0, 16.2), (4.0, 7.8), (12.0, 3.5)], k);
+            line(&b, &[(4.0, 7.8), (12.0, 12.0), (20.0, 7.8)], k);
+            line(&b, &[(12.0, 12.0), (12.0, 20.5)], k);
+        }
+        Icon::Phone => {
+            rrect(&b, 6.5, 3.0, 11.0, 18.0, 2.5, k);
+            line(&b, &[(11.0, 17.5), (13.0, 17.5)], k);
+        }
+        Icon::Key => {
+            b.add_circle(&graphene::Point::new(8.0 * k, 15.5 * k), 4.2 * k);
+            line(&b, &[(11.0, 12.5), (19.5, 4.0)], k);
+            line(&b, &[(16.0, 7.5), (19.0, 10.5)], k);
+        }
+        Icon::Sync => {
+            b.move_to(19.5 * k, 10.0 * k);
+            b.svg_arc_to(7.8 * k, 7.8 * k, 0.0, false, false, 5.6 * k, 7.6 * k);
+            line(&b, &[(5.2, 3.6), (5.2, 8.0), (9.6, 8.0)], k);
+            b.move_to(4.5 * k, 14.0 * k);
+            b.svg_arc_to(7.8 * k, 7.8 * k, 0.0, false, false, 18.4 * k, 16.4 * k);
+            line(&b, &[(18.8, 20.4), (18.8, 16.0), (14.4, 16.0)], k);
+        }
+        Icon::Info => {
+            b.add_circle(&graphene::Point::new(12.0 * k, 12.0 * k), 8.5 * k);
+            line(&b, &[(12.0, 11.5), (12.0, 16.0)], k);
+            line(&b, &[(12.0, 8.0), (12.01, 8.0)], k);
         }
     }
     (b.to_path(), dots.map(|d| d.to_path()))
