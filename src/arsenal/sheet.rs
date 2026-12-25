@@ -7,7 +7,11 @@ use serde::Deserialize;
 
 use crate::native::store;
 
+/// The sheets as first written, in the owner's language.
 pub const FILE: &str = "arsenal-sheets.json";
+/// The same sheets in English. A file of its own: an older console refuses a file with fields it
+/// does not know and would show no sheet at all.
+pub const FILE_EN: &str = "arsenal-sheets-en.json";
 pub(super) const MAX_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_TEXT: usize = 600;
 const MAX_LIST: usize = 80;
@@ -76,8 +80,18 @@ pub(super) fn valid_file(bytes: &[u8]) -> bool {
 /// The sheets in `directory`. A missing or unreadable file, another version, or a sheet that
 /// breaks the limits leaves those entries without one: the screen then shows what the entry's
 /// own file says.
-pub fn read(directory: &Path) -> BTreeMap<String, Sheet> {
-    let Some(bytes) = store::read_bounded(&directory.join(FILE), MAX_BYTES) else { return BTreeMap::new() };
+///
+/// In English, an entry with no sheet of its own language keeps the one there is.
+pub fn read(directory: &Path, english: bool) -> BTreeMap<String, Sheet> {
+    let mut sheets = read_file(directory, FILE);
+    if english {
+        sheets.extend(read_file(directory, FILE_EN));
+    }
+    sheets
+}
+
+fn read_file(directory: &Path, name: &str) -> BTreeMap<String, Sheet> {
+    let Some(bytes) = store::read_bounded(&directory.join(name), MAX_BYTES) else { return BTreeMap::new() };
     let Ok(file) = serde_json::from_slice::<File>(&bytes) else { return BTreeMap::new() };
     if file.version != 1 {
         return BTreeMap::new();
@@ -107,7 +121,7 @@ mod tests {
             "skill/b":{"title":"B","group":"UX","sections":[{"heading":"Uses","columns":["When","Command"],"rows":[["only one cell"]]}]},
             "skill/c":{"title":"","group":"UX","sections":[]}
         }}"#);
-        let sheets = read(&dir);
+        let sheets = read(&dir, false);
         assert_eq!(sheets.keys().collect::<Vec<_>>(), ["skill/a"]);
         assert_eq!(sheets["skill/a"].sections[0].rows[1][1], "/a shape");
         std::fs::remove_dir_all(&dir).unwrap();
@@ -117,10 +131,31 @@ mod tests {
     fn another_version_or_unknown_fields_read_as_none() {
         let dir = scratch();
         write(&dir, r#"{"version":2,"sheets":{}}"#);
-        assert!(read(&dir).is_empty());
+        assert!(read(&dir, false).is_empty());
         write(&dir, r#"{"version":1,"sheets":{"skill/a":{"title":"A","group":"UX","sections":[],"run":"x"}}}"#);
-        assert!(read(&dir).is_empty());
+        assert!(read(&dir, false).is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
-        assert!(read(Path::new("/nonexistent")).is_empty());
+        assert!(read(Path::new("/nonexistent"), false).is_empty());
+    }
+
+    #[test]
+    fn english_replaces_a_sheet_and_falls_back_to_the_one_there_is() {
+        let dir = scratch();
+        let file = |entries: &[(&str, &str)]| {
+            let sheets: BTreeMap<_, _> = entries
+                .iter()
+                .map(|(key, title)| (*key, serde_json::json!({"title": title, "group": "UX", "sections": []})))
+                .collect();
+            serde_json::json!({"version": 1, "sheets": sheets}).to_string()
+        };
+        write(&dir, &file(&[("skill/a", "Diseño"), ("skill/b", "Pruebas")]));
+        let titles = |english| read(&dir, english).into_values().map(|sheet| sheet.title).collect::<Vec<_>>();
+        assert_eq!(titles(true), ["Diseño", "Pruebas"]);
+        std::fs::write(dir.join(FILE_EN), file(&[("skill/a", "Design")])).unwrap();
+        assert_eq!(titles(true), ["Design", "Pruebas"]);
+        assert_eq!(titles(false), ["Diseño", "Pruebas"]);
+        std::fs::write(dir.join(FILE_EN), "broken").unwrap();
+        assert_eq!(titles(true), ["Diseño", "Pruebas"]);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

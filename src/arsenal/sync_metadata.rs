@@ -3,8 +3,9 @@
 use super::*;
 use crate::native::store::write_atomic;
 
-pub(super) const FILES: [&str; 11] = [
+pub(super) const FILES: [&str; 12] = [
     super::super::sheet::FILE,
+    super::super::sheet::FILE_EN,
     super::super::order::FILE,
     // The owner's settings. A file is one unit: edits of the same file on two computers before
     // either saw the other keep one and back up the other.
@@ -27,7 +28,7 @@ const COPY: &str = "conflict_copy";
 
 fn max_bytes(name: &str) -> Option<u64> {
     match name {
-        super::super::sheet::FILE => Some(super::super::sheet::MAX_BYTES),
+        super::super::sheet::FILE | super::super::sheet::FILE_EN => Some(super::super::sheet::MAX_BYTES),
         super::super::order::FILE => Some(super::super::order::MAX_BYTES),
         _ => FILES.contains(&name).then_some(MAX_SETTINGS_BYTES),
     }
@@ -116,7 +117,9 @@ fn valid(name: &str, bytes: &[u8]) -> Result<(), &'static str> {
         return Err("metadata may hold a credential");
     }
     let valid_schema = match name {
-        super::super::sheet::FILE => super::super::sheet::valid_file(bytes),
+        super::super::sheet::FILE | super::super::sheet::FILE_EN => {
+            super::super::sheet::valid_file(bytes)
+        }
         super::super::order::FILE => super::super::order::valid_file(bytes),
         // Never a shape its reader would refuse: that would replace a good file with a dead one.
         "environment.json" | "environment-codex.json" => {
@@ -254,7 +257,7 @@ pub(super) fn preview(
 
 fn preview_entries(name: &str, local: Option<&[u8]>, incoming: Option<&[u8]>) -> MetadataPreview {
     const MAX_BYTES: usize = 12 * 1024;
-    let field = if name == super::super::sheet::FILE {
+    let field = if matches!(name, super::super::sheet::FILE | super::super::sheet::FILE_EN) {
         "sheets"
     } else {
         "items"

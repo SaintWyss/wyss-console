@@ -104,7 +104,7 @@ impl Data {
         } else {
             (Arsenal { items: Vec::new(), themes: Vec::new() }, arsenal::environment::directory(), false)
         };
-        let sheets = order_directory.as_deref().map(sheet::read).unwrap_or_default();
+        let sheets = order_directory.as_deref().map(|dir| sheet::read(dir, i18n::lang() == Lang::En)).unwrap_or_default();
         let use_cases = order_directory.as_deref().map(cases::read).unwrap_or_default();
         let chosen = RefCell::new(order_directory.as_deref().map(cases::chosen).unwrap_or_default());
         let used = wyss_console::native::state_paths().map(|(base, home)| arsenal::used::read(&home, &base)).unwrap_or_default();
