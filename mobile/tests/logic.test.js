@@ -42,6 +42,20 @@ test("the signal of a turn wins over the one beside it", () => {
   assert.equal(rows(t, [{ terminal_id: "1", turn: null, signal: "done" }])[0].kind, "done");
 });
 
+test("a version from the future is not offered", () => {
+  const now = Math.floor(Date.now() / 60000);
+  assert.ok(newer({ code: now, size: 1 }, "9"));
+  assert.ok(!newer({ code: now + 100000, size: 1 }, "9"));
+});
+
+test("a long link full of parentheses does not freeze the app", () => {
+  const url = "https://example.com/" + ")".repeat(100000), from = performance.now();
+  assert.deepEqual(links([{ text: url }]), ["https://example.com/"]);
+  assert.ok(performance.now() - from < 1000);
+  for (const [text, link] of [["https://a.b/x(y)).", "https://a.b/x(y)"], ["https://a.b/[1](2)]", "https://a.b/[1](2)"], ["https://a.b/c?!", "https://a.b/c"]])
+    assert.deepEqual(links([{ text }]), [link]);
+});
+
 test("only a newer app is offered", () => {
   assert.ok(newer({ code: 10, size: 1 }, "9"));
   for (const no of [null, undefined, {}, { code: 9, size: 1 }, { code: 8, size: 1 }, { code: 10, size: 0 }, { code: "10", size: 1 }]) assert.ok(!newer(no, "9"));

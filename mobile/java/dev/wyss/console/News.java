@@ -11,6 +11,7 @@ import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.IBinder;
+import android.os.SystemClock;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
@@ -24,6 +25,7 @@ import org.json.JSONObject;
  * computer accepts nothing from it but this question.
  */
 public final class News extends Service {
+    private static final long LEAST_MS = 3_000;
     private static final String KEY = "news", FIXED = "link", AGENTS = "agents";
     private final Map<String, Thread> threads = new HashMap<>();
     private volatile boolean over;
@@ -107,6 +109,7 @@ public final class News extends Service {
         boolean first = true;
         long pause = 5_000;
         while (!over && !Thread.currentThread().isInterrupted()) {
+            long asked = SystemClock.elapsedRealtime();
             try {
                 Link.start(Link.NEWS, getApplicationContext(), key);
                 JSONObject answer = new JSONObject(Link.call(Link.NEWS, computer, "watch", new JSONObject().put("known", new JSONArray(known)).toString()));
@@ -116,6 +119,8 @@ public final class News extends Service {
                     known = show(computer, known, ok.getJSONArray("items"), first);
                     first = false;
                     pause = 5_000;
+                    // The computer holds the request until there is news; one that does not must not keep the phone busy.
+                    Thread.sleep(Math.max(0, LEAST_MS - (SystemClock.elapsedRealtime() - asked)));
                     continue;
                 }
                 // Not linked yet, off or out of reach: less and less often, up to five minutes.
@@ -136,6 +141,7 @@ public final class News extends Service {
         for (int i = 0; i < items.length(); i++) {
             JSONObject item = items.getJSONObject(i);
             String key = item.getString("key"), terminal = item.getString("terminal_id");
+            if (!key.startsWith(terminal + ":")) continue;
             boolean waits = "waiting".equals(item.getString("kind"));
             now.add(key);
             terminals.add(terminal);

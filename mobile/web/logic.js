@@ -99,11 +99,15 @@ export function whole(lines, widths, known = []) {
 
 /** A link without the punctuation of the sentence around it. */
 function trimmed(url) {
-  for (;;) {
-    const last = url.at(-1), pair = { ")": "(", "]": "[" }[last];
-    if (!/[.,;:!?*]/.test(last) && !(pair && url.split(last).length > url.split(pair).length)) return url;
-    url = url.slice(0, -1);
+  const extra = (close, start) => url.split(close).length - url.split(start).length;
+  const left = { ")": extra(")", "("), "]": extra("]", "[") };
+  let end = url.length;
+  for (; end; end--) {
+    const last = url[end - 1];
+    if (left[last] > 0) left[last]--;
+    else if (!/[.,;:!?*]/.test(last)) break;
   }
+  return url.slice(0, end);
 }
 
 /** The links in those rows, the latest first. */
@@ -112,8 +116,9 @@ export function links(rows) {
   return [...new Set(found.reverse())].filter(url => /\/\/\w/.test(url));
 }
 
-/** Whether what a computer offers is newer than this app. */
-export const newer = (offer, mine) => Number.isInteger(offer?.code) && offer.size > 0 && offer.code > Number(mine);
+/** Whether what a computer offers is newer than this app. A version is the minute of its commit:
+ * one from the future is not real, and it would hide the ones that are. */
+export const newer = (offer, mine) => Number.isInteger(offer?.code) && offer.size > 0 && offer.code > Number(mine) && offer.code < Date.now() / 60000 + 1440;
 
 export const FAILURES = {
   no_permission: "Permitile a Wyss Console instalar apps y tocá Actualizar otra vez.",

@@ -23,6 +23,8 @@ let going = null; // the terminal of a notification that was touched, once there
 
 function show(name) {
   screen = name;
+  // Only a link uncovers what the lock screen hides.
+  if (!open && !$("locked").hidden) return;
   for (const s of document.querySelectorAll("section")) s.hidden = s.id !== name;
   if (name !== "link") stopCamera();
   $("link").querySelector(".back").hidden = !computers.length;
@@ -248,6 +250,7 @@ async function forget(c) {
   computers = computers.filter(other => other !== c);
   seen.delete(c.id);
   save();
+  if (update?.id === c.id && !updating) { update = null; $("update").hidden = true; }
   if (current?.computer === c) drop();
   if (shown === c.id && computers.length && menu.open) turn(computers[0]);
   if (!computers.length) { menu.close(); show("link"); }
@@ -290,7 +293,7 @@ function tellUpdate(text, wrong) {
 async function offer(c) {
   // An older computer answers that it does not know the question.
   const app = await call(c.id, "app").catch(() => null);
-  if (updating || !newer(app, update?.code ?? Phone.version())) return;
+  if (updating || !newer(app, update && !update.failed ? update.code : Phone.version())) return;
   update = { ...app, id: c.id };
   tellUpdate(OFFER);
   $("update").hidden = false;
@@ -302,6 +305,8 @@ $("update").querySelector("button").onclick = async event => {
   tellUpdate("Descargando…");
   const answer = await ask("update", update.id, update.size);
   updating = button.disabled = false;
+  // One that could not be downloaded leaves its place to what another computer offers.
+  update.failed = !!answer.err && answer.err.code !== "no_permission";
   if (answer.err) tellUpdate(failure(answer.err.code), answer.err.code !== "no_permission");
   else tellUpdate(OFFER); // Android asks from here on, and the owner may say no.
 };
@@ -419,8 +424,11 @@ async function claim(t) {
   if (t.size && t.size.rows === t.own.rows && t.size.cols === t.own.cols) return;
   await call(t.computer.id, "term_resize", { terminal_id: t.row.id, size: t.own });
 }
+/** The most the computer gives a terminal: a bigger number only fills the memory. */
+const MOST = 512;
 function adopt(t, size) {
   if (!size) return;
+  size = { rows: Math.min(size.rows, MOST), cols: Math.min(size.cols, MOST) };
   t.size = size;
   t.widths.add(size.cols);
   if (t.term.rows !== size.rows || t.term.cols !== size.cols) t.term.resize(size.cols, size.rows);
@@ -694,12 +702,13 @@ function drop() {
   $("text").value = "";
 }
 function back() {
+  if (!$("locked").hidden) return false;
   if ($("confirm").open) { $("confirm").close("no"); return true; }
   // From a terminal it goes to the menu, and from there out; a menu that was opened to look only closes.
   if (menu.open && picking) { pick(false); return true; }
   if (menu.open) { if (byBack) return false; closeMenu(); return true; }
   if (screen === "terminal" && !$("copying").hidden) { closeCopy(); return true; }
-  if (screen === "terminal" && $("locked").hidden) { openMenu(); byBack = true; return true; }
+  if (screen === "terminal") { openMenu(); byBack = true; return true; }
   if (screen === "link" && computers.length) { show("list"); return true; }
   return false;
 }
@@ -751,6 +760,7 @@ window.app = {
     open = false;
     if (current) { current.live = false; status("Reconectando…", true); }
     if (name === "closed") return stopCamera();
+    if (name === "covered") return lockedScreen("", false);
     if (name === "key_lost") {
       watcher = ""; paintNotices();
       computers = []; screen = "locked"; current = null;

@@ -18,6 +18,7 @@ import android.os.Handler;
 import android.net.Uri;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.security.keystore.KeyPermanentlyInvalidatedException;
 import android.view.View;
@@ -56,6 +57,8 @@ public final class Main extends Activity {
     private SharedPreferences store;
     /** Only while the app is open, and up to a minute after leaving it. */
     private String key;
+    /** When the owner left, on the clock that also runs while the phone sleeps: `forget` waits on one that stops. */
+    private long left;
     private boolean asking, ready;
     /** Whether the owner is looking at the app: then there is nothing to notify. */
     static volatile boolean visible;
@@ -157,15 +160,20 @@ public final class Main extends Activity {
         Intent intent = guard.isDeviceSecure() ? guard.createConfirmDeviceCredentialIntent("Wyss Console", "Desbloqueá para usar tus terminales") : null;
         if (intent == null) { tell("no_lock", ""); return; }
         asking = true;
+        // Android draws its prompt over this window: nothing may be read behind it.
+        web.setVisibility(View.INVISIBLE);
+        tell("covered", "");
         startActivityForResult(intent, UNLOCK);
     }
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         if (request != UNLOCK) return;
         asking = false;
+        web.setVisibility(View.VISIBLE);
         if (result != RESULT_OK) { tell("locked", ""); return; }
         try {
             key = vault.open();
+            left = SystemClock.elapsedRealtime();
             connect();
         } catch (KeyPermanentlyInvalidatedException | UnrecoverableKeyException gone) {
             try { vault.reset(); } catch (Exception ignored) { /* the next unlock tries again */ }
@@ -188,12 +196,14 @@ public final class Main extends Activity {
         super.onStart();
         visible = true;
         main.removeCallbacks(forget);
+        if (SystemClock.elapsedRealtime() - left > KEEP_MS) key = null;
         if (key != null) connect(); else unlock();
     }
 
     @Override protected void onStop() {
         super.onStop();
         visible = false;
+        left = SystemClock.elapsedRealtime();
         tell("closed", "");
         // Leaving closes the link: the computer gets its terminal size back at once.
         order.execute(() -> Link.stop(Link.APP));
