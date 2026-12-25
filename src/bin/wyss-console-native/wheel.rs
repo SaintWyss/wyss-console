@@ -23,6 +23,18 @@ pub enum Action {
     Send(Vec<u8>),
 }
 
+/// Whole steps in `amount` plus what was left of earlier ones; the rest waits in `left`. A touchpad
+/// sends many tiny amounts: rounding each one up would make it race. Turning back starts over.
+pub fn whole(left: &mut f64, amount: f64) -> isize {
+    if *left * amount < 0.0 {
+        *left = 0.0;
+    }
+    let total = *left + amount;
+    let steps = total.trunc();
+    *left = total - steps;
+    steps as isize
+}
+
 /// `rows` < 0 means toward older output (wheel up). `col`/`row` are 0-based viewport cells.
 pub fn action(m: Modes, shift: bool, rows: isize, col: usize, row: usize) -> Action {
     if rows == 0 || shift || !(m.mouse || m.alt) {
@@ -60,6 +72,16 @@ pub fn action(m: Modes, shift: bool, rows: isize, col: usize, row: usize) -> Act
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tiny_touchpad_amounts_add_up_instead_of_moving_a_row_each() {
+        let mut left = 0.0;
+        assert_eq!((0..16).map(|_| whole(&mut left, 0.125)).sum::<isize>(), 2);
+        assert_eq!(whole(&mut left, 0.75), 0);
+        assert_eq!(whole(&mut left, -0.5), 0, "turning back forgets the rest");
+        assert_eq!(whole(&mut left, -0.5), -1);
+        assert_eq!(whole(&mut left, 3.0), 3, "a wheel notch is still three rows");
+    }
 
     #[test]
     fn plain_screen_scrolls_history() {

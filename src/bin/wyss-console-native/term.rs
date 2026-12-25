@@ -27,6 +27,8 @@ const FONT: &str = "IBM Plex Mono, Monospace";
 const PAD: f32 = 4.0;
 const READ_BLOCK: usize = 256 * 1024;
 const WHEEL_LINES: f64 = 3.0;
+/// How far the text goes for what the fingers move; 1 is the same distance.
+const TOUCHPAD_SPEED: f64 = 1.1;
 /// How long a host read waits for new output before answering empty.
 const LONG_POLL_MS: u64 = 1000;
 /// The host caps the history included in a screen snapshot at 1000 lines.
@@ -801,15 +803,24 @@ impl Terminal {
         {
             let state = state.clone();
             let area_w = area.downgrade();
+            let scrolled = StdCell::new(0.0);
             wheel.connect_scroll(move |c, _dx, dy| {
-                let mut rows = (dy * WHEEL_LINES).round() as isize;
-                if rows == 0 && dy != 0.0 {
-                    rows = dy.signum() as isize;
-                }
                 let shift = c.current_event_state().contains(gtk::gdk::ModifierType::SHIFT_MASK);
                 let (x, y) = state.pointer.get();
                 let pos = state.cell_at(x, y).unwrap_or(Pos { row: 0, col: 0 });
                 let modes = state.shared.lock().wheel_modes();
+                // A wheel counts notches; a touchpad, pixels.
+                let amount = if c.unit() == gtk::gdk::ScrollUnit::Surface {
+                    dy / state.cell_h.get() * TOUCHPAD_SPEED
+                } else {
+                    dy * WHEEL_LINES
+                };
+                let mut left = scrolled.get();
+                let rows = wheel::whole(&mut left, amount);
+                scrolled.set(left);
+                if rows == 0 {
+                    return glib::Propagation::Stop;
+                }
                 match wheel::action(modes, shift, rows, pos.col, pos.row) {
                     wheel::Action::Scrollback(r) => state.shared.lock().scroll_delta(r),
                     wheel::Action::Send(bytes) => state.send_input(&bytes),
