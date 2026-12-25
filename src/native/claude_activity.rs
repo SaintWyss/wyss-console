@@ -191,6 +191,22 @@ fn compose(mut overlay: Value, status: Option<Value>, events: &str) -> Option<Va
     Some(overlay)
 }
 
+/// The host's own program, for the callbacks it hands to Claude.
+pub(super) fn helper() -> Option<PathBuf> {
+    on_disk(std::env::current_exe().ok()?)
+}
+
+/// Installing twice under a running host removes the file it started from, and Linux then reports
+/// its path with ` (deleted)` at the end. The program installed at that path answers the same
+/// callbacks, so it takes over once it passes the checks of any helper.
+fn on_disk(exe: PathBuf) -> Option<PathBuf> {
+    let Some(path) = exe.to_str().and_then(|path| path.strip_suffix(" (deleted)")) else {
+        return Some(exe);
+    };
+    crate::screen::locate::verify(Path::new(path), geteuid().as_raw()).ok()?;
+    Some(path.into())
+}
+
 /// Runs after the shell's startup files so the status-line decision sees its effective config
 /// directory. A failed overlay falls back to the original arguments and gives no dispatch signal.
 pub fn launch(args: &[OsString]) -> io::Error {
@@ -402,6 +418,37 @@ pub fn receive(args: &[OsString], stdin: impl Read) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_host_whose_program_was_replaced_uses_the_installed_one() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = Path::new("/dev/shm").join(format!("wyss-replaced-{}", Uuid::new_v4().simple()));
+        std::fs::create_dir(&root).unwrap();
+        std::fs::set_permissions(&root, PermissionsExt::from_mode(0o700)).unwrap();
+        let exe = root.join("wyss-host");
+        let install = |mode| {
+            std::fs::copy("/usr/bin/sleep", &exe).unwrap();
+            std::fs::set_permissions(&exe, PermissionsExt::from_mode(mode)).unwrap();
+        };
+        install(0o755);
+        let mut child = Command::new(&exe).arg("60").spawn().unwrap();
+        let seen = || std::fs::read_link(format!("/proc/{}/exe", child.id())).unwrap();
+        assert_eq!(on_disk(seen()), Some(exe.clone()));
+        std::fs::remove_file(&exe).unwrap();
+        let deleted = seen();
+        let gone = on_disk(deleted.clone());
+        install(0o755);
+        let replaced = on_disk(deleted.clone());
+        std::fs::set_permissions(&exe, PermissionsExt::from_mode(0o777)).unwrap();
+        let unsafe_file = on_disk(deleted.clone());
+        child.kill().unwrap();
+        child.wait().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+        assert!(deleted.to_str().unwrap().ends_with("wyss-host (deleted)"), "{deleted:?}");
+        assert_eq!(gone, None, "nothing installed there");
+        assert_eq!(replaced, Some(exe));
+        assert_eq!(unsafe_file, None, "writable by others");
+    }
 
     fn launch_overlay(user: &str, project_settings: Option<&str>) -> (Value, PathBuf) {
         // Not the temp folder: it may sit under the home of whoever runs this, whose own
