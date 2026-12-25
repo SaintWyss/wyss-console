@@ -159,7 +159,7 @@ const DRACULA: Tokens = [
     ("warn-soft", "#424541"),
     ("warn-line", "#888e5f"),
     ("error", "#ff5555"),
-    ("error-text", "#ff6e6e"),
+    ("error-text", "#ff8c8c"),
     ("error-soft", "#44303a"),
     ("error-line", "#8f3f45"),
     ("terminal-bg", "#282a36"),
@@ -291,12 +291,12 @@ const SOLARIZED_LIGHT: Tokens = [
     ("surface-strong", "#e1dac6"),
     ("surface-overlay", "#fffaed"),
     ("line", "#ded7c1"),
-    ("line-strong", "#839496"),
-    ("text", "#586e75"),
-    ("muted", "#657b83"),
+    ("line-strong", "#7b8d8f"),
+    ("text", "#3f545b"),
+    ("muted", "#53686f"),
     ("faint", "#758990"),
     ("accent", "#268bd2"),
-    ("accent-strong", "#2075b1"),
+    ("accent-strong", "#3d9bdc"),
     ("accent-soft", "#e1e8e1"),
     ("accent-line", "#96c3db"),
     ("ok", "#627200"),
@@ -403,6 +403,35 @@ mod tests {
             assert_eq!(expected[word].as_object().unwrap().len(), tokens(theme).len());
             for (name, value) in expected[word].as_object().unwrap() {
                 assert_eq!(token(theme, name), value.as_str(), "{word}: {name}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_theme_keeps_its_text_and_edges_readable() {
+        let light = |color: &str| {
+            let part = |at: usize| {
+                let value = f64::from(u8::from_str_radix(&color[at..at + 2], 16).unwrap()) / 255.0;
+                if value <= 0.03928 { value / 12.92 } else { ((value + 0.055) / 1.055).powf(2.4) }
+            };
+            0.2126 * part(1) + 0.7152 * part(3) + 0.0722 * part(5)
+        };
+        for theme in ALL {
+            for (over, under, least) in [
+                ("text", "surface-control", 4.5),
+                ("text", "surface-hover", 4.5),
+                ("muted", "bg", 4.5),
+                ("muted", "chrome", 4.5),
+                ("text-on-accent", "accent", 4.5),
+                ("text-on-accent", "accent-strong", 4.5),
+                ("error-text", "surface-control", 4.5),
+                ("error-text", "error-soft", 4.5),
+                ("line-strong", "bg", 3.0),
+                ("accent", "bg", 3.0),
+            ] {
+                let (a, b) = (light(token(theme, over).unwrap()), light(token(theme, under).unwrap()));
+                let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+                assert!(ratio >= least, "{theme:?}: {over} on {under} is {ratio:.2}, needs {least}");
             }
         }
     }

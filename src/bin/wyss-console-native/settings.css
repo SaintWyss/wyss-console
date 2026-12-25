@@ -24,7 +24,8 @@
 }
 /* What is of this window, what it connects to, and About. */
 .settings-index button:nth-child(5), .settings-index button:last-child { margin-top: 18px; }
-.settings-index button:hover { background: @surface_hover; color: @text; }
+/* Mixed from the text: some themes give their hover tone and the list the same color. */
+.settings-index button:hover { background: alpha(@text, 0.12); color: @text; }
 .settings-index button:active { background: @accent_soft; border-color: @accent_line; color: @text; }
 .settings-index button:checked {
     background: @accent;
@@ -67,9 +68,11 @@
     border-color: @line_strong;
 }
 .settings-list button:hover, .settings-list dropdown > button:hover {
-    background: @surface_hover;
+    background: mix(@surface_control, @text, 0.12);
     border-color: @accent;
 }
+/* The chosen value is a row, with a hover of its own: one tone for the whole control. */
+.settings-list dropdown > button row, .settings-list dropdown > button row:hover { background: transparent; }
 .settings-list button:active, .settings-list dropdown > button:checked {
     background: @accent_soft;
     border-color: @accent;
@@ -97,12 +100,12 @@
 }
 .settings-list button.danger {
     margin-top: 8px;
-    border-color: @error_line;
+    border-color: @error_text;
     color: @error_text;
 }
 .settings-list button.danger:hover, .settings-list button.danger:active {
     background: @error_soft;
-    border-color: @error;
+    border-color: @error_text;
 }
 
 .settings-notice {
