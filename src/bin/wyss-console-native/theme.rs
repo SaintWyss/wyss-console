@@ -371,6 +371,9 @@ pub fn defines(theme: Theme) -> String {
     // Bars are told apart by tone; only high contrast keeps a line between them.
     let edge = if theme == Theme::HighContrast { token(theme, "line").unwrap_or("#ffffff") } else { "transparent" };
     css.push_str(&format!("@define-color edge {edge};\n"));
+    // On a light page the shadow that lifts a panel off a dark one looks like a stain.
+    let depth = if matches!(theme, Theme::Light | Theme::SolarizedLight) { "0.18" } else { "0.55" };
+    css.push_str(&format!("@define-color shadow rgba(0, 0, 0, {depth});\n"));
     css
 }
 
@@ -441,8 +444,8 @@ mod tests {
         let d = defines(Theme::Light);
         assert!(d.contains("@define-color surface_hover #ececec;"), "{d}");
         assert!(d.contains("@define-color bg #f5f5f5;"));
-        // Every token plus the `edge` color of the lines between bars.
-        assert_eq!(d.lines().count(), tokens(Theme::Light).len() + 1);
+        // Every token plus `edge`, the lines between bars, and `shadow`.
+        assert_eq!(d.lines().count(), tokens(Theme::Light).len() + 2);
         assert!(defines(Theme::HighContrast).contains("@define-color warn #ffff00;"));
     }
 

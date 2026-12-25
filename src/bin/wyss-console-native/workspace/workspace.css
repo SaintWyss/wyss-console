@@ -158,7 +158,7 @@
     min-height: 38px;
     padding: 0;
     border-width: 1px 0;
-    color: @error;
+    color: @error_text;
     background: transparent;
     border-color: transparent;
     box-shadow: none;
@@ -231,7 +231,7 @@
 .workspace .fact-title { color: @muted; }
 .workspace .foot { background: @bg; padding: 14px 32px; }
 .workspace .foot button.secondary { border-color: @line_strong; }
-.workspace .foot button.primary:disabled { opacity: 0.54; }
+.workspace .foot button.primary:disabled { background: @surface_control; border-color: @line; color: @muted; opacity: 1; }
 
 /* What a package row adds lines up with its name. */
 .workspace .package-extra { margin-left: 32px; margin-bottom: 4px; }

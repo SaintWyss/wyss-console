@@ -22,7 +22,7 @@
 .arsenal expander-widget.theme-fold > box > title:hover { background: @surface_hover; }
 .arsenal .fold-content { padding: 2px 0 8px 0; }
 /* Arsenal list and card: hairlines, light weights, the accent used sparingly. */
-.arsenal .sidebar, .workspace .sidebar { background: @surface; border: 1px solid alpha(@text, 0.09); border-radius: 14px; box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55); }
+.arsenal .sidebar, .workspace .sidebar { background: @surface; border: 1px solid alpha(@text, 0.09); border-radius: 14px; box-shadow: 0 14px 36px @shadow; }
 .arsenal .sidebar-title, .workspace .sidebar-title { color: @muted; font-weight: 600; font-size: 0.95em; }
 .arsenal expander-widget.theme-fold > box > title { min-height: 34px; padding: 0 10px; border-radius: 8px; }
 .arsenal expander-widget.theme-fold + expander-widget.theme-fold { border-top: 1px solid alpha(@text, 0.06); }

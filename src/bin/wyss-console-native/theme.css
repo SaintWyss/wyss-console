@@ -87,6 +87,7 @@ label, entry > text, searchentry > text {
 }
 entry placeholder, searchentry placeholder {
   color: @muted;
+  opacity: 1;
 }
 entry selection, searchentry selection, textview selection, label selection {
   background: @accent;
