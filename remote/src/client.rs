@@ -47,10 +47,15 @@ impl Client {
         c.close(0u32.into(), b"done");
         match answer {
             Ok(mut value) => {
-                if let Some(ok) = value.get_mut("ok") {
-                    ok["id"] = json!(id.to_string());
+                if let Some(ok) = value.get_mut("ok").and_then(Value::as_object_mut) {
+                    ok.insert("id".into(), json!(id.to_string()));
+                    value
+                } else if value["err"].is_object() {
+                    value
+                } else {
+                    // Not trusted yet: any JSON can come back.
+                    error("code_refused")
                 }
-                value
             }
             Err(_) => error("code_refused"),
         }

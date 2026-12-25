@@ -403,3 +403,22 @@ async fn a_linked_phone_takes_the_app_whole_and_nobody_else_does() {
         assert_eq!(code_of(&ask(&stranger, op, json!({"from": 0})).await), "not_linked");
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_computer_that_answers_nonsense_to_the_pairing_does_not_break_the_phone() {
+    for nonsense in ["{\"ok\":\"x\"}", "{\"ok\":[1]}", "{\"ok\":7}", "[]", "null", "{}"] {
+        let computer = endpoint().await;
+        let addr = computer.addr();
+        let serve = async {
+            let c = computer.accept().await.unwrap().await.unwrap();
+            let (mut send, mut recv) = c.accept_bi().await.unwrap();
+            recv.read_to_end(1024).await.unwrap();
+            send.write_all(nonsense.as_bytes()).await.unwrap();
+            send.finish().unwrap();
+            c.closed().await;
+        };
+        let phone = Client::new(endpoint().await);
+        let (paired, ()) = tokio::join!(phone.pair(addr, &[0; 32], "Moto"), serve);
+        assert_eq!(code_of(&paired), "code_refused", "{nonsense}");
+    }
+}
