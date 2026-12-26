@@ -32,6 +32,9 @@ mod pty;
 mod search;
 mod selection;
 mod settings;
+#[cfg(windows)]
+#[path = "single_windows.rs"]
+mod single;
 mod term;
 mod theme;
 mod view;
@@ -69,6 +72,14 @@ fn main() -> glib::ExitCode {
         println!("{}", phones::command(&std::env::args().skip(2).collect::<Vec<_>>()));
         return glib::ExitCode::SUCCESS;
     }
+    #[cfg(windows)]
+    {
+        let cwd = std::env::current_dir().ok().map(|p| p.to_string_lossy().into_owned());
+        let call = single::Call { args: std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect(), cwd };
+        if let Some(done) = single::send(&call) {
+            return if done { glib::ExitCode::SUCCESS } else { glib::ExitCode::FAILURE };
+        }
+    }
     let service = SettingsService::from_environment();
     let snapshot = settings::Snapshot::load(&service);
     // One window: a later `wyss-console …` (a shortcut, Dolphin, a menu entry that needs a
@@ -76,24 +87,23 @@ fn main() -> glib::ExitCode {
     // session bus GApplication runs on its own, as before.
     let app = gtk::Application::builder()
         .application_id("dev.wyss.Console")
-        .flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE)
+        .flags(if cfg!(windows) {
+            gio::ApplicationFlags::HANDLES_COMMAND_LINE | gio::ApplicationFlags::NON_UNIQUE
+        } else {
+            gio::ApplicationFlags::HANDLES_COMMAND_LINE
+        })
         .build();
     let host: Rc<RefCell<Option<Option<host::Host>>>> = Rc::default();
     app.connect_command_line(move |app, line| {
         let args: Vec<String> = line.arguments().iter().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
-        let mut request = match cli::parse(&args) {
+        let cwd = line.cwd().map(|p| p.to_string_lossy().into_owned());
+        let request = match asked(&args, cwd.as_deref()) {
             Ok(r) => r,
             Err(error) => {
-                eprintln!("wyss-console: {error}");
+                nix::port::alert("wyss-console", &error);
                 return 2.into();
             }
         };
-        let cwd = line.cwd().map(|p| p.to_string_lossy().into_owned());
-        if let (Some(dir), Some(base)) = (&request.workdir, &cwd)
-            && !std::path::Path::new(dir).is_absolute()
-        {
-            request.workdir = Some(format!("{base}{}{dir}", std::path::MAIN_SEPARATOR));
-        }
         if console::handle(&request, cwd.clone()) {
             return 0.into();
         }
@@ -107,6 +117,10 @@ fn main() -> glib::ExitCode {
                 }
             }
         }
+        #[cfg(windows)]
+        single::listen(|call| {
+            asked(&call.args, call.cwd.as_deref()).is_ok_and(|request| console::handle(&request, call.cwd.clone()))
+        });
         let h = host.borrow().clone().flatten();
         build(app, console::Config { host: h, request, cwd }, service.clone(), snapshot.clone());
         0.into()
@@ -114,6 +128,17 @@ fn main() -> glib::ExitCode {
     app.connect_startup(|_| arsenal::start_sync());
     app.connect_startup(|_| arsenal::start_enroll());
     app.run()
+}
+
+/// The command line, with the folder it names resolved from where it was called.
+fn asked(args: &[String], cwd: Option<&str>) -> Result<cli::Request, String> {
+    let mut request = cli::parse(args)?;
+    if let (Some(dir), Some(base)) = (&request.workdir, cwd)
+        && !std::path::Path::new(dir).is_absolute()
+    {
+        request.workdir = Some(format!("{base}{}{dir}", std::path::MAIN_SEPARATOR));
+    }
+    Ok(request)
 }
 
 fn build(app: &gtk::Application, cfg: console::Config, service: SettingsService, snapshot: settings::Snapshot) {
@@ -133,10 +158,12 @@ fn build(app: &gtk::Application, cfg: console::Config, service: SettingsService,
             let (w, h) = (win.width() as f32, win.height() as f32);
             let snap = gtk::Snapshot::new();
             paint.snapshot(&snap, w as f64, h as f64);
-            if let (Some(node), Some(renderer)) = (snap.to_node(), win.native().and_then(|n| n.renderer())) {
-                let tex = renderer.render_texture(&node, None);
-                let _ = tex.save_to_png(&path);
-                eprintln!("shot: {path} renderer={}", renderer.type_().name());
+            let (node, renderer) = (snap.to_node(), win.native().and_then(|n| n.renderer()));
+            if let (Some(node), Some(renderer)) = (&node, &renderer) {
+                let saved = renderer.render_texture(node, None).save_to_png(&path);
+                eprintln!("shot: {path} renderer={} {saved:?}", renderer.type_().name());
+            } else {
+                eprintln!("shot: nothing to draw: {w}x{h} mapped={} node={} renderer={}", win.is_mapped(), node.is_some(), renderer.is_some());
             }
         });
     }

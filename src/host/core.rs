@@ -476,8 +476,9 @@ impl HostCore {
                             cwd: request.cwd,
                         },
                         Launch {
+                            // PowerShell and cmd are interactive without being told.
                             program: shell,
-                            args: vec!["-i".to_owned()],
+                            args: if cfg!(windows) { Vec::new() } else { vec!["-i".to_owned()] },
                             env: Vec::new(),
                             remove_env: crate::native::service::SESSION_MARKERS
                                 .iter()

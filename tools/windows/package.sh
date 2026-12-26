@@ -13,8 +13,6 @@ mkdir -p -- "$out/bin" "$out/share/glib-2.0"
 cp -- "${CARGO_TARGET_DIR:-target}/$target/release/"wyss-{console,host,screen}.exe "$WYSS_WIN_GHOSTTY" "$out/bin/"
 # The panel command: the same program under the name agents type (see src/bin/wyss-host.rs).
 cp -- "$out/bin/wyss-host.exe" "$out/bin/wyss-panel.exe"
-# GLib starts it to know that a window is already open.
-cp -- "$WYSS_WIN_SYSROOT/clang64/bin/gdbus.exe" "$out/bin/"
 # Every library they need, and what those need, unless Windows has it.
 python3 -I - "$out/bin" "$WYSS_WIN_SYSROOT/clang64/bin" <<'PY'
 import pathlib, re, shutil, subprocess, sys

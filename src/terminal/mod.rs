@@ -148,7 +148,7 @@ impl TerminalService {
     ) -> Result<TerminalInfo, TerminalError> {
         let launch = Launch {
             program: shell,
-            args: vec!["-i".to_owned()],
+            args: if cfg!(windows) { Vec::new() } else { vec!["-i".to_owned()] },
             env: Vec::new(),
             remove_env: Vec::new(),
         };
