@@ -190,7 +190,7 @@ struct Tail {
 
 impl Tail {
     fn read(&mut self, file: &mut File, mut record: impl FnMut(&[u8])) -> io::Result<()> {
-        let meta = file.metadata()?;
+        let meta = nix::port::fs::fmeta(file)?;
         let identity = (meta.dev(), meta.ino());
         if self.identity != Some(identity) || self.offset > meta.len() {
             *self = Self {
@@ -265,7 +265,7 @@ struct Rollout {
 
 impl Rollout {
     fn read(&mut self, mut file: File, expected: Uuid) -> io::Result<Reading> {
-        let meta = file.metadata()?;
+        let meta = nix::port::fs::fmeta(&file)?;
         if self.tail.identity != Some((meta.dev(), meta.ino())) || self.tail.offset > meta.len() {
             self.thread = None;
             self.reading = Reading::default();
@@ -326,7 +326,14 @@ fn rollout_name(file: &Path, sessions: &Path) -> Option<Uuid> {
     .then_some(thread)
 }
 
+/// Windows does not say which files another process has open.
+#[cfg(windows)]
+fn open_rollout(_: u32, _: &Path, _: &Path) -> Option<(File, Uuid)> {
+    None
+}
+
 /// Only an open, append-mode rollout of the PTY's process may bind it to a provider thread.
+#[cfg(unix)]
 fn open_rollout(pid: u32, home: &Path, executable: &Path) -> Option<(File, Uuid)> {
     let sessions = home.join("sessions").canonicalize().ok()?;
     let proc = PathBuf::from(format!("/proc/{pid}"));

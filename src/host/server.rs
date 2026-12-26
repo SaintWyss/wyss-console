@@ -6,10 +6,9 @@ use super::{
     core::HostCore,
     protocol::{Answer, HostError, Request, read_frame, write_frame},
 };
-use nix::poll::{PollFd, PollFlags, poll};
-use nix::port::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};
+use nix::port::fd::{AsRawFd, FromRawFd, OwnedFd};
 use nix::port::{
-        fs::{DirBuilderExt, FileTypeExt, PermissionsExt},
+        fs::DirBuilderExt,
         net::{UnixListener, UnixStream},
     };
 use std::{
@@ -34,6 +33,7 @@ pub const FRAME_DEADLINE: Duration = Duration::from_secs(5);
 pub const IDLE_EXIT: Duration = Duration::from_secs(10 * 60);
 
 /// `$XDG_RUNTIME_DIR/wyss-console/host.sock`.
+#[cfg(unix)]
 pub fn socket_path() -> Option<PathBuf> {
     let runtime = std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
@@ -41,11 +41,20 @@ pub fn socket_path() -> Option<PathBuf> {
     Some(runtime.join("wyss-console").join("host.sock"))
 }
 
+/// The folder of this computer's own files: the profile's `AppData\Local`.
+#[cfg(windows)]
+pub fn runtime_dir() -> Option<PathBuf> {
+    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).filter(|p| p.is_absolute())?;
+    Some(local.join("wyss-console").join("run"))
+}
+#[cfg(windows)]
+pub fn socket_path() -> Option<PathBuf> {
+    Some(runtime_dir()?.join("host.sock"))
+}
+
 /// The peer process runs as this user.
 pub fn peer_is_me(stream: &UnixStream) -> bool {
-    use nix::sys::socket::{getsockopt, sockopt::PeerCredentials};
-    getsockopt(stream, PeerCredentials)
-        .is_ok_and(|credentials| credentials.uid() == nix::unistd::geteuid().as_raw())
+    nix::port::net::peer_is_me(stream)
 }
 
 /// Opens the directory without following its final component, keeping its identity pinned.
@@ -67,7 +76,7 @@ fn dir_owner_mode(fd: &OwnedFd) -> io::Result<(u32, u32)> {
 }
 
 fn anchored_socket_path(dir: &OwnedFd, name: &std::ffi::OsStr) -> PathBuf {
-    PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd())).join(name)
+    nix::port::fs::fd_path(dir).join(name)
 }
 
 /// The directory holding the socket, when it exists, is ours and closed to group and others.
@@ -91,7 +100,15 @@ pub fn check_socket_dir(dir: &Path) -> io::Result<()> {
     }
 }
 
+/// The runtime folder is ours alone. It is made by the host the first time.
+#[cfg(windows)]
+pub fn check_runtime_dir() -> io::Result<()> {
+    let missing = || io::Error::new(io::ErrorKind::PermissionDenied, "LOCALAPPDATA is not absolute");
+    check_socket_dir(&runtime_dir().ok_or_else(missing)?)
+}
+
 /// `XDG_RUNTIME_DIR` is a directory of ours with mode 0700, and not a symlink.
+#[cfg(unix)]
 pub fn check_runtime_dir() -> io::Result<()> {
     let bad = |what: &str| io::Error::new(io::ErrorKind::PermissionDenied, what.to_owned());
     let runtime = std::env::var_os("XDG_RUNTIME_DIR")
@@ -101,6 +118,7 @@ pub fn check_runtime_dir() -> io::Result<()> {
     check_private_dir(&runtime)
 }
 
+#[cfg(unix)]
 fn check_private_dir(runtime: &Path) -> io::Result<()> {
     let bad = |what: &str| io::Error::new(io::ErrorKind::PermissionDenied, what.to_owned());
     let (uid, mode) = open_dir_nofollow(runtime).and_then(|fd| dir_owner_mode(&fd))
@@ -141,7 +159,19 @@ pub fn bind(path: &Path) -> Result<UnixListener, BindError> {
     bind_socket(&anchored)
 }
 
+/// The folder is private and so is what is made in it. Whether another host is alive is told by a
+/// lock file beside the socket, so a name a dead one left is replaced without a race.
+#[cfg(windows)]
 fn bind_socket(path: &Path) -> Result<UnixListener, BindError> {
+    UnixListener::bind(path).map_err(|error| match error.kind() {
+        io::ErrorKind::AddrInUse => BindError::AlreadyRunning,
+        _ => BindError::Io(error),
+    })
+}
+
+#[cfg(unix)]
+fn bind_socket(path: &Path) -> Result<UnixListener, BindError> {
+    use nix::port::fs::FileTypeExt;
     if let Ok(existing) = std::fs::symlink_metadata(path) {
         if !existing.file_type().is_socket() {
             return Err(BindError::Unsafe);
@@ -160,7 +190,7 @@ fn bind_socket(path: &Path) -> Result<UnixListener, BindError> {
     let bound = UnixListener::bind(path);
     nix::sys::stat::umask(old);
     let listener = bound.map_err(BindError::Io)?;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+    nix::port::fs::set_mode(path, 0o600)
         .map_err(BindError::Io)?;
     Ok(listener)
 }
@@ -339,8 +369,7 @@ pub fn run(listener: UnixListener, core: Arc<HostCore>, idle_exit: Duration) {
                 }
                 // Wait for the listener to become readable. The timeout lets the loop check
                 // for a stop request or idle exit at least every 250 ms.
-                let mut ready = [PollFd::new(listener.as_fd(), PollFlags::POLLIN)];
-                let _ = poll(&mut ready, 250_u16);
+                nix::port::net::wait_connection(&listener, 250);
             }
             Err(_) => thread::sleep(Duration::from_millis(50)),
         }
@@ -454,7 +483,8 @@ mod tests {
         let _first = bind(&socket).unwrap_or_else(|_| panic!("could not bind the fixture socket"));
         assert!(UnixStream::connect(&socket).is_ok());
         assert!(matches!(bind(&socket), Err(BindError::AlreadyRunning)));
-        assert_eq!(std::fs::metadata(&socket).unwrap().permissions().mode() & 0o777, 0o600);
+        #[cfg(unix)]
+        assert_eq!(std::os::unix::fs::PermissionsExt::mode(&nix::port::fs::meta(&socket).unwrap().permissions()) & 0o777, 0o600);
     }
 
     #[test]

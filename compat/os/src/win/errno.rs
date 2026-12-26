@@ -16,6 +16,7 @@ pub enum Errno {
     EINTR = libc::EINTR,
     EIO = libc::EIO,
     ECHILD = libc::ECHILD,
+    EXDEV = 17,
 }
 
 impl Errno {
@@ -27,6 +28,7 @@ impl Errno {
             32 | 33 | 170 => Self::EBUSY,
             80 | 183 => Self::EEXIST,
             267 => Self::ENOTDIR,
+            17 => Self::EXDEV,
             145 => Self::ENOTEMPTY,
             87 => Self::EINVAL,
             995 => Self::EINTR,

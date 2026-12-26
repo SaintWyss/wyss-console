@@ -58,7 +58,7 @@ pub(crate) fn script(path: &Path, body: &str) {
             format!("[ \"$1\" = --help ] && {{ printf '%s\\n' '{help}'; exit 0; }}\n")
         });
     fs::write(path, format!("#!/bin/sh\n{probe}{body}\n")).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    nix::port::fs::set_mode(path, 0o755).unwrap();
 }
 
 impl World {
@@ -71,7 +71,7 @@ impl World {
     }
 
     fn new() -> Self {
-        let root = fs::canonicalize(std::env::temp_dir())
+        let root = nix::port::fs::canonicalize(std::env::temp_dir())
             .unwrap()
             .join(format!("wyss-native-{}", uuid::Uuid::new_v4().simple()));
         let (home, bin, base) = (root.join("home"), root.join("bin"), root.join("state"));
@@ -1656,7 +1656,7 @@ fn a_start_that_fails_to_save_the_registry_after_writing_the_token_leaves_no_tok
     let opencode = world.start(AgentId::Opencode, None).unwrap();
     world.output_until(&opencode.terminal.terminal_id, "FAKE-OPENCODE");
     let registry = world.base.join("registry");
-    fs::set_permissions(&registry, fs::Permissions::from_mode(0o500)).unwrap();
+    nix::port::fs::set_mode(&registry, 0o500).unwrap();
     let version = super::capabilities::ARSENAL_TEST_VERSION;
     script(
         &world.bin.join("claude"),
@@ -1674,7 +1674,7 @@ fn a_start_that_fails_to_save_the_registry_after_writing_the_token_leaves_no_tok
         .preview(AgentId::ClaudeCode, None, Some(&launch))
         .unwrap();
     let error = arsenal_start(&world, Some(launch), preview.plan_token, version);
-    fs::set_permissions(&registry, fs::Permissions::from_mode(0o700)).unwrap();
+    nix::port::fs::set_mode(&registry, 0o700).unwrap();
     assert_eq!(error.unwrap_err().code, "store_unavailable");
     assert_eq!(token_files(&world.base), Vec::<PathBuf>::new());
 }
@@ -1686,10 +1686,10 @@ fn a_token_file_a_stopped_host_left_behind_is_removed_when_the_host_opens() {
     fs::create_dir_all(&stale).unwrap();
     fs::write(stale.join("oauth-token"), "fixture-token-stale\n").unwrap();
     // A folder whose entries cannot be removed as it is: the whole-tree cleanup fails on it.
-    fs::set_permissions(&stale, fs::Permissions::from_mode(0o500)).unwrap();
+    nix::port::fs::set_mode(&stale, 0o500).unwrap();
     let _again = World::open(&world.base, &world.home, &world.bin);
     let left = token_files(&world.base);
-    let _ = fs::set_permissions(&stale, fs::Permissions::from_mode(0o700));
+    let _ = nix::port::fs::set_mode(&stale, 0o700);
     assert_eq!(left, Vec::<PathBuf>::new());
 }
 

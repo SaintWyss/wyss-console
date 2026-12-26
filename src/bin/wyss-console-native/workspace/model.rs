@@ -207,7 +207,7 @@ fn hook_label(command: &str) -> &str {
                 .iter()
                 .any(|ext| part.ends_with(ext))
         })
-        .and_then(|path| path.rsplit('/').next())
+        .and_then(|path| path.rsplit(std::path::is_separator).next())
         .unwrap_or_else(|| command.trim())
 }
 

@@ -101,12 +101,12 @@ fn owned_open(dir: &File, name: &std::ffi::OsStr, flags: OFlag, mode: Mode) -> i
 }
 
 fn open_cache(path: &Path, private: usize, create: bool) -> io::Result<File> {
-    let relative = path
-        .strip_prefix("/")
-        .map_err(|_| invalid("invalid panel cache path"))?;
+    let (root, relative) = nix::port::fs::split_root(path).ok_or_else(|| invalid("invalid panel cache path"))?;
     let mut parts = relative.components();
     let mut left = parts.clone().count();
-    let mut dir = File::open("/")?;
+    let fd = nix::fcntl::open(&root, OPEN_FLAGS | OFlag::O_DIRECTORY, Mode::empty())?;
+    // SAFETY: open returned a fresh descriptor.
+    let mut dir = unsafe { File::from_raw_fd(fd) };
     for part in &mut parts {
         let Component::Normal(name) = part else {
             return Err(invalid("invalid panel cache path"));
@@ -123,7 +123,7 @@ fn open_cache(path: &Path, private: usize, create: bool) -> io::Result<File> {
             result => result?,
         };
         if left <= private {
-            let meta = next.metadata()?;
+            let meta = nix::port::fs::fmeta(&next)?;
             if meta.uid() != geteuid().as_raw() || meta.mode() & 0o7777 != 0o700 {
                 return Err(invalid(
                     "panel cache directories must be private and owned by this user",
@@ -138,7 +138,7 @@ fn open_cache(path: &Path, private: usize, create: bool) -> io::Result<File> {
 
 fn private_file(dir: &File, name: &str, flags: OFlag) -> io::Result<File> {
     let file = owned_open(dir, name.as_ref(), flags, Mode::S_IRUSR | Mode::S_IWUSR)?;
-    let meta = file.metadata()?;
+    let meta = nix::port::fs::fmeta(&file)?;
     if !meta.is_file()
         || meta.uid() != geteuid().as_raw()
         || meta.mode() & 0o7777 != 0o600
@@ -367,7 +367,7 @@ mod tests {
         let redirected = set(&link.join("wyss-console/panels/id"));
         let broad = fixture.0.join("wyss-console");
         fs::create_dir(&broad).unwrap();
-        fs::set_permissions(&broad, fs::Permissions::from_mode(0o755)).unwrap();
+        nix::port::fs::set_mode(&broad, 0o755).unwrap();
         let open_mode = set(&broad.join("panels/id"));
         assert!(redirected.is_err(), "followed a cache ancestor symlink");
         assert!(

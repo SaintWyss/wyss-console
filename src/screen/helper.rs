@@ -223,8 +223,28 @@ pub fn parse_require(args: &[String]) -> Option<u8> {
     }
 }
 
+/// Isolation probe: tries, from wherever it was started, what a parser must not be able to do.
+/// Only the sandbox tests use it.
+#[cfg(windows)]
+pub fn probe(layers: u8, action: &str) -> String {
+    let answer = |r: std::io::Result<()>| r.map_or_else(|e| format!("errno={}", e.raw_os_error().unwrap_or(0)), |()| "allowed".into());
+    match action {
+        "applied" => super::sandbox::apply(layers, 0).map_or_else(|_| "apply_failed".into(), |a| format!("layers={} abi=0", a.layers)),
+        "read_profile" => answer(std::fs::read_dir(r"C:\Users").map(drop)),
+        "create_file" => answer(std::fs::write(r"C:\Users\Public\wyss-probe", b"x")),
+        "tcp_connect" => answer(std::net::TcpStream::connect(("1.1.1.1", 443)).map(drop)),
+        "spawn" => answer(std::process::Command::new(r"C:\Windows\System32\whoami.exe").spawn().map(drop)),
+        "allocate_gib" => {
+            let mut v: Vec<u8> = Vec::new();
+            if v.try_reserve_exact(1 << 30).is_err() { "errno=8".into() } else { "allowed".into() }
+        }
+        _ => "unknown_action".into(),
+    }
+}
+
 /// Isolation probe: applies the layers named and then tries one thing a parser must not be able
 /// to do, printing what the kernel answered. Only the sandbox tests use it.
+#[cfg(unix)]
 pub fn probe(layers: u8, action: &str) -> String {
     use nix::libc;
     let marker = std::env::temp_dir().join(format!("wyss-screen-probe-{}", std::process::id()));

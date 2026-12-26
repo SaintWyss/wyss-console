@@ -182,18 +182,17 @@ impl Runner for ClaudeRunner {
         input: &[u8],
         cancel: &Arc<AtomicBool>,
     ) -> Result<Vec<u8>, Failure> {
-        use nix::port::process::CommandExt;
-        let mut child = Command::new(&self.executable)
-            .current_dir("/")
+        let (program, args) = nix::port::process::unshim(&self.executable, args.iter().map(|a| (*a).to_owned()).collect())
+            .map_err(|_| Failure::Process)?;
+        let mut command = Command::new(program);
+        command
+            .current_dir(std::path::Path::new("/"))
             .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .process_group(0)
-            .spawn()
-            .map_err(|_| Failure::Process)?;
-        let group = nix::unistd::Pid::from_raw(child.id() as i32);
+            .stderr(Stdio::null());
         // The process group lets cancellation stop descendants as well as the CLI.
+        let (mut child, group) = nix::port::process::spawn_group(&mut command).map_err(|_| Failure::Process)?;
         let stdin = child.stdin.take().ok_or(Failure::Process)?;
         let stdout = child.stdout.take().ok_or(Failure::Process)?;
         let input = input.to_vec();
@@ -224,7 +223,7 @@ impl Runner for ClaudeRunner {
                 None
             };
             if let Some(failure) = failure {
-                let _ = nix::sys::signal::killpg(group, nix::sys::signal::Signal::SIGKILL);
+                group.kill();
                 let _ = child.wait();
                 let _ = reader.join();
                 let _ = writer.join();

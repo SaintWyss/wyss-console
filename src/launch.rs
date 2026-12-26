@@ -78,6 +78,14 @@ pub struct System {
 }
 
 impl System {
+    /// This computer's.
+    pub fn here() -> Self {
+        if cfg!(windows) {
+            return System { id: "windows".into(), like: Vec::new(), name: "Windows".into() };
+        }
+        System::read(Path::new("/etc/os-release"))
+    }
+
     pub fn read(path: &Path) -> Self {
         let text = fs::read_to_string(path).unwrap_or_default();
         let mut out = System::default();
@@ -216,8 +224,17 @@ impl Places {
     }
 
     pub fn system(&self) -> System {
+        #[cfg(windows)]
+        if self.os_release == Path::new("/etc/os-release") {
+            return System::here();
+        }
         System::read(&self.os_release)
     }
+}
+
+/// The ones written on this system: the update commands that ship are of Linux distributions.
+fn defaults() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
+    DEFAULTS.iter().filter(|(_, text)| cfg!(unix) || *text != SYSTEM_UPDATE)
 }
 
 /// The launches that ship, written once when the folder does not exist yet. The owner edits or
@@ -291,6 +308,7 @@ pub fn id_ok(id: &str) -> bool {
 
 pub fn display(path: &Path, home: &Path) -> String {
     match path.strip_prefix(home) {
+        Ok(rest) if cfg!(windows) => format!("~/{}", rest.display().to_string().replace('\\', "/")),
         Ok(rest) => format!("~/{}", rest.display()),
         Err(_) => path.display().to_string(),
     }
@@ -308,7 +326,7 @@ fn directory_path(spec: Option<&str>, home: &Path) -> Result<PathBuf, &'static s
 
 fn directory(spec: Option<&str>, home: &Path) -> Result<PathBuf, &'static str> {
     let path = directory_path(spec, home)?;
-    let path = fs::canonicalize(&path).map_err(|_| "directory not found")?;
+    let path = nix::port::fs::canonicalize(&path).map_err(|_| "directory not found")?;
     if !path.is_dir() {
         return Err("directory is not a folder");
     }
@@ -495,7 +513,7 @@ fn seed(folder: &Path) -> std::io::Result<()> {
         .recursive(true)
         .mode(0o700)
         .create(folder)?;
-    for (name, text) in DEFAULTS {
+    for &(name, text) in defaults() {
         let mut file = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -508,7 +526,7 @@ fn seed(folder: &Path) -> std::io::Result<()> {
 
 /// Approves the shipped launches as they were written in `folder` (their folder is the home).
 fn approve_seeded(places: &Places) {
-    for (name, text) in DEFAULTS {
+    for &(name, text) in defaults() {
         let id = name.trim_end_matches(".toml");
         if let Ok(written) = read_one(&places.folder.join(name))
             && written == text
@@ -947,6 +965,12 @@ pub fn get_with_fingerprint(places: &Places, id: &str) -> Result<(Launch, String
 
 /// The variables a `before` command keeps from the Console's environment; every other one
 /// (tokens, keys, the session markers) is left out.
+#[cfg(windows)]
+const BEFORE_ENV: [&str; 16] = [
+    "HOME", "PATH", "PATHEXT", "COMSPEC", "SystemRoot", "SystemDrive", "windir", "TEMP", "TMP", "USERNAME",
+    "USERPROFILE", "APPDATA", "LOCALAPPDATA", "ProgramData", "ProgramFiles", "ProgramFiles(x86)",
+];
+#[cfg(unix)]
 const BEFORE_ENV: [&str; 12] = [
     "HOME",
     "PATH",
@@ -998,10 +1022,21 @@ pub fn run_before(
 }
 
 fn before_process(command: &str, folder: &Path) -> Command {
-    let mut process = Command::new("/bin/sh");
+    #[cfg(unix)]
+    let mut process = {
+        let mut shell = Command::new("/bin/sh");
+        shell.arg("-c").arg(command);
+        shell
+    };
+    // `/s` with one outer pair of quotes: the line reaches `cmd` exactly as it was approved.
+    #[cfg(windows)]
+    let mut process = {
+        use std::os::windows::process::CommandExt;
+        let mut shell = Command::new("cmd.exe");
+        shell.args(["/d", "/s", "/c"]).raw_arg(format!("\"{command}\""));
+        shell
+    };
     process
-        .arg("-c")
-        .arg(command)
         .current_dir(folder)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -1012,10 +1047,9 @@ fn before_process(command: &str, folder: &Path) -> Command {
             process.env(name, value);
         }
     }
-    // Its own process group, so that a timeout stops what it started too.
-    nix::port::process::CommandExt::process_group(&mut process, 0);
-    // And it ends with who waits for it: a phone that is removed stops the launch it asked for.
+    // It ends with who waits for it: a phone that is removed stops the launch it asked for.
     // SAFETY: only an async-signal-safe call (prctl) between fork and exec.
+    #[cfg(unix)]
     unsafe {
         nix::port::process::CommandExt::pre_exec(&mut process, || {
             nix::libc::prctl(nix::libc::PR_SET_PDEATHSIG, nix::libc::SIGKILL, 0, 0, 0);
@@ -1026,16 +1060,14 @@ fn before_process(command: &str, folder: &Path) -> Command {
 }
 
 fn run_one(command: &str, folder: &Path, timeout: Duration) -> String {
-    let Ok(mut child) = before_process(command, folder).spawn() else {
+    // Its own process group, so that a timeout stops what it started too.
+    let Ok((mut child, group)) = nix::port::process::spawn_group(&mut before_process(command, folder)) else {
         return "not_started".into();
     };
     let started = Instant::now();
-    let group = nix::unistd::Pid::from_raw(-(child.id() as i32));
     // Whatever the command left running in its group is stopped with it: a `before` line never
     // outlives its own run, whether it ends or times out.
-    let stop = || {
-        let _ = nix::sys::signal::kill(group, nix::sys::signal::Signal::SIGKILL);
-    };
+    let stop = || group.kill();
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {

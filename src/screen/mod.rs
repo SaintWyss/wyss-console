@@ -10,6 +10,10 @@ pub mod ipc;
 pub mod link;
 pub mod locate;
 pub mod repaint;
+#[cfg(unix)]
+pub mod sandbox;
+#[cfg(windows)]
+#[path = "sandbox_windows.rs"]
 pub mod sandbox;
 pub mod terminal;
 pub mod width;

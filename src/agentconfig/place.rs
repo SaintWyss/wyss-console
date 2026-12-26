@@ -145,6 +145,8 @@ pub(crate) fn names(path: &Path) -> Result<Vec<&OsStr>, SourceFailure> {
     for component in path.components() {
         match component {
             Component::RootDir => (),
+            #[cfg(windows)]
+            Component::Prefix(p) if matches!(p.kind(), std::path::Prefix::Disk(_)) => (),
             Component::Normal(name) => names.push(name),
             _ => return Err(not_plain),
         }
@@ -159,10 +161,13 @@ pub(crate) fn link_target(link: &Path, target: &OsStr) -> Result<PathBuf, Source
     let joined = if target.is_absolute() {
         target.to_owned()
     } else {
-        link.parent().unwrap_or(Path::new("/")).join(target)
+        link.parent().unwrap_or(link).join(target)
     };
-    let mut resolved = PathBuf::from("/");
-    for component in joined.components() {
+    let not_plain = SourceFailure::UntrustedPath {
+        reason: UntrustedReason::NotPlain,
+    };
+    let (mut resolved, below) = nix::port::fs::split_root(&joined).ok_or(not_plain)?;
+    for component in below.components() {
         match component {
             Component::RootDir | Component::CurDir => (),
             Component::ParentDir => {
@@ -251,7 +256,8 @@ pub(crate) fn reach(path: &Path, want: Want, declared: &[u32]) -> Result<Reached
     }
     let untrusted = |reason| SourceFailure::UntrustedPath { reason };
     let directory = OFlag::O_RDONLY | OFlag::O_DIRECTORY;
-    let mut dir = open_below(None, OsStr::new("/"), directory).map_err(open_failure)?;
+    let (root, _) = nix::port::fs::split_root(path).ok_or(untrusted(UntrustedReason::NotPlain))?;
+    let mut dir = open_below(None, root.as_os_str(), directory).map_err(open_failure)?;
     let mut trust = judge_dir(&dir, me, declared)?;
     for name in ancestors {
         let next = match open_below(Some(&dir), name, directory) {

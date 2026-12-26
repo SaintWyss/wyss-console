@@ -1,7 +1,6 @@
 //! The closed list of agents the Console can start. The UI names an
 //! `agent_id`, never an executable.
 use serde::{Deserialize, Serialize};
-use nix::port::fs::PermissionsExt;
 use std::{
     collections::HashMap,
     ffi::OsString,
@@ -62,16 +61,26 @@ pub const AGENTS: [AgentSpec; 4] = [
 /// a window started from a menu (which has not read the shell's start-up files) still finds
 /// what the user's shell will find.
 fn extra_folders(home: &Path) -> Vec<PathBuf> {
-    [".local/bin", ".bun/bin", ".npm-global/bin", ".cargo/bin"]
-        .iter()
-        .map(|part| home.join(part))
-        .chain(["/usr/local/bin", "/usr/bin"].iter().map(PathBuf::from))
-        .collect()
+    let own = [".local/bin", ".bun/bin", ".npm-global/bin", ".cargo/bin"].iter().map(|part| home.join(part));
+    #[cfg(unix)]
+    let system = ["/usr/local/bin", "/usr/bin"].iter().map(PathBuf::from);
+    #[cfg(windows)]
+    let system = [("APPDATA", "npm"), ("ProgramFiles", "nodejs"), ("LOCALAPPDATA", r"Microsoft\WinGet\Links")]
+        .into_iter()
+        .filter_map(|(base, part)| Some(PathBuf::from(std::env::var_os(base)?).join(part)));
+    own.chain(system).collect()
+}
+
+/// The files `name` may stand for in a folder. A program goes before the script that starts one.
+fn files_of(folder: &Path, name: &str) -> Vec<PathBuf> {
+    if cfg!(unix) || Path::new(name).extension().is_some_and(|e| ["exe", "cmd"].iter().any(|known| e.eq_ignore_ascii_case(known))) {
+        return vec![folder.join(name)];
+    }
+    ["exe", "cmd"].iter().map(|kind| folder.join(format!("{name}.{kind}"))).collect()
 }
 
 fn executable(path: &Path) -> bool {
-    path.metadata()
-        .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    nix::port::fs::executable(path)
 }
 
 /// The absolute path of the agent's executable: the first regular executable file of that
@@ -89,9 +98,9 @@ pub fn discover_name(name: &str, path_var: Option<OsString>, home: &Path) -> Opt
     folders
         .into_iter()
         .filter(|folder| folder.is_absolute())
-        .map(|folder| folder.join(name))
+        .flat_map(|folder| files_of(&folder, name))
         .find(|candidate| executable(candidate))
-        .and_then(|candidate| candidate.canonicalize().ok())
+        .and_then(|candidate| nix::port::fs::canonicalize(&candidate).ok())
 }
 
 #[derive(Clone)]
@@ -108,7 +117,7 @@ static PROBES: std::sync::LazyLock<Mutex<HashMap<PathBuf, CachedProbe>>> =
 /// Cache display versions by executable identity. UI callers use a worker even for hits:
 /// resolving identity can touch disk, and another caller may be probing the same executable.
 fn cached_probe(path: &Path) -> Option<(PathBuf, CachedProbe)> {
-    let path = path.canonicalize().ok()?;
+    let path = nix::port::fs::canonicalize(path).ok()?;
     let metadata = path.metadata().ok()?;
     let modified = metadata.modified().ok()?;
     let size = metadata.len();
@@ -174,7 +183,7 @@ fn run_version(path: &Path) -> Option<String> {
 
 fn run_probe(path: &Path, arg: &str, limit: u64, require_success: bool) -> Option<Vec<u8>> {
     let deadline = std::time::Instant::now() + Duration::from_secs(4);
-    let mut child = Command::new(path)
+    let mut child = nix::port::process::quiet(&mut Command::new(path))
         .arg(arg)
         .env("LC_ALL", "C")
         .env("NO_COLOR", "1")
@@ -233,6 +242,7 @@ pub(super) fn probe_provider_version(agent: AgentId, path: &Path) -> Option<Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
 
     #[test]
     fn help_probes_share_identity_and_refresh_after_update() {
@@ -248,7 +258,7 @@ mod tests {
             )
         };
         std::fs::write(&executable, script("  --sandbox <MODE>")).unwrap();
-        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+        nix::port::fs::set_mode(&executable, 0o700).unwrap();
         nix::port::fs::symlink(&executable, &alias).unwrap();
         assert!(cached_cli_help(&executable).has("--sandbox"));
         assert!(cached_cli_help(&alias).has("--sandbox"));
@@ -273,7 +283,7 @@ mod tests {
             )
         };
         std::fs::write(&executable, script("v1")).unwrap();
-        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+        nix::port::fs::set_mode(&executable, 0o700).unwrap();
         nix::port::fs::symlink(&executable, &alias).unwrap();
 
         assert_eq!(

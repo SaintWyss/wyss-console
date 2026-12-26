@@ -1,5 +1,4 @@
 //! Explicit, tool-free suggestions. Project text is passed as data on stdin.
-use nix::port::process::CommandExt;
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::{self, Read, Write},
@@ -12,7 +11,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(unix)]
 use nix::libc;
+#[cfg(unix)]
+use nix::port::process::CommandExt;
 use serde::Deserialize;
 
 use super::project_instructions::Snapshot;
@@ -77,6 +79,7 @@ impl Request {
         suggest(snapshot, |input| self.query(input, cancel))
     }
 
+    // On Windows `prepare` always refuses: there is no Landlock to keep the CLI from writing.
     fn query(&self, input: Vec<u8>, cancel: &Arc<AtomicBool>) -> Result<Vec<u8>, Failure> {
         if cancel.load(Ordering::Acquire) {
             return Err(Failure::Cancelled);
@@ -110,15 +113,14 @@ impl Request {
             ])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .process_group(0);
+            .stderr(Stdio::null());
         // The CLI uses an absolute path. Bare mode ignores project/user settings and the keyring.
         // SAFETY: this callback uses only syscalls and reads no process-global state after fork.
+        #[cfg(unix)]
         unsafe {
             cmd.pre_exec(read_only);
         }
-        let mut child = cmd.spawn().map_err(|_| Failure::Process)?;
-        let group = nix::unistd::Pid::from_raw(child.id() as i32);
+        let (mut child, group) = nix::port::process::spawn_group(&mut cmd).map_err(|_| Failure::Process)?;
         let mut stdin = child.stdin.take().expect("piped stdin");
         let stdout = child.stdout.take().expect("piped stdout");
         let writer = std::thread::spawn(move || stdin.write_all(&input));
@@ -161,7 +163,7 @@ impl Request {
             std::thread::sleep(Duration::from_millis(25));
         };
         if response.is_err() {
-            let _ = nix::sys::signal::killpg(group, nix::sys::signal::Signal::SIGKILL);
+            group.kill();
             let _ = child.wait();
         }
         let _ = reader.join();
@@ -197,6 +199,7 @@ fn tool_free(help: &CliHelp) -> bool {
         .all(|flag| help.has(flag))
 }
 
+#[cfg(unix)]
 fn read_only() -> io::Result<()> {
     // Landlock ABI 3 covers write opens, removals, creation, cross-directory rename and truncate.
     // The ruleset handles only mutation rights and grants none. stdio pipes and network are left available.

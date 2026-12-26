@@ -55,6 +55,18 @@ impl Environment {
         })
     }
 
+    /// The administrator's folders: `/etc/…`, or what each agent documents for Windows.
+    pub(super) fn claude_system(&self) -> PathBuf {
+        self.administrator("ProgramFiles", "ClaudeCode").unwrap_or_else(|| self.system.join("claude-code"))
+    }
+    pub(super) fn codex_system(&self) -> PathBuf {
+        self.administrator("ProgramData", r"OpenAI\Codex").unwrap_or_else(|| self.system.join("codex"))
+    }
+    fn administrator(&self, variable: &str, folder: &str) -> Option<PathBuf> {
+        let base = std::env::var_os(variable).map(PathBuf::from)?;
+        (cfg!(windows) && self.system == Path::new("/etc") && base.is_absolute()).then(|| base.join(folder))
+    }
+
     pub(super) fn claude_dir(&self) -> PathBuf {
         self.claude_config_dir
             .clone()

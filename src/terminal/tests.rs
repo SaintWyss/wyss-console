@@ -67,7 +67,7 @@ fn creates_real_pty_with_unique_identity_and_valid_cwd() {
     assert!(terminal.observed_pid.is_some());
     assert_eq!(
         terminal.cwd,
-        std::fs::canonicalize(env!("CARGO_MANIFEST_DIR"))
+        nix::port::fs::canonicalize(env!("CARGO_MANIFEST_DIR"))
             .unwrap()
             .to_string_lossy()
     );

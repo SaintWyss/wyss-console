@@ -58,7 +58,7 @@ fn saved() -> Result<Value, Value> {
 }
 
 fn system() -> launches::System {
-    launches::System::read(std::path::Path::new("/etc/os-release"))
+    launches::System::here()
 }
 
 fn launch(id: &str) -> Result<Value, Value> {

@@ -1,6 +1,6 @@
 //! The Console's own small files for native sessions: private directory, atomic writes,
 //! bounded reads that do not follow a link.
-use nix::port::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use nix::port::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::{
     fs,
     io::{self, Read, Write},
@@ -25,12 +25,12 @@ pub fn private_dir(path: &Path) -> io::Result<()> {
         .recursive(true)
         .mode(0o700)
         .create(path)?;
-    let meta = fs::symlink_metadata(path)?;
+    let meta = nix::port::fs::lmeta(path)?;
     if !meta.is_dir() {
         return Err(io::Error::other("not a directory"));
     }
-    if meta.permissions().mode() & 0o077 != 0 {
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+    if meta.mode() & 0o077 != 0 {
+        nix::port::fs::set_mode(path, 0o700)?;
     }
     Ok(())
 }
@@ -43,7 +43,17 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 pub(super) fn write_atomic_staged(path: &Path, bytes: &[u8]) -> Result<(), AtomicWriteError> {
-    write_atomic_staged_with(path, bytes, |dir| fs::File::open(dir)?.sync_all())
+    write_atomic_staged_with(path, bytes, sync_dir)
+}
+
+#[cfg(unix)]
+fn sync_dir(dir: &Path) -> io::Result<()> {
+    fs::File::open(dir)?.sync_all()
+}
+/// NTFS journals the rename itself.
+#[cfg(windows)]
+fn sync_dir(_: &Path) -> io::Result<()> {
+    Ok(())
 }
 
 fn write_atomic_staged_with(
@@ -80,13 +90,12 @@ fn write_atomic_staged_with(
 /// The file's bytes, or `None` when it is absent, a link, not a regular file, owned by
 /// someone else, or longer than `most`.
 pub fn read_bounded(path: &Path, most: u64) -> Option<Vec<u8>> {
-    use nix::port::fs::MetadataExt;
     let file = fs::OpenOptions::new()
         .read(true)
         .custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_CLOEXEC | nix::libc::O_NONBLOCK)
         .open(path)
         .ok()?;
-    let meta = file.metadata().ok()?;
+    let meta = nix::port::fs::fmeta(&file).ok()?;
     if !meta.is_file() || meta.uid() != nix::unistd::geteuid().as_raw() || meta.len() > most {
         return None;
     }

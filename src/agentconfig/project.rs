@@ -44,7 +44,7 @@ pub fn validate(env: &Environment, project: &Path) -> Result<PathBuf, ProjectRef
     if !project.is_absolute() || plain.is_empty() {
         return Err(ProjectRefusal::NotAbsolute);
     }
-    let mut rebuilt = PathBuf::from("/");
+    let (mut rebuilt, _) = nix::port::fs::split_root(project).ok_or(ProjectRefusal::NotAbsolute)?;
     rebuilt.extend(plain);
     if !rebuilt.starts_with(&env.home) || rebuilt == env.home {
         return Err(ProjectRefusal::OutsideHome);
@@ -94,7 +94,7 @@ pub fn validate(env: &Environment, project: &Path) -> Result<PathBuf, ProjectRef
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nix::port::{fs::PermissionsExt, fs::symlink};
+    use nix::port::fs::symlink;
     use std::{
         fs,
     };
@@ -103,15 +103,15 @@ mod tests {
     fn home() -> PathBuf {
         let home = std::env::temp_dir().join(format!("project-{}", uuid::Uuid::new_v4().simple()));
         fs::create_dir_all(home.join("work")).unwrap();
-        fs::set_permissions(&home, fs::Permissions::from_mode(0o755)).unwrap();
-        fs::set_permissions(home.join("work"), fs::Permissions::from_mode(0o755)).unwrap();
+        nix::port::fs::set_mode(&home, 0o755).unwrap();
+        nix::port::fs::set_mode(home.join("work"), 0o755).unwrap();
         home
     }
 
     fn folder(home: &Path, name: &str, mode: u32) -> PathBuf {
         let folder = home.join("work").join(name);
         fs::create_dir_all(&folder).unwrap();
-        fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
+        nix::port::fs::set_mode(&folder, mode).unwrap();
         folder
     }
 
@@ -146,7 +146,7 @@ mod tests {
             Err(ProjectRefusal::NotOurs)
         );
         // The same refusal for a project whose parent is open to everyone.
-        fs::set_permissions(home.join("work"), fs::Permissions::from_mode(0o777)).unwrap();
+        nix::port::fs::set_mode(home.join("work"), 0o777).unwrap();
         let inside = folder(&home, "inside", 0o755);
         assert_eq!(
             validate(&env_at(&home), &inside),

@@ -1,6 +1,6 @@
 use nix::unistd::geteuid;
 use nix::port::fs::{DirBuilderExt, MetadataExt};
-use std::{fs::{self, DirBuilder}, path::{Path, PathBuf}};
+use std::{fs::DirBuilder, path::{Path, PathBuf}};
 use super::store::StoreError;
 
 /// No symlink component and no ancestor writable by another UID, except root-owned
@@ -14,7 +14,7 @@ pub(crate) fn ancestors(path: &Path) -> Result<(), StoreError> {
         return Err(StoreError::Unsafe);
     }
     for p in path.ancestors() {
-        let m = fs::symlink_metadata(p).map_err(|_| StoreError::Unsafe)?;
+        let m = nix::port::fs::lmeta(p).map_err(|_| StoreError::Unsafe)?;
         if !m.is_dir()
             || m.file_type().is_symlink()
             || (m.uid() != 0 && m.uid() != geteuid().as_raw())
@@ -29,7 +29,7 @@ pub(crate) fn ancestors(path: &Path) -> Result<(), StoreError> {
 }
 pub(crate) fn owned_dir(path: &Path, private: bool) -> Result<(), StoreError> {
     ancestors(path)?;
-    let m = fs::symlink_metadata(path).map_err(|_| StoreError::Unsafe)?;
+    let m = nix::port::fs::lmeta(path).map_err(|_| StoreError::Unsafe)?;
     if m.uid() != geteuid().as_raw() || (private && m.mode() & 0o777 != 0o700) {
         return Err(StoreError::Unsafe);
     }

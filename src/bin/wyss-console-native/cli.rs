@@ -60,6 +60,31 @@ pub fn parse<S: AsRef<str>>(args: &[S]) -> Result<Request, String> {
 /// What is typed into the new shell so the program replaces it (`exec`), so the tab closes when the
 /// program ends. Each argument is single-quoted, which POSIX shells and fish read the same way.
 pub fn typed(command: &[String]) -> Vec<u8> {
+    #[cfg(windows)]
+    return typed_powershell(command);
+    #[cfg(unix)]
+    typed_posix(command)
+}
+
+/// PowerShell has no `exec`: it leaves when the program does. `&` runs a quoted name, and inside
+/// single quotes only the quote itself is written twice.
+#[cfg(any(windows, test))]
+fn typed_powershell(command: &[String]) -> Vec<u8> {
+    let line = if command.len() == 1 && command[0].contains(char::is_whitespace) && !std::path::Path::new(&command[0]).is_file() {
+        command[0].clone()
+    } else {
+        // PowerShell takes the typographic quotes as quotes too.
+        let quote = |a: &String| {
+            let inside: String = a.chars().flat_map(|c| std::iter::repeat_n(c, if matches!(c, '\'' | '‘' | '’' | '‚' | '‛') { 2 } else { 1 })).collect();
+            format!("'{inside}'")
+        };
+        format!("& {}", command.iter().map(quote).collect::<Vec<_>>().join(" "))
+    };
+    format!("{line}; exit\r").into_bytes()
+}
+
+#[cfg(unix)]
+fn typed_posix(command: &[String]) -> Vec<u8> {
     let line = if command.len() == 1 && command[0].contains(char::is_whitespace) {
         command[0].clone()
     } else {
@@ -68,6 +93,7 @@ pub fn typed(command: &[String]) -> Vec<u8> {
     format!("exec {line}\r").into_bytes()
 }
 
+#[cfg(unix)]
 fn quote(a: &str) -> String {
     if !a.is_empty() && a.chars().all(|c| c.is_ascii_alphanumeric() || "-_./=:,+@%".contains(c)) {
         return a.to_owned();
@@ -90,6 +116,7 @@ mod tests {
     use super::*;
 
     /// The quoted word reaches the program unchanged in the shells it is typed into.
+    #[cfg(unix)]
     #[test]
     fn a_quoted_argument_reads_the_same_in_sh_and_fish() {
         for arg in [r"a\\b", r"\\server\share", r"end\", "it's", r"\'", "$HOME `id`", "two  words"] {
@@ -104,6 +131,14 @@ mod tests {
                 assert_eq!(String::from_utf8_lossy(&out.stdout), arg, "{shell}: {line}");
             }
         }
+    }
+
+    #[test]
+    fn a_program_typed_into_powershell_keeps_its_words() {
+        let typed = |words: &[&str]| String::from_utf8(typed_powershell(&words.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>())).unwrap();
+        assert_eq!(typed(&[r"C:\Program Files\x.exe", "it's $HOME"]), "& 'C:\\Program Files\\x.exe' 'it''s $HOME'; exit\r");
+        assert_eq!(typed(&["a’; calc"]), "a’; calc; exit\r", "one word with spaces is a line of the shell");
+        assert_eq!(typed(&["x", "a’; calc"]), "& 'x' 'a’’; calc'; exit\r");
     }
 
     #[test]

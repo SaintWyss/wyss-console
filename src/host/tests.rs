@@ -26,7 +26,7 @@ struct Host {
 impl Host {
     fn start(idle: Duration) -> Self {
         let dirs = World::directories();
-        let socket = fs::canonicalize(std::env::temp_dir())
+        let socket = nix::port::fs::canonicalize(std::env::temp_dir())
             .unwrap()
             .join(format!("wyss-host-{}", uuid::Uuid::new_v4().simple()))
             .join("host.sock");
@@ -473,7 +473,7 @@ fn threads_named(prefix: &str) -> Vec<String> {
 fn a_host_with_an_idle_terminal_waits_instead_of_polling() {
     let _one_at_a_time = CAP_TESTS.lock().unwrap_or_else(|e| e.into_inner());
     let dirs = World::directories();
-    let socket = fs::canonicalize(std::env::temp_dir())
+    let socket = nix::port::fs::canonicalize(std::env::temp_dir())
         .unwrap()
         .join(format!("wyss-host-{}", uuid::Uuid::new_v4().simple()))
         .join("host.sock");

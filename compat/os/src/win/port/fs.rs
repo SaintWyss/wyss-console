@@ -86,7 +86,7 @@ pub fn meta(path: &Path) -> io::Result<Meta> {
 }
 
 /// A mode with nothing for group and others closes the file to them; a wider one changes nothing.
-pub fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
+pub fn set_mode(path: impl AsRef<Path>, mode: u32) -> io::Result<()> {
     const WRITE_DAC: u32 = 0x0004_0000;
     let file = Win::custom_flags(OpenOptions::new().access_mode(nt::READ_FACTS | WRITE_DAC), BACKUP | OPEN_LINK).open(path)?;
     Ok(facts::restrict(nt::handle(file.as_raw_fd()), mode)?)
@@ -96,7 +96,7 @@ pub fn set_file_mode(file: &File, mode: u32) -> io::Result<()> {
 }
 
 /// The real path, in the short form people and programs use.
-pub fn canonicalize(path: &Path) -> io::Result<PathBuf> {
+pub fn canonicalize(path: impl AsRef<Path>) -> io::Result<PathBuf> {
     std::fs::canonicalize(path).map(nt::plain)
 }
 
@@ -110,6 +110,14 @@ pub fn fd_path(fd: &impl AsRawFd) -> PathBuf {
     nt::path_of(nt::handle(fd.as_raw_fd())).unwrap_or_else(|_| PathBuf::from(r"\\?\C:\?"))
 }
 
+/// The root an absolute path hangs from (`C:\`), and the path below it.
+pub fn split_root(path: &Path) -> Option<(PathBuf, &Path)> {
+    let mut parts = path.components();
+    let mut root = PathBuf::new();
+    root.push(parts.next().filter(|p| matches!(p, std::path::Component::Prefix(_)))?);
+    root.push(parts.next().filter(|p| matches!(p, std::path::Component::RootDir))?);
+    Some((root, parts.as_path()))
+}
 /// A regular file with an extension Windows starts as a program.
 pub fn executable(path: &Path) -> bool {
     meta(path).is_ok_and(|m| m.is_file() && m.mode() & 0o100 != 0)

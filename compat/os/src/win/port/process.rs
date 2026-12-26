@@ -7,9 +7,9 @@ use std::{
     ffi::c_void,
     fs::File,
     io,
-    os::windows::process::CommandExt,
-    path::Path,
-    process::Command,
+    os::windows::{io::AsRawHandle, process::CommandExt},
+    path::{Path, PathBuf},
+    process::{Child, Command},
     ptr::{null, null_mut},
 };
 use windows_sys::Win32::{
@@ -22,7 +22,7 @@ use windows_sys::Win32::{
         Console::SetConsoleCtrlHandler,
         Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS},
         JobObjects::{
-            CreateJobObjectW, IsProcessInJob, JOB_OBJECT_LIMIT_ACTIVE_PROCESS, JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob, TerminateJobObject, JOB_OBJECT_LIMIT_ACTIVE_PROCESS, JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
             JOB_OBJECT_LIMIT_PROCESS_MEMORY, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, QueryInformationJobObject,
             SetInformationJobObject,
         },
@@ -53,6 +53,90 @@ pub fn spawn_detached(command: &mut Command) -> io::Result<std::process::Child> 
         .or_else(|_| command.creation_flags(DETACHED_PROCESS).spawn())
 }
 
+/// Everything one command started, to be ended together, or when this value goes.
+pub struct Group(Owned);
+// SAFETY: a job handle may be used from any thread.
+unsafe impl Sync for Group {}
+impl Group {
+    pub fn kill(&self) {
+        // SAFETY: the handle is open.
+        unsafe { TerminateJobObject(self.0.0, 1) };
+    }
+}
+pub fn spawn_group(command: &mut Command) -> io::Result<(Child, Group)> {
+    // SAFETY: an unnamed job, then a local structure of the size passed.
+    let job = unsafe {
+        let job = CreateJobObjectW(null(), null());
+        if job.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        let job = Owned(job);
+        let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if SetInformationJobObject(job.0, JobObjectExtendedLimitInformation, (&raw const limits).cast(), size_of_val(&limits) as u32) == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        job
+    };
+    let mut child = quiet(command).spawn()?;
+    // ponytail: what it starts before this line escapes the group; CREATE_SUSPENDED if it matters.
+    // SAFETY: both handles are open.
+    if unsafe { AssignProcessToJobObject(job.0, child.as_raw_handle().cast()) } == 0 {
+        let error = io::Error::last_os_error();
+        // One that has already ended needs no group.
+        if child.try_wait()?.is_none() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(error);
+        }
+    }
+    Ok((child, Group(job)))
+}
+
+/// A `.cmd` that only starts another program, as npm writes them, replaced by that program: a
+/// batch file reads its arguments again as commands, so a brief or a role must never go through
+/// one. A batch file of any other shape is refused.
+pub fn unshim(program: &Path, mut args: Vec<String>) -> io::Result<(PathBuf, Vec<String>)> {
+    let batch = program.extension().is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"));
+    if !batch {
+        return Ok((program.to_owned(), args));
+    }
+    let refuse = || io::Error::new(io::ErrorKind::Unsupported, "this command is a batch file Wyss cannot start safely");
+    let folder = program.parent().ok_or_else(refuse)?;
+    let text = std::fs::read_to_string(program)?;
+    let target = shim_target(&text).ok_or_else(refuse)?;
+    let target = folder.join(target);
+    if !target.is_file() {
+        return Err(io::ErrorKind::NotFound.into());
+    }
+    if target.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) {
+        return Ok((target, args));
+    }
+    let beside = folder.join("node.exe");
+    let node = if beside.is_file() {
+        beside
+    } else {
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+            .filter(|dir| dir.is_absolute())
+            .map(|dir| dir.join("node.exe"))
+            .find(|exe| exe.is_file())
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "node.exe"))?
+    };
+    args.insert(0, target.to_string_lossy().into_owned());
+    Ok((node, args))
+}
+
+/// The file of `"%dp0%\…" %*` (or `%~dp0`), when it is a program or a script for Node.
+fn shim_target(text: &str) -> Option<PathBuf> {
+    let line = text.lines().rfind(|line| line.trim_end().ends_with("%*"))?;
+    let quoted = line.split('"').skip(1).step_by(2);
+    let inside = quoted.filter_map(|word| ["%dp0%", "%~dp0"].iter().find_map(|here| word.strip_prefix(here))).last()?;
+    let inside = Path::new(inside.trim_start_matches(['\\', '/']));
+    let plain = inside.components().all(|c| matches!(c, std::path::Component::Normal(_) | std::path::Component::ParentDir));
+    let known = inside.extension()?.to_str().is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "js" | "mjs" | "cjs" | "exe"));
+    (plain && known && !inside.to_str()?.contains('%')).then(|| inside.to_owned())
+}
+
 /// Turns Ctrl+C back on when whoever started this process had it off: the setting is inherited by
 /// every program in every terminal.
 pub fn hear_ctrl_c() {
@@ -81,7 +165,7 @@ pub struct Boxed {
     pid: u32,
 }
 /// What is left of a [`Boxed`] once its pipes are taken.
-pub struct BoxedHandle(Owned, Owned, u32);
+pub struct BoxedHandle(Owned, #[expect(dead_code, reason = "held: closing it ends the job")] Owned, u32);
 impl Boxed {
     pub fn split(self) -> (File, File, BoxedHandle) {
         (self.input, self.output, BoxedHandle(self.process, self._job, self.pid))
@@ -298,19 +382,23 @@ pub fn running() -> HashMap<u32, Running> {
     out
 }
 
-/// `root` and everything it started that is still running; `None` when `root` is gone. A process
-/// number is reused, so a child older than its supposed parent is not one of its own.
+/// `root` and everything it started that is still running; `None` when `root` is gone.
 pub fn tree(root: u32) -> Option<Vec<u32>> {
-    let all = running();
-    all.contains_key(&root).then(|| {
+    tree_in(&running().into_iter().map(|(pid, p)| (pid, p.parent)).collect(), root)
+}
+
+/// The same over a list already taken, each process with its parent. A process number is reused,
+/// so a child older than its supposed parent is not one of its own.
+pub fn tree_in(parents: &HashMap<u32, u32>, root: u32) -> Option<Vec<u32>> {
+    parents.contains_key(&root).then(|| {
         let mut out = vec![root];
         let mut i = 0;
         while i < out.len() {
             let parent = out[i];
             let born = times(parent).map_or(0, |t| t.0);
-            let children: Vec<u32> = all
+            let children: Vec<u32> = parents
                 .iter()
-                .filter(|(pid, p)| p.parent == parent && !out.contains(pid) && times(**pid).is_some_and(|t| t.0 >= born))
+                .filter(|(pid, p)| **p == parent && !out.contains(pid) && times(**pid).is_some_and(|t| t.0 >= born))
                 .map(|(pid, _)| *pid)
                 .collect();
             out.extend(children);
@@ -368,6 +456,56 @@ pub fn memory(pid: u32) -> Option<u64> {
     })
 }
 
+/// The current folder of a process of this account. Windows has no call for it: it is read where
+/// the loader keeps it (`PEB.ProcessParameters.CurrentDirectory`), at the offsets of 64 bits. A
+/// 32-bit or finished process, or one of another account, has no answer.
+#[cfg(target_pointer_width = "64")]
+pub fn cwd(pid: u32) -> Option<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::Threading::{PROCESS_QUERY_INFORMATION, PROCESS_VM_READ};
+    #[link(name = "ntdll")]
+    unsafe extern "system" {
+        fn NtQueryInformationProcess(process: HANDLE, class: i32, out: *mut [usize; 6], size: u32, got: *mut u32) -> i32;
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn ReadProcessMemory(process: HANDLE, at: usize, out: *mut std::ffi::c_void, size: usize, got: *mut usize) -> i32;
+    }
+    const PEB_PARAMETERS: usize = 0x20;
+    const CURRENT_DIRECTORY: usize = 0x38;
+    // SAFETY: the handle is owned right away; every read is into a local buffer of the size passed.
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, 0, pid);
+        if process.is_null() {
+            return None;
+        }
+        let process = Owned(process);
+        let read = |at: usize, out: &mut [u8]| {
+            let mut got = 0;
+            ReadProcessMemory(process.0, at, out.as_mut_ptr().cast(), out.len(), &mut got) != 0 && got == out.len()
+        };
+        let word = |at: usize| {
+            let mut bytes = [0u8; 8];
+            read(at, &mut bytes).then(|| usize::from_le_bytes(bytes))
+        };
+        let (mut basic, mut got) = ([0usize; 6], 0);
+        if NtQueryInformationProcess(process.0, 0, &mut basic, size_of_val(&basic) as u32, &mut got) < 0 {
+            return None;
+        }
+        let parameters = word(basic[1].checked_add(PEB_PARAMETERS)?)?;
+        let length = word(parameters.checked_add(CURRENT_DIRECTORY)?)? & 0xffff;
+        let text = word(parameters.checked_add(CURRENT_DIRECTORY + 8)?)?;
+        let mut bytes = vec![0u8; length];
+        if length == 0 || length % 2 != 0 || !read(text, &mut bytes) {
+            return None;
+        }
+        let wide: Vec<u16> = bytes.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
+        let folder = PathBuf::from(std::ffi::OsString::from_wide(&wide));
+        // It is kept with a final `\\`; only a drive's own root needs it.
+        Some(folder.components().collect())
+    }
+}
+
 /// Ends one process.
 pub fn end(pid: u32) -> bool {
     use windows_sys::Win32::System::Threading::PROCESS_TERMINATE;
@@ -379,5 +517,36 @@ pub fn end(pid: u32) -> bool {
         }
         let process = Owned(process);
         TerminateProcess(process.0, 1) != 0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_shim_names_its_script_and_nothing_else_does() {
+        let npm = "@ECHO off\r\nIF EXIST \"%dp0%\\node.exe\" (\r\n)\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & \"%_prog%\"  \"%dp0%\\node_modules\\@openai\\codex\\bin\\codex.js\" %*\r\n";
+        assert_eq!(shim_target(npm).unwrap(), Path::new(r"node_modules\@openai\codex\bin\codex.js"));
+        let exe = "@ECHO off\r\n\"%~dp0\\pkg\\tool.exe\"   %*\r\n";
+        assert_eq!(shim_target(exe).unwrap(), Path::new(r"pkg\tool.exe"));
+        for other in ["echo %*", "\"%dp0%\\run.cmd\" %*", "\"C:\\x\\a.js\" %*", "\"%dp0%\\%X%.js\" %*", ""] {
+            assert_eq!(shim_target(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn a_group_ends_with_everything_it_started() {
+        let mut command = Command::new("cmd.exe");
+        command.args(["/c", "ping -n 30 127.0.0.1 >NUL"]);
+        let (mut child, group) = spawn_group(&mut command).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let all = tree(child.id()).unwrap();
+        assert!(all.len() > 1, "cmd and ping");
+        group.kill();
+        child.wait().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let left = running();
+        assert!(all.iter().all(|pid| !left.contains_key(pid)));
     }
 }

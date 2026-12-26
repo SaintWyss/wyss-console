@@ -11,7 +11,7 @@ impl Fixture {
             .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".."));
         let root = base.join(format!("panel-fixture-{}", uuid::Uuid::new_v4()));
         fs::create_dir(&root).unwrap();
-        Self(root.canonicalize().unwrap())
+        Self(nix::port::fs::canonicalize(&root).unwrap())
     }
 }
 
@@ -370,7 +370,7 @@ fn git_reader_never_runs_fsmonitor_or_filters_and_counts_changes() {
         format!("#!/bin/sh\nprintf ran > '{}'\ncat\n", marker.display()),
     )
     .unwrap();
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
+    nix::port::fs::set_mode(&script, 0o700).unwrap();
     fixture_git(
         root,
         &["config", "core.fsmonitor", script.to_str().unwrap()],

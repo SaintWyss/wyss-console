@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 pub(super) fn roots(env: &Environment) -> Result<ApprovedRoots, InvalidRoot> {
-    let mut roots = vec![env.claude_dir(), env.system.join("claude-code")];
+    let mut roots = vec![env.claude_dir(), env.claude_system()];
     if env.claude_config_dir.is_none() {
         roots.push(state_file(env));
     }
@@ -46,7 +46,7 @@ pub(super) fn read(reader: &ConfigReader, env: &Environment, sink: &mut Sink) {
     let mut places = vec![
         (
             SourceKey::ClaudeManagedSettings,
-            env.system.join("claude-code").join("managed-settings.json"),
+            env.claude_system().join("managed-settings.json"),
         ),
         (SourceKey::ClaudeUserSettings, dir.join("settings.json")),
     ];

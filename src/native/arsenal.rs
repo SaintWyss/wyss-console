@@ -120,6 +120,8 @@ pub fn relpath_ok(path: &str) -> bool {
     !path.is_empty()
         && path.len() <= MAX_FILE_PATH
         && !path.starts_with('/')
+        // On Windows these name a drive, another folder or a stream of another file.
+        && !(cfg!(windows) && path.contains(['\\', ':']))
         && !path.chars().any(char::is_control)
         && path
             .split('/')
@@ -188,11 +190,11 @@ const MAX_FILE_PATH: usize = 4096;
 /// own system skills.
 fn skill_file_ok(path: &str) -> bool {
     path.len() <= MAX_FILE_PATH
-        && path.starts_with('/')
-        && path.ends_with("/SKILL.md")
+        && std::path::Path::new(path).is_absolute()
+        && std::path::Path::new(path).file_name().is_some_and(|name| name == "SKILL.md")
         && !path.chars().any(char::is_control)
         && !path
-            .split('/')
+            .split(std::path::is_separator)
             .any(|part| part == ".." || part == "." || part == ".system")
 }
 

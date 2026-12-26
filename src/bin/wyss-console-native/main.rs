@@ -1,4 +1,5 @@
 //! Interfaz GTK4 para Wyss Console.
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod activity;
 mod arsenal;
@@ -23,6 +24,10 @@ mod prefs;
 mod procinfo;
 mod project_instructions;
 mod project_panel;
+#[cfg(unix)]
+mod pty;
+#[cfg(windows)]
+#[path = "pty_windows.rs"]
 mod pty;
 mod search;
 mod selection;
@@ -41,6 +46,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 fn main() -> glib::ExitCode {
+    nix::port::init();
     let mut args = std::env::args();
     args.next();
     if args.next().as_deref() == Some("panel") {
@@ -84,9 +90,9 @@ fn main() -> glib::ExitCode {
         };
         let cwd = line.cwd().map(|p| p.to_string_lossy().into_owned());
         if let (Some(dir), Some(base)) = (&request.workdir, &cwd)
-            && !dir.starts_with('/')
+            && !std::path::Path::new(dir).is_absolute()
         {
-            request.workdir = Some(format!("{base}/{dir}"));
+            request.workdir = Some(format!("{base}{}{dir}", std::path::MAIN_SEPARATOR));
         }
         if console::handle(&request, cwd.clone()) {
             return 0.into();
@@ -96,7 +102,7 @@ fn main() -> glib::ExitCode {
             match host::connect_or_start() {
                 Ok(h) => *host.borrow_mut() = Some(h),
                 Err(error) => {
-                    eprintln!("wyss-console: {error}");
+                    nix::port::alert("wyss-console", &error.to_string());
                     return 1.into();
                 }
             }

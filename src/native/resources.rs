@@ -27,6 +27,7 @@ struct Row {
     rss_pages: u64,
 }
 
+#[cfg(any(unix, test))]
 /// `pid (comm) S ppid ...`: the name may hold spaces and parentheses, so fields are counted
 /// from the last `)`.
 fn row(stat: &str) -> Option<(i32, Row)> {
@@ -52,6 +53,29 @@ pub struct Snapshot {
     page: u64,
 }
 
+#[cfg(windows)]
+impl Snapshot {
+    /// Everything that runs. Times and memory are asked for one tree at a time, in `tree`.
+    pub fn take() -> Option<Self> {
+        let rows = nix::port::process::running()
+            .into_iter()
+            .map(|(pid, p)| (pid as i32, Row { parent: p.parent as i32, ticks: 0, rss_pages: 0 }))
+            .collect();
+        Some(Self { rows, page: 1 })
+    }
+    pub fn tree(&self, root: i32) -> Option<Sample> {
+        use nix::port::process::{memory, times, tree_in};
+        let parents = self.rows.iter().map(|(pid, row)| (*pid as u32, row.parent as u32)).collect();
+        let tree = tree_in(&parents, root as u32)?;
+        Some(Sample {
+            ticks: tree.iter().filter_map(|pid| times(*pid)).map(|t| t.1).sum(),
+            rss_bytes: tree.iter().filter_map(|pid| memory(*pid)).sum::<u64>() * self.page,
+            processes: u32::try_from(tree.len()).unwrap_or(u32::MAX),
+        })
+    }
+}
+
+#[cfg(unix)]
 impl Snapshot {
     pub fn take() -> Option<Self> {
         let mut rows: HashMap<i32, Row> = HashMap::new();
@@ -107,6 +131,10 @@ pub fn tree(root: i32) -> Option<Sample> {
 
 /// Percent of one core between two samples `seconds` apart.
 pub fn cpu_percent(before: &Sample, now: &Sample, seconds: f32) -> Option<f32> {
+    // Windows counts in 100 ns units.
+    #[cfg(windows)]
+    let hz = 10_000_000_f32;
+    #[cfg(unix)]
     let hz = nix::unistd::sysconf(nix::unistd::SysconfVar::CLK_TCK)
         .ok()
         .flatten()? as f32;

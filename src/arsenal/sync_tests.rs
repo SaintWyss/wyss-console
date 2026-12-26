@@ -2426,18 +2426,17 @@ fn review_a_poisoned_blob_is_quarantined_and_the_good_one_is_applied_later() {
 
 #[test]
 fn review_a_shared_folder_others_can_write_to_is_refused() {
-    use nix::port::fs::PermissionsExt;
     let dir = shared();
     let mut acer = machine(&dir, "fixture-node-a");
     acer.sync();
     let devices = acer.paths.devices();
-    fs::set_permissions(&devices, fs::Permissions::from_mode(0o777)).unwrap();
+    nix::port::fs::set_mode(&devices, 0o777).unwrap();
     let error = reconcile(&mut acer.store, &acer.paths, acer.host).unwrap_err();
     assert!(
         error.contains("devices can be written by other users"),
         "{error}"
     );
-    fs::set_permissions(&devices, fs::Permissions::from_mode(0o700)).unwrap();
+    nix::port::fs::set_mode(&devices, 0o700).unwrap();
     acer.sync();
 }
 

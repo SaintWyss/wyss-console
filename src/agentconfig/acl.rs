@@ -38,6 +38,12 @@ enum Attribute {
     Unknown,
 }
 
+/// The real access list is already in the mode bits (`wyss-os`, `facts`).
+#[cfg(windows)]
+fn attribute(_: &impl AsRawFd, _: &[u8]) -> Attribute {
+    Attribute::Absent
+}
+#[cfg(unix)]
 fn attribute(fd: &impl AsRawFd, name: &[u8]) -> Attribute {
     for _ in 0..2 {
         // SAFETY: `name` is NUL-terminated and the descriptor is open for the whole call.
@@ -121,6 +127,7 @@ pub(crate) fn parse(bytes: &[u8]) -> Option<Vec<Entry>> {
 
 /// Whether the account databases are the local files only: a name service that reaches a
 /// network directory could list members the files do not show.
+#[cfg(unix)]
 fn accounts_are_local() -> bool {
     let Ok(conf) = fs::read_to_string("/etc/nsswitch.conf") else {
         return false;
@@ -142,6 +149,11 @@ fn accounts_are_local() -> bool {
 /// supplementary group and none has it as its primary one. Read from the local account files
 /// and, for the members the system itself reports, from the name service; when the name
 /// service can reach anything but local files it cannot be proved, and the answer is no.
+#[cfg(windows)]
+pub(crate) fn group_is_private(_: u32, _: u32) -> bool {
+    false
+}
+#[cfg(unix)]
 pub(crate) fn group_is_private(gid: u32, me: u32) -> bool {
     if !accounts_are_local() {
         return false;

@@ -9,7 +9,7 @@ use super::place::{link_target, names};
 use super::reader::{ConfigReader, EntryKind, parse_json, settle};
 use super::roots::{ApprovedRoots, InvalidRoot};
 use nix::{sys::stat::Mode, unistd::mkfifo};
-use nix::port::fs::{DirBuilderExt, PermissionsExt, symlink};
+use nix::port::fs::{DirBuilderExt, symlink};
 use std::{
     ffi::OsStr,
     fs,
@@ -22,7 +22,7 @@ struct Root(PathBuf);
 
 impl Root {
     fn new() -> Self {
-        let base = fs::canonicalize(std::env::temp_dir()).unwrap();
+        let base = nix::port::fs::canonicalize(std::env::temp_dir()).unwrap();
         let root = base.join(format!("wyss-cfg-{}", uuid::Uuid::new_v4().simple()));
         fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
         Self(root)
@@ -33,13 +33,13 @@ impl Root {
     fn dir(&self, relative: &str, mode: u32) -> PathBuf {
         let path = self.path(relative);
         fs::create_dir_all(&path).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+        nix::port::fs::set_mode(&path, mode).unwrap();
         path
     }
     fn file(&self, relative: &str, bytes: &[u8]) -> PathBuf {
         let path = self.path(relative);
         fs::write(&path, bytes).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        nix::port::fs::set_mode(&path, 0o600).unwrap();
         path
     }
 }
@@ -48,14 +48,14 @@ impl Drop for Root {
     fn drop(&mut self) {
         // A test may leave a directory it made unreadable; give it back first.
         for entry in walk(&self.0) {
-            let _ = fs::set_permissions(&entry, fs::Permissions::from_mode(0o700));
+            let _ = nix::port::fs::set_mode(&entry, 0o700);
         }
         let _ = fs::remove_dir_all(&self.0);
     }
 }
 
 fn walk(dir: &Path) -> Vec<PathBuf> {
-    let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+    let _ = nix::port::fs::set_mode(dir, 0o700);
     let mut found = vec![dir.to_owned()];
     if let Ok(entries) = fs::read_dir(dir) {
         for entry in entries.flatten() {
@@ -260,24 +260,24 @@ fn missing_and_empty_sources_are_not_errors_of_the_provider() {
 fn unreadable_is_distinct_from_missing_and_a_returning_file_is_read() {
     let root = Root::new();
     let path = root.file("settings.json", b"{}");
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+    nix::port::fs::set_mode(&path, 0o000).unwrap();
     assert_eq!(
         reader(&root).read_file(&path).unwrap_err(),
         SourceFailure::Unreadable
     );
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    nix::port::fs::set_mode(&path, 0o600).unwrap();
     assert!(reader(&root).read_file(&path).is_ok());
 
     let closed = root.dir("closed", 0o700);
     root.file("closed/config.toml", b"x = 1");
-    fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
+    nix::port::fs::set_mode(&closed, 0o000).unwrap();
     assert_eq!(
         reader(&root)
             .read_file(&closed.join("config.toml"))
             .unwrap_err(),
         SourceFailure::Unreadable
     );
-    fs::set_permissions(&closed, fs::Permissions::from_mode(0o700)).unwrap();
+    nix::port::fs::set_mode(&closed, 0o700).unwrap();
 
     fs::remove_file(&path).unwrap();
     assert_eq!(
@@ -829,7 +829,7 @@ fn group_writable_configuration_is_read_but_never_writable_and_world_writable_is
     root.dir("shared", 0o755);
     super::acl::share_with_a_group_for_test(&root.path("shared"));
     let file = root.file("shared/settings.json", b"{}");
-    fs::set_permissions(&file, fs::Permissions::from_mode(0o664)).unwrap();
+    nix::port::fs::set_mode(&file, 0o664).unwrap();
     let read = reader(&root).read_file(&file).unwrap();
     assert_eq!(
         read.trust(),
@@ -845,15 +845,15 @@ fn group_writable_configuration_is_read_but_never_writable_and_world_writable_is
         PathTrust::ReadOnly(ReadOnlyReason::GroupWritable)
     );
 
-    fs::set_permissions(&file, fs::Permissions::from_mode(0o666)).unwrap();
+    nix::port::fs::set_mode(&file, 0o666).unwrap();
     assert_eq!(
         reader(&root).read_file(&file).unwrap_err(),
         SourceFailure::UntrustedPath {
             reason: UntrustedReason::WritableByOthers
         }
     );
-    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
-    fs::set_permissions(root.path("shared"), fs::Permissions::from_mode(0o777)).unwrap();
+    nix::port::fs::set_mode(&file, 0o600).unwrap();
+    nix::port::fs::set_mode(root.path("shared"), 0o777).unwrap();
     assert_eq!(
         reader(&root).read_file(&file).unwrap_err(),
         SourceFailure::UntrustedPath {

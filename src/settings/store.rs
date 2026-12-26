@@ -138,7 +138,7 @@ impl Store {
             // A link (ELOOP), a directory, a device: not a preference file.
             Err(_) => return Attempt::Done(Loaded::Unsafe),
         };
-        let Ok(meta) = file.metadata() else {
+        let Ok(meta) = nix::port::fs::fmeta(&file) else {
             return Attempt::Done(Loaded::Unsafe);
         };
         // Replaced while it was being opened: nothing of it is believed.
@@ -154,7 +154,7 @@ impl Store {
             return Attempt::Done(Loaded::Unsafe);
         }
         // And the name still names that file, not another one put there since.
-        match fs::symlink_metadata(&path) {
+        match nix::port::fs::lmeta(&path) {
             Ok(named) if named.dev() == meta.dev() && named.ino() == meta.ino() => {}
             _ => return Attempt::Replaced,
         }
@@ -388,7 +388,7 @@ fn remove_leftovers(dir: &Path) {
             continue;
         }
         let path = entry.path();
-        if let Ok(meta) = fs::symlink_metadata(&path)
+        if let Ok(meta) = nix::port::fs::lmeta(&path)
             && meta.is_file()
             && meta.uid() == geteuid().as_raw()
             && meta

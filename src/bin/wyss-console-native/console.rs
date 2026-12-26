@@ -1286,7 +1286,7 @@ impl Ui {
         // The list scrolls when the window is too low for it; the folder line stays below.
         let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let folder = launches::folder();
-        let mut listing = folder.as_deref().map(|f| launches::read_folder(f, &launches::System::read(std::path::Path::new("/etc/os-release")))).unwrap_or_default();
+        let mut listing = folder.as_deref().map(|f| launches::read_folder(f, &launches::System::here())).unwrap_or_default();
         let home = self.home.clone().unwrap_or_default();
         launches::order(&mut listing.launches, &home);
         let shown = folder.as_deref().map(|f| launches::display(f, &home)).unwrap_or_default();
@@ -1390,7 +1390,7 @@ impl Ui {
         std::thread::spawn(move || {
             let result = (|| {
                 let folder = launches::folder().ok_or_else(|| native::Refusal(native::failure_text("internal")))?;
-                let (launch, print) = launches::get_with_fingerprint(&folder, &id, &launches::System::read(std::path::Path::new("/etc/os-release"))).map_err(native::Refusal)?;
+                let (launch, print) = launches::get_with_fingerprint(&folder, &id, &launches::System::here()).map_err(native::Refusal)?;
                 let home = native::launcher(&host)?.home.or_else(|| std::env::var("HOME").ok()).unwrap_or_default();
                 let approvals = wyss_console::launch::Approvals::from_env();
                 native::open_launch_select(&host, &launch, &print, &home, &native::run_before, approvals.as_ref(), &review_project_instructions)
@@ -1418,7 +1418,7 @@ impl Ui {
             .as_ref()
             .and_then(|c| c.first())
             .and_then(|p| p.split_whitespace().next())
-            .map(|p| p.rsplit('/').next().unwrap_or(p).to_owned())
+            .map(|p| p.rsplit(std::path::is_separator).next().unwrap_or(p).to_owned())
             .unwrap_or_default();
         let command = request.command.clone();
         std::thread::spawn(move || {

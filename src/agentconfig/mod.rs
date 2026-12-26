@@ -34,7 +34,7 @@ mod vault_tests;
 // What the rest of the desktop uses.
 pub use inventory::{Environment, Inventory, SourceKey, inventory};
 pub use model::{Bounds, ItemKind, ProviderId};
-pub use vault::{SecretToolStore, Vault};
+pub use vault::{Vault, system_store};
 
 // What the tests of this module name through it.
 #[cfg(test)]

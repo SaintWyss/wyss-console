@@ -18,7 +18,6 @@ use std::fs::{self, File};
 use std::io::{self, Read};
 use nix::port::fd::{AsRawFd, FromRawFd};
 use nix::port::ffi::OsStrExt;
-use nix::port::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -47,8 +46,8 @@ pub fn detect(cwd: &Path) -> Option<Project> {
 }
 
 fn detect_from(cwd: &Path, home: Option<&Path>) -> Option<Project> {
-    let cwd = cwd.canonicalize().ok()?;
-    let canonical_home = home.and_then(|path| path.canonicalize().ok());
+    let cwd = nix::port::fs::canonicalize(cwd).ok()?;
+    let canonical_home = home.and_then(|path| nix::port::fs::canonicalize(path).ok());
     let home = canonical_home.as_deref().or(home);
     if let Some(relative) = home.and_then(|path| cwd.strip_prefix(path).ok())
         && relative.components().next().is_some_and(|part| {
@@ -148,7 +147,7 @@ pub(crate) fn open_relative(root: &Path, path: &Path) -> io::Result<File> {
 
 fn read_dir(root: &Path, relative: &Path) -> io::Result<fs::ReadDir> {
     let dir = open_relative_fd(root, relative, true)?;
-    fs::read_dir(format!("/proc/self/fd/{}", dir.as_raw_fd()))
+    fs::read_dir(nix::port::fs::fd_path(&dir))
 }
 
 fn bounded(file: &mut impl Read, limit: usize) -> io::Result<(Vec<u8>, bool)> {
@@ -503,9 +502,7 @@ pub fn inventory_with_scan(project: &Project, remaining: usize, scan: &Scan<'_>)
         }
         if name.ends_with(".sh")
             && entry.file_type().is_ok_and(|ty| ty.is_file())
-            && entry
-                .metadata()
-                .is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
+            && (cfg!(windows) || nix::port::fs::executable(&entry.path()))
         {
             inv.runs
                 .push(("script".into(), format!("./{}", short(&name))));

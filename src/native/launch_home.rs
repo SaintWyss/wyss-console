@@ -45,6 +45,12 @@ pub const MAX_NAMES: usize = 512;
 pub const TOKEN_ATTRIBUTES: [(&str, &str); 2] =
     [("service", "wyss-console"), ("kind", "claude-oauth-token")];
 
+/// The same place in the Windows Credential Manager.
+#[cfg(windows)]
+pub fn credential_name() -> String {
+    TOKEN_ATTRIBUTES.map(|(_, value)| value).join("/")
+}
+
 /// What a preset changes in the launch environment. `None` keeps that part as the owner's own
 /// configuration has it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -116,6 +122,7 @@ pub(super) fn name_ok(name: &str) -> bool {
     (1..=200).contains(&name.len())
         && !name.starts_with('.')
         && !name.contains('/')
+        && !(cfg!(windows) && name.contains(['\\', ':']))
         && !name.chars().any(char::is_control)
 }
 
@@ -412,7 +419,7 @@ impl Owner {
 /// either name of the same folder, or when one of those two folders in `cwd` is one of
 /// `owner_dirs`. A path that cannot be resolved is compared as written.
 pub fn cwd_would_reload_owner_config(cwd: &Path, home: &Path, owner_dirs: &[&Path]) -> bool {
-    let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let real = |path: &Path| nix::port::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let cwd = real(cwd);
     if cwd == real(home) {
         return true;
@@ -698,7 +705,7 @@ fn mirror_skills(source: &Path, target: &Path, off: &[&Path]) -> io::Result<()> 
 /// then renamed into place.
 fn write_copy(skills: &Path, skill: &ReadySkill) -> Result<(), &'static str> {
     use std::io::Write;
-    use nix::port::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+    use nix::port::fs::{DirBuilderExt, OpenOptionsExt};
     if !super::arsenal::materialize_name_ok(&skill.name)
         || !skill
             .files
@@ -737,7 +744,7 @@ fn write_copy(skills: &Path, skill: &ReadySkill) -> Result<(), &'static str> {
                 .custom_flags(nix::libc::O_NOFOLLOW)
                 .open(&file_path)?;
             file.write_all(bytes)?;
-            file.set_permissions(fs::Permissions::from_mode(mode))?;
+            nix::port::fs::set_file_mode(&file, mode)?;
         }
         fs::rename(&tmp, &target)
     };
@@ -925,7 +932,7 @@ fn instruction_bytes(dir: &Path, home: Option<&Path>) -> u64 {
     let mut seen = BTreeSet::new();
     let mut total = 0;
     let mut count = |path: &Path, total: &mut u64| {
-        if let Ok(real) = fs::canonicalize(path)
+        if let Ok(real) = nix::port::fs::canonicalize(path)
             && seen.insert(real)
         {
             *total += file_bytes(path);
@@ -944,7 +951,7 @@ fn instruction_bytes(dir: &Path, home: Option<&Path>) -> u64 {
             let target = target.trim();
             let resolved = match (target.strip_prefix("~/"), home) {
                 (Some(rest), Some(home)) => home.join(rest),
-                _ if target.starts_with('/') => std::path::PathBuf::from(target),
+                _ if Path::new(target).is_absolute() => std::path::PathBuf::from(target),
                 _ => dir.join(target),
             };
             count(&resolved, &mut total);
@@ -1219,6 +1226,17 @@ pub fn options(owner: &Owner) -> Options {
 pub fn token() -> Option<zeroize::Zeroizing<String>> {
     // A fixed absolute path, so a start-up file or a planted `PATH` entry never chooses what
     // answers with the token. Tests put a fake one first on `PATH` instead.
+    #[cfg(windows)]
+    {
+        let bytes = nix::port::credentials::load(&credential_name()).ok()??;
+        plausible(zeroize::Zeroizing::new(std::str::from_utf8(&bytes).ok()?.to_owned()))
+    }
+    #[cfg(unix)]
+    token_from_keyring()
+}
+
+#[cfg(unix)]
+fn token_from_keyring() -> Option<zeroize::Zeroizing<String>> {
     #[cfg(not(test))]
     let program = "/usr/bin/secret-tool";
     #[cfg(test)]
@@ -1236,7 +1254,10 @@ pub fn token() -> Option<zeroize::Zeroizing<String>> {
     if !output.status.success() {
         return None;
     }
-    let text = zeroize::Zeroizing::new(String::from_utf8(output.stdout).ok()?);
+    plausible(zeroize::Zeroizing::new(String::from_utf8(output.stdout).ok()?))
+}
+
+fn plausible(text: zeroize::Zeroizing<String>) -> Option<zeroize::Zeroizing<String>> {
     let token = text.trim();
     (token.len() >= 20
         && token.len() <= 4096

@@ -211,7 +211,6 @@ pub fn recipe_pinned_secret(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nix::port::fs::PermissionsExt;
 
     #[test]
     fn fish_trace_does_not_print_the_oauth_token() {
@@ -227,7 +226,7 @@ mod tests {
         const TOKEN: &str = "synthetic-token-r3-do-not-display";
         super::super::store::write_atomic(&file, format!("{TOKEN}\n").as_bytes()).unwrap();
         std::fs::write(&provider, format!("#!/bin/sh\nif [ \"$1\" = --version ]; then\n  [ -z \"${{CLAUDE_CODE_OAUTH_TOKEN:-}}\" ] || exit 1\n  echo fixture-1\nelse\n  [ \"${{CLAUDE_CODE_OAUTH_TOKEN:-}}\" = '{TOKEN}' ] && echo agent-got-token\nfi\n")).unwrap();
-        std::fs::set_permissions(&provider, std::fs::Permissions::from_mode(0o700)).unwrap();
+        nix::port::fs::set_mode(&provider, 0o700).unwrap();
         let recipe = recipe_pinned_secret(fish, &[provider.to_string_lossy().into_owned()], &provider, Some("fixture-1"), None, true);
         let output = std::process::Command::new(recipe.program)
             .arg("--no-config")

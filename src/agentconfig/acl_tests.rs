@@ -8,18 +8,18 @@ use super::acl::{
 use super::declared;
 use nix::unistd::{getegid, geteuid};
 use nix::port::fd::OwnedFd;
-use nix::port::fs::{DirBuilderExt, PermissionsExt};
+use nix::port::fs::DirBuilderExt;
 use std::{
     fs,
     path::PathBuf,
 };
 
 fn dir(mode: u32) -> (PathBuf, OwnedFd) {
-    let base = fs::canonicalize(std::env::temp_dir())
+    let base = nix::port::fs::canonicalize(std::env::temp_dir())
         .unwrap()
         .join(format!("wyss-acl-{}", uuid::Uuid::new_v4().simple()));
     fs::DirBuilder::new().mode(0o700).create(&base).unwrap();
-    fs::set_permissions(&base, fs::Permissions::from_mode(mode)).unwrap();
+    nix::port::fs::set_mode(&base, mode).unwrap();
     let fd = OwnedFd::from(fs::File::open(&base).unwrap());
     (base, fd)
 }
@@ -104,14 +104,14 @@ fn a_named_group_with_others_in_it_is_a_shared_writer() {
 }
 
 fn state_with(file: Option<(&str, u32)>) -> PathBuf {
-    let base = fs::canonicalize(std::env::temp_dir())
+    let base = nix::port::fs::canonicalize(std::env::temp_dir())
         .unwrap()
         .join(format!("wyss-declared-{}", uuid::Uuid::new_v4().simple()));
     fs::create_dir_all(base.join("configuration")).unwrap();
     if let Some((text, mode)) = file {
         let path = base.join("configuration/trusted-writers");
         fs::write(&path, text).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+        nix::port::fs::set_mode(&path, mode).unwrap();
     }
     base
 }
@@ -139,10 +139,7 @@ fn the_file_of_named_accounts_is_believed_only_when_only_the_owner_can_write_it(
     assert!(declared::load(&big).is_empty());
     // A folder that others can write, or that is itself a link, is not believed either.
     let open_folder = state_with(Some((text, 0o600)));
-    fs::set_permissions(
-        open_folder.join("configuration"),
-        fs::Permissions::from_mode(0o777),
-    )
+    nix::port::fs::set_mode(open_folder.join("configuration"), 0o777)
     .unwrap();
     assert!(declared::load(&open_folder).is_empty());
     let behind_a_link = state_with(None);

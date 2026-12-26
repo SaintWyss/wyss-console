@@ -17,7 +17,7 @@ struct Home(PathBuf);
 
 impl Home {
     fn new() -> Self {
-        let base = fs::canonicalize(std::env::temp_dir()).unwrap();
+        let base = nix::port::fs::canonicalize(std::env::temp_dir()).unwrap();
         let home = base.join(format!("wyss-inv-{}", uuid::Uuid::new_v4().simple()));
         fs::DirBuilder::new().mode(0o700).create(&home).unwrap();
         Self(home)
@@ -26,7 +26,7 @@ impl Home {
         let path = self.0.join(relative);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, text).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        nix::port::fs::set_mode(&path, 0o600).unwrap();
         path
     }
     fn dir(&self, relative: &str) -> PathBuf {
@@ -53,7 +53,7 @@ impl Home {
 impl Drop for Home {
     fn drop(&mut self) {
         fn open_up(dir: &Path) {
-            let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+            let _ = nix::port::fs::set_mode(dir, 0o700);
             if let Ok(entries) = fs::read_dir(dir) {
                 for entry in entries.flatten() {
                     if entry.file_type().is_ok_and(|t| t.is_dir()) {
@@ -747,7 +747,7 @@ fn opencode_inventory_lists_plugin_metadata_without_executing_the_plugin() {
             shell_marker.display()
         ),
     );
-    fs::set_permissions(&shell_plugin, fs::Permissions::from_mode(0o700)).unwrap();
+    nix::port::fs::set_mode(&shell_plugin, 0o700).unwrap();
     let config = serde_json::json!({
         "plugin": [
             format!("file://{}", js_plugin.display()),

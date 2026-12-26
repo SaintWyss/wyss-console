@@ -433,6 +433,37 @@ pub(super) fn read_output(reader: &mut impl Read) -> Result<Zeroizing<String>, K
     }
 }
 
+/// The key ring of the system this runs on.
+pub fn system_store() -> Box<dyn KeyStore> {
+    #[cfg(windows)]
+    return Box::new(CredentialManagerStore);
+    #[cfg(unix)]
+    Box::new(SecretToolStore::new())
+}
+
+/// The Windows Credential Manager, encrypted by the system for this account.
+#[cfg(windows)]
+struct CredentialManagerStore;
+#[cfg(windows)]
+impl CredentialManagerStore {
+    fn name() -> String {
+        format!("{SERVICE}/{RESTORATION_ACCOUNT}")
+    }
+}
+#[cfg(windows)]
+impl KeyStore for CredentialManagerStore {
+    fn load(&self) -> Result<Option<Key>, KeyStoreError> {
+        let found = nix::port::credentials::load(&Self::name()).map_err(|_| KeyStoreError::Unavailable)?;
+        let Some(bytes) = found.map(Zeroizing::new) else { return Ok(None) };
+        let text = std::str::from_utf8(&bytes).map_err(|_| KeyStoreError::Malformed)?;
+        Key::from_hex(text).map(Some).ok_or(KeyStoreError::Malformed)
+    }
+    fn store(&self, key: &Key) -> Result<(), KeyStoreError> {
+        nix::port::credentials::store(&Self::name(), RESTORATION_ACCOUNT, key.to_hex().as_bytes())
+            .map_err(|_| KeyStoreError::Unavailable)
+    }
+}
+
 impl Default for SecretToolStore {
     fn default() -> Self {
         Self::new()

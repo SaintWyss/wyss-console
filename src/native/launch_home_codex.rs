@@ -468,12 +468,12 @@ fn plain_path(dir: &Path) -> io::Result<()> {
 /// Codex opens `<home>/auth.lock` without a mode (0.169.0, `storage.rs` `lock_for_write`), so the
 /// file it creates is 0644 under the usual umask: reading is fine, group/other writing is not.
 fn owner_lock(path: &Path) -> io::Result<bool> {
-    use nix::port::fs::{MetadataExt, PermissionsExt};
-    match fs::symlink_metadata(path) {
+    use nix::port::fs::MetadataExt;
+    match nix::port::fs::lmeta(path) {
         Ok(meta)
             if meta.is_file()
                 && meta.uid() == nix::unistd::geteuid().as_raw()
-                && meta.permissions().mode() & 0o022 == 0 =>
+                && meta.mode() & 0o022 == 0 =>
         {
             Ok(true)
         }
@@ -835,7 +835,7 @@ pub fn options(owner: &CodexOwner) -> CodexOptions {
 
 /// Count AGENTS files from the project root down to the working directory.
 pub fn project_instruction_bytes(directory: &Path) -> u64 {
-    let Ok(directory) = directory.canonicalize() else {
+    let Ok(directory) = nix::port::fs::canonicalize(directory) else {
         return 0;
     };
     let root = directory
@@ -1351,7 +1351,7 @@ mod tests {
         let f = fx("lock-kept");
         let lock = f.owner.dir.join(AUTH_LOCK);
         fs::write(&lock, "held").unwrap();
-        fs::set_permissions(&lock, fs::Permissions::from_mode(0o600)).unwrap();
+        nix::port::fs::set_mode(&lock, 0o600).unwrap();
         let ino = fs::metadata(&lock).unwrap().ino();
         f.ok();
         f.ok();
@@ -1365,8 +1365,8 @@ mod tests {
     fn renewal_as_codex_does_it_keeps_the_home_link_and_updates_the_owner_file() {
         let f = fx("renewal");
         f.ok();
-        let resolved = fs::canonicalize(f.home.join(AUTH)).unwrap();
-        assert_eq!(resolved, fs::canonicalize(f.owner.dir.join(AUTH)).unwrap());
+        let resolved = nix::port::fs::canonicalize(f.home.join(AUTH)).unwrap();
+        assert_eq!(resolved, nix::port::fs::canonicalize(f.owner.dir.join(AUTH)).unwrap());
         let tmp = resolved.parent().unwrap().join(".auth.json.tmp-renew");
         fs::write(&tmp, "FAKE-TOKEN-2").unwrap();
         fs::rename(&tmp, &resolved).unwrap();
@@ -1672,7 +1672,7 @@ mod tests {
                 "link" => {
                     fs::write(&real, "FAKE-TOKEN-OTHER").unwrap();
                     // Unreadable target: opening through the link would fail, not give this code.
-                    fs::set_permissions(&real, fs::Permissions::from_mode(0o000)).unwrap();
+                    nix::port::fs::set_mode(&real, 0o000).unwrap();
                     symlink(&real, &auth).unwrap();
                 }
                 "dir" => fs::create_dir(&auth).unwrap(),
@@ -1687,7 +1687,7 @@ mod tests {
             assert!(gone(&f.owner.dir.join(AUTH_LOCK)), "{kind}: no lock made");
             if kind == "link" {
                 assert_eq!(fs::read_link(&auth).unwrap(), real);
-                fs::set_permissions(&real, fs::Permissions::from_mode(0o600)).unwrap();
+                nix::port::fs::set_mode(&real, 0o600).unwrap();
                 assert_eq!(fs::read_to_string(&real).unwrap(), "FAKE-TOKEN-OTHER");
             }
         }
@@ -1724,7 +1724,7 @@ mod tests {
             let f = fx(&format!("lock-mode-{lock_mode:o}"));
             let lock = f.owner.dir.join(AUTH_LOCK);
             fs::write(&lock, "held").unwrap();
-            fs::set_permissions(&lock, fs::Permissions::from_mode(lock_mode)).unwrap();
+            nix::port::fs::set_mode(&lock, lock_mode).unwrap();
             let before = fs::metadata(&lock).unwrap();
             assert_eq!(
                 code(f.build(&CodexHomeSpec::default())),
@@ -1763,7 +1763,7 @@ mod tests {
         let lock = f.owner.dir.join(AUTH_LOCK);
         let real = f.root.join("real.lock");
         fs::write(&real, "held").unwrap();
-        fs::set_permissions(&real, fs::Permissions::from_mode(0o600)).unwrap();
+        nix::port::fs::set_mode(&real, 0o600).unwrap();
         let ino = fs::metadata(&real).unwrap().ino();
         symlink(&real, &lock).unwrap();
         assert_eq!(
@@ -1797,7 +1797,7 @@ mod tests {
             let f = fx(&format!("lock-ok-{lock_mode:o}"));
             let lock = f.owner.dir.join(AUTH_LOCK);
             fs::write(&lock, "held").unwrap();
-            fs::set_permissions(&lock, fs::Permissions::from_mode(lock_mode)).unwrap();
+            nix::port::fs::set_mode(&lock, lock_mode).unwrap();
             let before = fs::metadata(&lock).unwrap();
             f.ok();
             let after = fs::metadata(&lock).unwrap();
@@ -1819,9 +1819,9 @@ mod tests {
     fn control_a_0o000_owner_auth_does_not_stop_the_build_because_it_is_never_opened() {
         let f = fx("auth-0o000");
         let auth = f.owner.dir.join(AUTH);
-        fs::set_permissions(&auth, fs::Permissions::from_mode(0o000)).unwrap();
+        nix::port::fs::set_mode(&auth, 0o000).unwrap();
         if !mode_000_blocks_opening(&auth) {
-            fs::set_permissions(&auth, fs::Permissions::from_mode(0o600)).unwrap();
+            nix::port::fs::set_mode(&auth, 0o600).unwrap();
             eprintln!("SKIPPED: chmod 000 does not block opening here (running as root?)");
             return;
         }
@@ -1829,7 +1829,7 @@ mod tests {
         let linked = fs::read_link(f.home.join(AUTH)).ok();
         let again = f.build(&CodexHomeSpec::default());
         // Restore before asserting so a failure leaves nothing unreadable behind.
-        fs::set_permissions(&auth, fs::Permissions::from_mode(0o600)).unwrap();
+        nix::port::fs::set_mode(&auth, 0o600).unwrap();
         assert_eq!(built.unwrap(), f.home);
         assert_eq!(linked.as_deref(), Some(auth.as_path()));
         again.unwrap();
@@ -1845,10 +1845,10 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         let file = root.join("auth.json");
         fs::write(&file, FAKE_AUTH).unwrap();
-        fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
+        nix::port::fs::set_mode(&file, 0o000).unwrap();
         let opened = fs::File::open(&file);
         let read = fs::read(&file);
-        fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+        nix::port::fs::set_mode(&file, 0o600).unwrap();
         if opened.is_ok() {
             eprintln!("SKIPPED: chmod 000 does not block opening here (running as root?)");
             return;

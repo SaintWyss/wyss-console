@@ -50,32 +50,38 @@ fn random_token() -> Result<String, NativeError> {
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
+/// Everything under a project, as `project_instruction_excludes` writes it.
+fn project_glob(project: &str) -> String {
+    let project = if cfg!(windows) { project.replace('\\', "/") } else { project.to_owned() };
+    format!("{}/**", project.trim_end_matches('/'))
+}
+
 fn project_instruction_excludes(
     project: &Path,
     owner: &Path,
     launch_home: Option<&Path>,
 ) -> Result<Vec<String>, NativeError> {
     let project =
-        fs::canonicalize(project).map_err(|_| NativeError::new("arsenal_project_glob"))?;
+        nix::port::fs::canonicalize(project).map_err(|_| NativeError::new("arsenal_project_glob"))?;
     let mut protected = vec![
         owner.to_path_buf(),
-        fs::canonicalize(owner).unwrap_or_else(|_| owner.to_path_buf()),
+        nix::port::fs::canonicalize(owner).unwrap_or_else(|_| owner.to_path_buf()),
     ];
     if let Some(home) = launch_home {
         protected.push(home.to_path_buf());
-        protected.push(fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf()));
+        protected.push(nix::port::fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf()));
     }
     // Matching a global instruction target removes the global and role as well.
     let mut targets = Vec::new();
     for name in ["CLAUDE.md", "AGENTS.md"] {
-        if let Ok(target) = fs::canonicalize(owner.join(name)) {
+        if let Ok(target) = nix::port::fs::canonicalize(owner.join(name)) {
             targets.push(target);
         }
     }
     let mut rules = vec![owner.join("rules")];
     while let Some(directory) = rules.pop() {
         for entry in fs::read_dir(directory).into_iter().flatten().flatten() {
-            if let Ok(target) = fs::canonicalize(entry.path()) {
+            if let Ok(target) = nix::port::fs::canonicalize(entry.path()) {
                 targets.push(target);
             }
             if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
@@ -85,10 +91,12 @@ fn project_instruction_excludes(
     }
     let mut result = Vec::new();
     let mut add = |path: PathBuf, subtree: bool| -> Result<(), NativeError> {
-        let canonical = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+        let canonical = nix::port::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
         let text = path
             .to_str()
             .ok_or_else(|| NativeError::new("arsenal_project_glob"))?;
+        // Claude matches these with forward slashes on every system.
+        let text = if cfg!(windows) { text.replace('\\', "/") } else { text.to_owned() };
         if text.chars().any(|c| "*?[]{}\\".contains(c)) {
             return Err(NativeError::new("arsenal_project_glob"));
         }
@@ -163,7 +171,7 @@ mod project_instruction_tests {
         fs::create_dir_all(&owner).unwrap();
         fs::create_dir_all(&home).unwrap();
         fs::write(owner.join("CLAUDE.md"), "global").unwrap();
-        let canonical = fs::canonicalize(&root).unwrap();
+        let canonical = nix::port::fs::canonicalize(&root).unwrap();
         // The folder is the owner's HOME: it holds both.
         for list in [
             project_instruction_excludes(&root, &owner, Some(&home)).unwrap(),
@@ -172,7 +180,7 @@ mod project_instruction_tests {
             for pattern in &list {
                 let base = pattern.trim_end_matches("/**");
                 for kept in [owner.join("CLAUDE.md"), home.clone()] {
-                    let kept = fs::canonicalize(&kept).unwrap();
+                    let kept = nix::port::fs::canonicalize(&kept).unwrap();
                     assert!(
                         !(pattern.ends_with("/**") && kept.starts_with(base)),
                         "{pattern} covers {}",
@@ -1248,7 +1256,7 @@ impl NativeService {
                 let excludes =
                     project_instruction_excludes(&project, &owner, launch_home.as_deref())?;
                 if request.arsenal.as_ref().is_some_and(|launch| launch.project_instructions_reviewed)
-                    && !excludes.contains(&format!("{}/**", project_key.trim_end_matches('/')))
+                    && !excludes.contains(&project_glob(&project_key))
                 {
                     return Err(NativeError::new("arsenal_project_glob"));
                 }
@@ -1477,15 +1485,20 @@ impl NativeService {
         // Monitoring is wired for every Claude Code version; the owner does not want a version gate.
         if agent_id == AgentId::ClaudeCode
             && let Some(helper) = claude_activity::helper()
-            && helper.file_name().is_some_and(|name| name == "wyss-host")
+            && helper.file_stem().is_some_and(|name| name == "wyss-host")
             && store::private_dir(&dir).is_ok()
         {
-            if let Some((_, pinned)) = &home_pin {
+            // No shell between here either: the folder is known now, as with a launch home.
+            #[cfg(windows)]
+            let known = home_pin.as_ref().map(|(_, dir)| PathBuf::from(dir)).or_else(claude_activity::config_dir);
+            #[cfg(unix)]
+            let known = home_pin.as_ref().map(|(_, dir)| PathBuf::from(dir));
+            if let Some(pinned) = &known {
                 // The launch home is already known. Prepare before the shell reads its
                 // sign-in file so the monitoring executable never receives the stored token.
                 let argv: Vec<_> = words[1..].iter().map(OsString::from).collect();
                 if let Some(prepared) = claude_activity::prepare(
-                    &dir, &helper, Path::new(pinned), &project, &argv,
+                    &dir, &helper, pinned, &project, &argv,
                 ).and_then(|args| args.into_iter().map(|word| word.into_string().ok()).collect::<Option<Vec<_>>>()) {
                     words.splice(1.., prepared);
                 }
@@ -2156,7 +2169,7 @@ impl NativeService {
             if let Some(live) = live.get(&id) {
                 readings.observe(&id, agent, &dir, live.pid.zip(live.codex_rollouts.as_ref()));
             }
-            let folder = session.session.project.rsplit('/').find(|p| !p.is_empty()).unwrap_or("/");
+            let folder = session.session.project.rsplit(std::path::is_separator).find(|p| !p.is_empty()).unwrap_or("/");
             let name = format!("{} · {folder} · {}", session.session.agent_name, &id[..7]);
             let turn = (agent == AgentId::ClaudeCode && session.terminal_id.is_some())
                 .then(|| claude_activity::turn(&dir)).flatten();
@@ -2315,12 +2328,11 @@ fn sweep_token_files(sessions: &Path) {
 }
 
 fn remove_stale_token(dir: &Path, token: &Path) -> std::io::Result<()> {
-    use nix::port::fs::PermissionsExt;
     let removed = match fs::remove_file(token) {
         Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied
             && fs::symlink_metadata(dir).is_ok_and(|meta| meta.is_dir()) =>
         {
-            fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+            nix::port::fs::set_mode(dir, 0o700)?;
             fs::remove_file(token)
         }
         result => result,

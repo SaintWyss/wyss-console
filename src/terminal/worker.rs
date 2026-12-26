@@ -20,6 +20,21 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Rings the worker out of its wait: a byte in a socket it polls.
+pub(crate) struct Wake(std::sync::Mutex<UnixStream>);
+pub(crate) type Woken = UnixStream;
+impl Wake {
+    pub fn ring(&self) {
+        let _ = lock(&self.0).write(&[1]);
+    }
+}
+pub(crate) fn wake_pair() -> std::io::Result<(Woken, Wake)> {
+    let (reader, writer) = UnixStream::pair()?;
+    reader.set_nonblocking(true)?;
+    writer.set_nonblocking(true)?;
+    Ok((reader, Wake(std::sync::Mutex::new(writer))))
+}
+
 struct IoHandles {
     master: Box<dyn MasterPty + Send>,
     reader: Box<dyn Read + Send>,
@@ -241,7 +256,7 @@ pub(crate) fn run(
     size: TerminalSize,
     shared: Arc<Shared>,
     receiver: Receiver<Command>,
-    mut wake: UnixStream,
+    mut wake: Woken,
     boot: SyncSender<Result<TerminalInfo, TerminalError>>,
 ) {
     let opened = open(launch, cwd, size);

@@ -21,7 +21,6 @@
 
 use nix::port::{
         fs::{MetadataExt, OpenOptionsExt},
-        fd::AsRawFd,
     };
 use std::{
     fs::File,
@@ -40,7 +39,7 @@ impl Verified {
     /// A path that executes the open file and nothing else. Valid in a child forked from this
     /// process, as long as `self` is alive.
     pub fn exec_path(&self) -> PathBuf {
-        PathBuf::from(format!("/proc/self/fd/{}", self.file.as_raw_fd()))
+        nix::port::fs::fd_path(&self.file)
     }
     #[cfg(any(test, feature = "test-fixtures"))]
     /// The real path it was found at, for messages and tests; never executed.
@@ -59,15 +58,19 @@ pub fn find(candidates: &[PathBuf]) -> Option<Verified> {
 pub type Why = &'static str;
 
 pub fn verify(candidate: &Path, me: u32) -> Result<Verified, Why> {
-    let real = std::fs::canonicalize(candidate).map_err(|_| "missing")?;
+    let real = nix::port::fs::canonicalize(candidate).map_err(|_| "missing")?;
     ancestors_are_ours(&real, me)?;
-    let before = std::fs::symlink_metadata(&real).map_err(|_| "missing")?;
-    let file = std::fs::OpenOptions::new()
+    let before = nix::port::fs::lmeta(&real).map_err(|_| "missing")?;
+    let mut options = std::fs::OpenOptions::new();
+    // Held open without sharing: while it is, nobody can write, move or delete it.
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, 1);
+    let file = options
         .read(true)
         .custom_flags(nix::libc::O_CLOEXEC | nix::libc::O_NOFOLLOW)
         .open(&real)
         .map_err(|_| "unreadable")?;
-    let meta = file.metadata().map_err(|_| "unreadable")?;
+    let meta = nix::port::fs::fmeta(&file).map_err(|_| "unreadable")?;
     // The thing opened is the thing that was looked at.
     if meta.dev() != before.dev() || meta.ino() != before.ino() {
         return Err("changed");
@@ -100,7 +103,7 @@ fn ancestors_are_ours(real: &Path, me: u32) -> Result<(), Why> {
     // From the root down: each directory, with the entry below it.
     chain.reverse();
     for (i, dir) in chain.iter().enumerate() {
-        let meta = std::fs::symlink_metadata(dir).map_err(|_| "missing")?;
+        let meta = nix::port::fs::lmeta(dir).map_err(|_| "missing")?;
         if !meta.is_dir() {
             return Err("not_a_directory");
         }
@@ -111,7 +114,7 @@ fn ancestors_are_ours(real: &Path, me: u32) -> Result<(), Why> {
         if meta.mode() & 0o022 != 0 && !group_only {
             let sticky = meta.mode() & 0o1000 != 0;
             let below = chain.get(i + 1).map_or(real, PathBuf::as_path);
-            let below = std::fs::symlink_metadata(below).map_err(|_| "missing")?;
+            let below = nix::port::fs::lmeta(below).map_err(|_| "missing")?;
             let held = below.uid() == me || below.uid() == 0;
             if !(sticky && held) {
                 return Err("writable_directory");
@@ -123,6 +126,11 @@ fn ancestors_are_ours(real: &Path, me: u32) -> Result<(), Why> {
 
 /// `gid` is a group nobody but `me` belongs to. Judged from the local databases; an account that
 /// exists only in a directory service is not seen, and that is the limit of this rule.
+#[cfg(windows)]
+pub fn group_is_private(_: u32, _: u32) -> bool {
+    false
+}
+#[cfg(unix)]
 pub fn group_is_private(gid: u32, me: u32) -> bool {
     let Ok(Some(user)) = nix::unistd::User::from_uid(nix::unistd::Uid::from_raw(me)) else {
         return false;
@@ -148,7 +156,7 @@ pub fn group_is_private(gid: u32, me: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nix::port::fs::{PermissionsExt, symlink};
+    use nix::port::fs::symlink;
 
     fn me() -> u32 {
         nix::unistd::getuid().as_raw()
@@ -162,18 +170,18 @@ mod tests {
             .unwrap()
             .join("locate-tests");
         let _ = std::fs::create_dir_all(&base);
-        std::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o700)).unwrap();
+        nix::port::fs::set_mode(&base, 0o700).unwrap();
         let dir = base.join(format!("{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir(&dir).unwrap();
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        nix::port::fs::set_mode(&dir, 0o700).unwrap();
         dir
     }
 
     fn program(dir: &Path, name: &str, mode: u32) -> PathBuf {
         let path = dir.join(name);
         std::fs::write(&path, b"#!/bin/sh\nexit 0\n").unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+        nix::port::fs::set_mode(&path, mode).unwrap();
         path
     }
 
@@ -227,12 +235,12 @@ mod tests {
         let path = program(&open, "helper", 0o755);
         assert!(verify(&path, me()).is_ok());
         // Group-writable is accepted only when the group is the user's private one.
-        std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o770)).unwrap();
+        nix::port::fs::set_mode(&open, 0o770).unwrap();
         let private = group_is_private(std::fs::metadata(&open).unwrap().gid(), me());
         assert_eq!(verify(&path, me()).is_ok(), private);
-        std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o707)).unwrap();
+        nix::port::fs::set_mode(&open, 0o707).unwrap();
         assert_eq!(verify(&path, me()).unwrap_err(), "writable_directory");
-        std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o700)).unwrap();
+        nix::port::fs::set_mode(&open, 0o700).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -243,7 +251,7 @@ mod tests {
         let link = dir.join("link");
         symlink(&target, &link).unwrap();
         let v = verify(&link, me()).unwrap();
-        assert_eq!(v.real_path(), std::fs::canonicalize(&target).unwrap());
+        assert_eq!(v.real_path(), nix::port::fs::canonicalize(&target).unwrap());
         // A link to something weak is weak.
         let weak = program(&dir, "weak", 0o775);
         let weak_link = dir.join("weak-link");
@@ -283,7 +291,7 @@ mod tests {
         let weak = program(&dir, "a", 0o777);
         let good = program(&dir, "b", 0o755);
         let found = find(&[dir.join("absent"), weak, good.clone()]).unwrap();
-        assert_eq!(found.real_path(), std::fs::canonicalize(good).unwrap());
+        assert_eq!(found.real_path(), nix::port::fs::canonicalize(good).unwrap());
         assert!(find(&[dir.join("absent")]).is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }

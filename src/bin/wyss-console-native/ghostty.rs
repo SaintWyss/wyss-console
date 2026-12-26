@@ -22,6 +22,8 @@ const OPT_SCROLLBACK_MAX_LINES: c_int = 28;
 const TDATA_VIEWPORT_ACTIVE: c_int = 32;
 const TDATA_MODE: c_int = 37;
 // terminal.h: GhosttyTerminalScrollViewportTag
+#[cfg(windows)]
+const OPT_RESIZE_PULL_SCROLLBACK: c_int = 40;
 const SCROLL_BOTTOM: c_int = 1;
 const SCROLL_DELTA: c_int = 2;
 // modes.h: ghostty_mode_new(1, false) is DECCKM (application cursor keys)
@@ -235,6 +237,13 @@ impl Terminal {
         }
         let mut term = Terminal { raw, _ctx: ctx };
         term.set_scrollback(scrollback_lines);
+        // ConPTY keeps a screen of its own without history: if growing brought old lines back here,
+        // the two would differ and what it draws next would land on the wrong row.
+        #[cfg(windows)]
+        unsafe {
+            let pull = false;
+            ghostty_terminal_set(term.raw, OPT_RESIZE_PULL_SCROLLBACK, (&raw const pull).cast());
+        }
         term
     }
 

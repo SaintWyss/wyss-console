@@ -86,9 +86,26 @@ impl UnixStream {
         let (s, a) = (Raw::new()?, address(path.as_ref())?);
         // SAFETY: a local address and its size.
         if unsafe { connect(s.0, (&raw const a).cast(), size_of_val(&a) as i32) } != 0 {
-            return Err(last());
+            let error = last();
+            // With nothing at that path Windows speaks of the network (WSAENETDOWN).
+            let gone = std::fs::symlink_metadata(path.as_ref()).is_err_and(|e| e.kind() == io::ErrorKind::NotFound);
+            return Err(if gone { io::ErrorKind::NotFound.into() } else { error });
         }
         Ok(s.stream())
+    }
+    /// Two ends joined to each other.
+    pub fn pair() -> io::Result<(Self, Self)> {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let path = std::env::temp_dir().join(format!("wyss-pair-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        let listener = UnixListener::bind(&path)?;
+        let one = Self::connect(&path)?;
+        let (other, ()) = listener.accept()?;
+        drop(listener);
+        for name in [path.clone(), path.with_extension("lock")] {
+            let _ = std::fs::remove_file(name);
+        }
+        Ok((one, other))
     }
     pub fn try_clone(&self) -> io::Result<Self> {
         self.0.try_clone().map(Self)

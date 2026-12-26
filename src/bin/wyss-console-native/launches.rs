@@ -334,7 +334,7 @@ pub fn parse(id: &str, text: &str, system: &System) -> Result<Launch, String> {
         return Err(format!("name must be 1–{MAX_NAME} characters on one line"));
     }
     let directory = string(&doc.root, "directory")?.unwrap_or_else(|| "~".into());
-    if !(directory == "~" || directory.starts_with("~/") || directory.starts_with('/')) {
+    if !(directory == "~" || directory.starts_with("~/") || Path::new(&directory).is_absolute()) {
         return Err("directory must be ~, ~/… or an absolute path".into());
     }
     let own = strings(&doc.root, "commands")?;
@@ -469,8 +469,9 @@ pub fn display(path: &Path, home: &str) -> String {
 pub fn resolve_directory(spec: &str, home: &str) -> Result<String, &'static str> {
     let path = match spec {
         "~" => home.to_owned(),
+        s if cfg!(windows) && s.starts_with("~/") => format!("{}\\{}", home.trim_end_matches('\\'), s[2..].replace('/', "\\")),
         s if s.starts_with("~/") => format!("{}/{}", home.trim_end_matches('/'), &s[2..]),
-        s if s.starts_with('/') => s.to_owned(),
+        s if Path::new(s).is_absolute() => s.to_owned(),
         _ => return Err("directory must be ~, ~/… or an absolute path"),
     };
     if Path::new(&path).is_dir() {

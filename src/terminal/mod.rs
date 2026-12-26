@@ -6,16 +6,18 @@ mod buffer;
 pub mod contracts;
 #[cfg(test)]
 mod tests;
+#[cfg(unix)]
+mod worker;
+#[cfg(windows)]
+#[path = "worker_windows.rs"]
 mod worker;
 
 use crate::contracts::identities::TerminalId;
 use buffer::OutputBuffer;
 use contracts::*;
-use nix::port::{fs::PermissionsExt, net::UnixStream};
 use std::{
     collections::{BTreeMap, VecDeque},
     ffi::OsStr,
-    io::Write,
     path::{Path, PathBuf},
     sync::{
         Arc, Condvar, Mutex, MutexGuard,
@@ -64,13 +66,13 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 struct Runtime {
     shared: Arc<Shared>,
     commands: SyncSender<Command>,
-    wake: Mutex<UnixStream>,
+    wake: worker::Wake,
     worker: Mutex<Option<JoinHandle<()>>>,
     abandoned: AtomicBool,
 }
 impl Runtime {
     fn wake(&self) {
-        let _ = lock(&self.wake).write(&[1]);
+        self.wake.ring();
     }
     fn stop(&self) {
         let mut state = lock(&self.shared.data);
@@ -182,8 +184,7 @@ impl TerminalService {
             Some(cwd) => PathBuf::from(cwd),
             None => start_dir(std::env::var_os("HOME").as_deref(), &home)?,
         };
-        let cwd = cwd
-            .canonicalize()
+        let cwd = nix::port::fs::canonicalize(&cwd)
             .map_err(|error| TerminalError::context(ErrorCode::InvalidCwd, error))?;
         if !cwd.is_dir() || cwd.as_os_str().len() > 4096 {
             return Err(TerminalError::new(ErrorCode::InvalidCwd));
@@ -209,20 +210,14 @@ impl TerminalService {
             changed: Condvar::new(),
             stop: AtomicBool::new(false),
         });
-        let (wake_reader, wake_writer) = UnixStream::pair()
-            .map_err(|error| TerminalError::context(ErrorCode::InternalPty, error))?;
-        wake_writer
-            .set_nonblocking(true)
-            .map_err(|error| TerminalError::context(ErrorCode::InternalPty, error))?;
-        wake_reader
-            .set_nonblocking(true)
-            .map_err(|error| TerminalError::context(ErrorCode::InternalPty, error))?;
+        let (wake_reader, wake_writer) =
+            worker::wake_pair().map_err(|error| TerminalError::context(ErrorCode::InternalPty, error))?;
         let (commands, receiver) = mpsc::sync_channel(COMMAND_CAPACITY);
         let (boot, ready) = mpsc::sync_channel(1);
         let runtime = Arc::new(Runtime {
             shared: shared.clone(),
             commands,
-            wake: Mutex::new(wake_writer),
+            wake: wake_writer,
             worker: Mutex::new(None),
             abandoned: AtomicBool::new(false),
         });
@@ -435,6 +430,23 @@ impl TerminalService {
     }
 }
 
+/// PowerShell, the newest one installed, and the profile folder.
+#[cfg(windows)]
+fn shell_and_home() -> Result<(PathBuf, PathBuf), TerminalError> {
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        .ok_or_else(|| TerminalError::new(ErrorCode::InvalidCwd))?;
+    let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into())).join("System32");
+    let installed = std::env::var_os("ProgramFiles").map(|p| PathBuf::from(p).join(r"PowerShell\7\pwsh.exe"));
+    let shell = installed
+        .into_iter()
+        .chain([system.join(r"WindowsPowerShell\v1.0\powershell.exe"), system.join("cmd.exe")])
+        .find(|shell| executable(shell))
+        .ok_or_else(|| TerminalError::new(ErrorCode::SpawnFailed))?;
+    Ok((shell, home))
+}
+#[cfg(unix)]
 fn shell_and_home() -> Result<(PathBuf, PathBuf), TerminalError> {
     use nix::unistd::{User, getuid};
     let user = User::from_uid(getuid())
@@ -468,15 +480,11 @@ fn start_dir(home: Option<&OsStr>, account_home: &Path) -> Result<PathBuf, Termi
     if home.is_empty() || !Path::new(home).is_absolute() {
         return Err(TerminalError::new(ErrorCode::InvalidCwd));
     }
-    Path::new(home)
-        .canonicalize()
+    nix::port::fs::canonicalize(Path::new(home))
         .ok()
         .filter(|canonical| canonical.is_dir())
         .ok_or_else(|| TerminalError::new(ErrorCode::InvalidCwd))
 }
-fn executable(path: &std::path::Path) -> bool {
-    path.is_absolute()
-        && path
-            .metadata()
-            .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
+fn executable(path: &Path) -> bool {
+    path.is_absolute() && nix::port::fs::executable(path)
 }

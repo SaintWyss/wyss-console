@@ -89,18 +89,19 @@ fn screen_helper() -> Option<Arc<wyss_console::screen::locate::Verified>> {
     {
         // A test build's artifact is whatever the build's umask made it; the rules stay as strict as
         // in production, so the artifact is normalised first.
-        use nix::port::fs::PermissionsExt;
         for name in ["wyss-screen", "../wyss-screen"] {
-            let _ =
-                std::fs::set_permissions(dir.join(name), std::fs::Permissions::from_mode(0o755));
+            let _ = nix::port::fs::set_mode(dir.join(name), 0o755);
         }
     }
-    wyss_console::screen::locate::find(&[
+    #[cfg(windows)]
+    let near = ["wyss-screen.exe", "../wyss-screen.exe"].map(|name| dir.join(name));
+    #[cfg(unix)]
+    let near = [
         dir.join("../libexec/wyss-console/wyss-screen"),
         dir.join("wyss-screen"),
         dir.join("../wyss-screen"),
-    ])
-    .map(Arc::new)
+    ];
+    wyss_console::screen::locate::find(&near).map(Arc::new)
 }
 
 fn health_word(h: Health) -> &'static str {
@@ -444,16 +445,7 @@ impl HostCore {
         match op {
             // Placement is read from this process: the host is the one that holds the PTYs.
             "host_persistence" => {
-                use super::persistence::{Facts, Placement, Sources, read_facts, to_json};
-                let facts = Sources::system().as_ref().map_or(
-                    Facts {
-                        linger: None,
-                        kill_user_processes: false,
-                        placement: Placement::Unknown,
-                    },
-                    read_facts,
-                );
-                to_value(to_json(&facts))
+                to_value(super::persistence::to_json(&super::persistence::here()))
             }
             "hello" => to_value(json!({
                 "protocol": super::protocol::PROTOCOL,

@@ -1,3 +1,5 @@
+// Some imports serve only what Unix compiles.
+#![cfg_attr(windows, allow(unused_imports))]
 extern crate self as wyss_console;
 
 pub mod agentconfig;

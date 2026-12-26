@@ -153,7 +153,7 @@ impl Reader {
         ];
         let roots: Vec<PathBuf> = wanted
             .iter()
-            .filter_map(|root| std::fs::canonicalize(root).ok())
+            .filter_map(|root| nix::port::fs::canonicalize(root).ok())
             .collect();
         let reader =
             ConfigReader::new(ApprovedRoots::new(roots.clone()).ok()?, Bounds::PROPOSED).ok()?;
@@ -161,13 +161,13 @@ impl Reader {
             reader,
             roots,
             home: env.home.clone(),
-            gsd: std::fs::canonicalize(env.home.join(GSD_BASE)).ok(),
+            gsd: nix::port::fs::canonicalize(env.home.join(GSD_BASE)).ok(),
         })
     }
 
     /// The place a path leads to, when it is inside a root. A link out of them is refused.
     fn resolve(&self, path: &Path) -> Result<PathBuf, &'static str> {
-        let real = std::fs::canonicalize(path).map_err(|_| "broken_link")?;
+        let real = nix::port::fs::canonicalize(path).map_err(|_| "broken_link")?;
         if self.roots.iter().any(|root| real.starts_with(root)) {
             Ok(real)
         } else {

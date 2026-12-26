@@ -58,6 +58,7 @@ pub struct Sources {
     pub user: String,
 }
 
+#[cfg(unix)]
 impl Sources {
     pub fn system() -> Option<Sources> {
         let uid = nix::unistd::getuid();
@@ -73,6 +74,18 @@ impl Sources {
             user,
         })
     }
+}
+
+/// The facts of this machine.
+#[cfg(unix)]
+pub fn here() -> Facts {
+    let unknown = Facts { linger: None, kill_user_processes: false, placement: Placement::Unknown };
+    Sources::system().as_ref().map_or(unknown, read_facts)
+}
+/// Windows ends every program of an account when it signs out, and has no lingering.
+#[cfg(windows)]
+pub fn here() -> Facts {
+    Facts { linger: None, kill_user_processes: true, placement: Placement::SessionScope }
 }
 
 fn placement(source: &Sources) -> Placement {
@@ -146,7 +159,7 @@ pub fn report(facts: &Facts) -> Vec<Event> {
         }
     };
     let now = facts.linger == Some(true);
-    vec![
+    let mut events = vec![
         Event {
             id: "window_close",
             outcome: Outcome::Survives,
@@ -203,7 +216,17 @@ pub fn report(facts: &Facts) -> Vec<Event> {
             basis: "No process survives a reboot or a loss of power, and nothing is started again by itself afterwards.",
             known_by: "what a reboot is",
         },
-    ]
+    ];
+    // Lingering is systemd's: on Windows signing out has one answer.
+    if cfg!(windows) {
+        events.retain(|e| e.id != "logout_with_lingering");
+        for e in events.iter_mut().filter(|e| e.id == "logout_without_lingering") {
+            e.id = "logout";
+            e.basis = "Windows ends every program of the account when it signs out.";
+            e.known_by = "what signing out does";
+        }
+    }
+    events
 }
 
 fn word(o: Outcome) -> &'static str {

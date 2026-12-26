@@ -496,7 +496,7 @@ pub struct InputStamp(Vec<Option<FileStamp>>);
 
 pub fn input_stamp(paths: &Paths) -> Result<InputStamp, String> {
     use nix::port::fs::MetadataExt;
-    let stamp = |meta: fs::Metadata| (meta.ino(), meta.len(), meta.mtime(), meta.mtime_nsec());
+    let stamp = |meta: nix::port::fs::Meta| (meta.ino(), meta.len(), meta.mtime(), meta.mtime_nsec());
     let mut stamps = Vec::new();
     if let Some(directory) = &paths.metadata {
         // The library database too: a preset or selection saved here has to leave on its own.
@@ -504,14 +504,14 @@ pub fn input_stamp(paths: &Paths) -> Result<InputStamp, String> {
             .into_iter()
             .chain(["arsenal.sqlite", "arsenal.sqlite-wal"])
         {
-            stamps.push(fs::symlink_metadata(directory.join(name)).ok().map(stamp));
+            stamps.push(nix::port::fs::lmeta(&directory.join(name)).ok().map(stamp));
         }
     }
     for folder in ["blobs", LIBRARY_DEVICES, METADATA_DEVICES] {
         let dir = Dir::open(paths, &["v1", folder], false)?;
         stamps.push(
             dir.as_ref()
-                .and_then(|dir| dir.file.metadata().ok())
+                .and_then(|dir| nix::port::fs::fmeta(&dir.file).ok())
                 .map(stamp),
         );
         if let Some(dir) = dir
@@ -523,7 +523,7 @@ pub fn input_stamp(paths: &Paths) -> Result<InputStamp, String> {
                 let child = dir.child(name, false)?;
                 stamps.push(
                     child
-                        .and_then(|child| child.file.metadata().ok())
+                        .and_then(|child| nix::port::fs::fmeta(&child.file).ok())
                         .map(stamp),
                 );
             }
@@ -2399,7 +2399,7 @@ fn read_record(
         .file(name)
         .map_err(|_| "not a record file")?
         .ok_or("unreadable")?;
-    let meta = file.metadata().map_err(|_| "unreadable")?;
+    let meta = nix::port::fs::fmeta(&file).map_err(|_| "unreadable")?;
     let stamp = (meta.ino(), meta.len(), meta.mtime(), meta.mtime_nsec());
     let key = (device.to_owned(), name.to_owned());
     if let Some((seen, result)) = cache.get(&key)
@@ -2503,6 +2503,8 @@ fn check_capability(identity: &str, body: &CapabilityBody) -> Result<(), &'stati
         if file.path.is_empty()
             || file.path.len() > 256
             || file.path.starts_with('/')
+            || file.path.contains('\\')
+            || (cfg!(windows) && file.path.contains(':'))
             || file
                 .path
                 .split('/')
@@ -2934,7 +2936,7 @@ impl Dir {
         make_dir(path).map_err(|e| format!("folder: {e}"))?;
         let file = open_flags(path, true, true).map_err(|e| format!("folder: {e}"))?;
         use nix::port::fs::MetadataExt;
-        let meta = file.metadata().map_err(|e| format!("folder: {e}"))?;
+        let meta = nix::port::fs::fmeta(&file).map_err(|e| format!("folder: {e}"))?;
         if meta.uid() != nix::unistd::geteuid().as_raw() || meta.mode() & 0o077 != 0 {
             return Err("folder: not private".into());
         }
@@ -2942,7 +2944,7 @@ impl Dir {
     }
 
     fn at(&self, name: &str) -> PathBuf {
-        PathBuf::from(format!("/proc/self/fd/{}", self.file.as_raw_fd())).join(name)
+        nix::port::fs::fd_path(&self.file).join(name)
     }
 
     fn child(&self, name: &str, create: bool) -> Result<Option<Dir>, String> {
@@ -2965,7 +2967,7 @@ impl Dir {
         };
         // Someone else's folder, or one others may write to, could be filled behind our back.
         use nix::port::fs::MetadataExt;
-        let meta = file.metadata().map_err(|e| format!("folder: {e}"))?;
+        let meta = nix::port::fs::fmeta(&file).map_err(|e| format!("folder: {e}"))?;
         if meta.uid() != nix::unistd::geteuid().as_raw() {
             return Err(format!("folder: {name} belongs to another user"));
         }
@@ -2989,7 +2991,7 @@ impl Dir {
             Err(_) => return Err("not a plain file".into()),
         };
         use nix::port::fs::MetadataExt;
-        match file.metadata() {
+        match nix::port::fs::fmeta(&file) {
             Ok(meta) if meta.is_file() && meta.uid() == nix::unistd::geteuid().as_raw() => {
                 Ok(Some(file))
             }
@@ -3016,7 +3018,9 @@ impl Dir {
 }
 
 fn plain_name(name: &str) -> bool {
-    !name.is_empty() && name != "." && name != ".." && !name.contains('/') && !name.contains('\0')
+    !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\0'])
+        // On Windows these two also leave the folder, or name a stream of another file.
+        && !(cfg!(windows) && name.contains(['\\', ':']))
 }
 
 fn open_flags(path: &Path, directory: bool, no_follow: bool) -> std::io::Result<File> {

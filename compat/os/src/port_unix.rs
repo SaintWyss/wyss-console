@@ -1,8 +1,13 @@
 //! `std::os::unix`, and the operations whose Windows body is different.
-pub use std::os::{fd, unix::ffi, unix::process as unix_process};
+pub use std::os::{fd, unix::ffi};
 
 /// Nothing to prepare: `HOME` and the rest come from the session.
 pub fn init() {}
+
+/// Says why the program cannot go on.
+pub fn alert(program: &str, text: &str) {
+    eprintln!("{program}: {text}");
+}
 
 /// This computer's name, as the system reports it.
 pub fn hostname() -> String {
@@ -31,13 +36,13 @@ pub mod fs {
     pub fn meta(path: &Path) -> io::Result<Meta> {
         std::fs::metadata(path)
     }
-    pub fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
+    pub fn set_mode(path: impl AsRef<Path>, mode: u32) -> io::Result<()> {
         std::fs::set_permissions(path, Permissions::from_mode(mode))
     }
     pub fn set_file_mode(file: &File, mode: u32) -> io::Result<()> {
         file.set_permissions(Permissions::from_mode(mode))
     }
-    pub fn canonicalize(path: &Path) -> io::Result<PathBuf> {
+    pub fn canonicalize(path: impl AsRef<Path>) -> io::Result<PathBuf> {
         std::fs::canonicalize(path)
     }
     /// Makes a rename inside `dir` durable.
@@ -48,6 +53,10 @@ pub mod fs {
     pub fn fd_path(fd: &impl AsRawFd) -> PathBuf {
         PathBuf::from(format!("/proc/self/fd/{}", fd.as_raw_fd()))
     }
+    /// The root an absolute path hangs from, and the path below it.
+    pub fn split_root(path: &Path) -> Option<(PathBuf, &Path)> {
+        Some((PathBuf::from("/"), path.strip_prefix("/").ok()?))
+    }
     /// Whether the file can be started as a program.
     pub fn executable(path: &Path) -> bool {
         path.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
@@ -56,11 +65,36 @@ pub mod fs {
 
 pub mod process {
     pub use std::os::unix::process::*;
-    use std::process::Command;
+    use std::{
+        io,
+        path::{Path, PathBuf},
+        process::{Child, Command},
+    };
 
     /// A command that runs behind the window: on Windows it must not open a console of its own.
     pub fn quiet(command: &mut Command) -> &mut Command {
         command
+    }
+
+    /// Everything one command started, to be ended together.
+    pub struct Group(nix::unistd::Pid);
+    impl Group {
+        pub fn kill(&self) {
+            let _ = nix::sys::signal::killpg(self.0, nix::sys::signal::Signal::SIGKILL);
+        }
+    }
+    pub fn spawn_group(command: &mut Command) -> io::Result<(Child, Group)> {
+        let child = command.process_group(0).spawn()?;
+        let group = Group(nix::unistd::Pid::from_raw(child.id() as i32));
+        Ok((child, group))
+    }
+    /// Starts `command` so that it outlives this process.
+    pub fn spawn_detached(command: &mut Command) -> io::Result<Child> {
+        command.process_group(0).spawn()
+    }
+    /// Scripts that only start another program exist on Windows.
+    pub fn unshim(program: &Path, args: Vec<String>) -> io::Result<(PathBuf, Vec<String>)> {
+        Ok((program.to_owned(), args))
     }
 }
 

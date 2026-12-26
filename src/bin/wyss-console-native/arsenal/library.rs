@@ -140,7 +140,7 @@ pub fn decide(offer: &store::Incoming, accept: bool) -> Decided {
     let Some(paths) = arsenal::sync::Paths::from_env() else {
         return Decided::Failed;
     };
-    let host = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
+    let host = nix::port::hostname();
     match arsenal::sync::decide(&mut store, &paths, host.trim(), offer, accept) {
         Ok(Ok(_)) => Decided::Done,
         Ok(Err(_)) => Decided::Kept,
@@ -162,7 +162,7 @@ pub fn synchronize() -> Option<SyncUpdate> {
 
 fn synchronize_at(paths: &arsenal::sync::Paths) -> Option<SyncUpdate> {
     let (mut store, _) = arsenal::open().ok()?;
-    let host = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
+    let host = nix::port::hostname();
     let status = arsenal::sync::settle(&mut store, paths, host.trim()).ok()?;
     Some(SyncUpdate {
         retry: !status.pending.is_empty(),
@@ -193,7 +193,7 @@ pub fn sync_if_changed(
 
 fn publish(store: &mut Store) {
     if let Some(paths) = arsenal::sync::Paths::from_env() {
-        let host = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
+        let host = nix::port::hostname();
         let _ = arsenal::sync::reconcile(store, &paths, host.trim());
     }
 }

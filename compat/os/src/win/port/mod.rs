@@ -19,6 +19,18 @@ pub fn init() {
     }
 }
 
+/// Says why the program cannot go on, for one that has no console to write in.
+pub fn alert(title: &str, text: &str) {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn MessageBoxW(owner: *mut std::ffi::c_void, text: *const u16, title: *const u16, kind: u32) -> i32;
+    }
+    const ERROR: u32 = 0x10;
+    let (text, title) = (crate::win::wide(text), crate::win::wide(title));
+    // SAFETY: two texts ended in zero.
+    unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), ERROR) };
+}
+
 pub fn hostname() -> String {
     std::env::var("COMPUTERNAME").unwrap_or_default()
 }

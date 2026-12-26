@@ -59,7 +59,7 @@ fn hash(bytes: &[u8]) -> String {
 impl Snapshot {
     /// Read only the two root instruction files and explicit, contained Claude imports.
     pub fn read(directory: &Path) -> io::Result<Self> {
-        let root = directory.canonicalize()?;
+        let root = nix::port::fs::canonicalize(directory)?;
         let mut budget = MAX_INPUT;
         let mut remaining = MAX_SECTIONS;
         let mut sources = Vec::new();

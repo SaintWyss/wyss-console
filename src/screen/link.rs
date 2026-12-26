@@ -58,7 +58,9 @@ pub struct ProcessSpawner {
     pub require: u8,
 }
 
+#[cfg(unix)]
 struct ProcessChild(std::process::Child);
+#[cfg(unix)]
 impl ChildHandle for ProcessChild {
     fn pid(&self) -> Option<u32> {
         Some(self.0.id())
@@ -71,6 +73,31 @@ impl ChildHandle for ProcessChild {
     }
 }
 
+/// The process starts already inside its box: see `sandbox_windows.rs`.
+#[cfg(windows)]
+impl Spawner for ProcessSpawner {
+    fn spawn(&self) -> std::io::Result<Spawned> {
+        let require = self.require.to_string();
+        let memory = super::sandbox::ADDRESS_SPACE as usize;
+        let boxed = nix::port::process::spawn_boxed(&self.exe.exec_path(), &["--require", &require], memory)?;
+        let (input, output, handle) = boxed.split();
+        Ok(Spawned { input: Box::new(input), output: Box::new(output), handle: Box::new(handle) })
+    }
+}
+#[cfg(windows)]
+impl ChildHandle for nix::port::process::BoxedHandle {
+    fn pid(&self) -> Option<u32> {
+        Some(self.id())
+    }
+    fn kill(&mut self) {
+        Self::kill(self);
+    }
+    fn reap(&mut self) {
+        self.wait();
+    }
+}
+
+#[cfg(unix)]
 impl Spawner for ProcessSpawner {
     fn spawn(&self) -> std::io::Result<Spawned> {
         use nix::port::process::CommandExt;

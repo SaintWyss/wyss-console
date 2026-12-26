@@ -14,6 +14,10 @@ pub fn encode(key: Key, mods: ModifierType, app_cursor: bool) -> Option<Vec<u8>>
             vec![0x1b, b'[', c]
         }
     };
+    // Windows reports AltGr as Ctrl+Alt: what it writes (@, #, {) is text.
+    if cfg!(windows) && ctrl && alt && key.to_unicode().is_some_and(|c| !c.is_control()) {
+        return None;
+    }
     let seq: Vec<u8> = match key {
         // Shift+Enter is ESC CR so programs (Claude Code, readline) can tell it from Enter.
         Key::Return | Key::KP_Enter if mods.contains(ModifierType::SHIFT_MASK) => b"\x1b\r".to_vec(),

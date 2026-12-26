@@ -87,7 +87,8 @@ fn executable_of(open: &str) -> Result<String, String> {
         && first
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'));
-    if bare || (first.starts_with('/') && !first.contains("/../")) {
+    let climbs = Path::new(first).components().any(|c| c == std::path::Component::ParentDir);
+    if bare || (Path::new(first).is_absolute() && !climbs) {
         Ok(first.to_owned())
     } else {
         Err("open must start with the tool's command name (like kimi) or its absolute path".into())
@@ -95,15 +96,9 @@ fn executable_of(open: &str) -> Result<String, String> {
 }
 
 fn found(executable: &str, places: &Places) -> Option<String> {
-    let path = if executable.starts_with('/') {
+    let path = if Path::new(executable).is_absolute() {
         let p = Path::new(executable);
-        p.metadata()
-            .ok()
-            .filter(|m| {
-                use nix::port::fs::PermissionsExt;
-                m.is_file() && m.permissions().mode() & 0o111 != 0
-            })
-            .map(|_| p.to_path_buf())
+        nix::port::fs::executable(p).then(|| p.to_path_buf())
     } else {
         crate::native::catalogue::discover_name(executable, places.path_var.clone(), &places.home)
     }?;

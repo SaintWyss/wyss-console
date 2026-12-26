@@ -48,8 +48,10 @@ impl ApprovedRoots {
                 return Err(InvalidRoot);
             }
             // Rebuilt from its names, so `/a//b/` and `/a/b` are one root.
-            let mut root = PathBuf::from("/");
-            root.extend(plain);
+            let (start, _) = nix::port::fs::split_root(&root).ok_or(InvalidRoot)?;
+            let mut rebuilt = start;
+            rebuilt.extend(plain);
+            let root = rebuilt;
             if !approved.contains(&root) {
                 approved.push(root);
             }

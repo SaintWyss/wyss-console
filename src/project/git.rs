@@ -1,8 +1,9 @@
 //! Git queries with no index writes, network access, hooks, or worktree filters.
 use super::{Files, READ_LIMIT, Scan, bounded, open_relative_fd, short};
+#[cfg(unix)]
 use nix::fcntl::{FcntlArg, OFlag, fcntl};
 use std::collections::BTreeMap;
-use std::fs::{self, File, Metadata};
+use std::fs::{self, File};
 use std::io::{ErrorKind, Read, Seek, Write};
 use nix::port::fd::AsRawFd;
 use nix::port::ffi::OsStrExt;
@@ -21,6 +22,25 @@ pub enum Error {
     OutputLimit,
 }
 
+#[cfg(unix)]
+fn program() -> Option<PathBuf> {
+    Some("/usr/bin/git".into())
+}
+/// Git for Windows where its installer leaves it, for everybody or for this account.
+#[cfg(windows)]
+fn program() -> Option<PathBuf> {
+    static FOUND: std::sync::LazyLock<Option<PathBuf>> = std::sync::LazyLock::new(|| {
+        let places = [("ProgramFiles", r"Git\cmd\git.exe"), ("LOCALAPPDATA", r"Programs\Git\cmd\git.exe")];
+        let on_path = std::env::var_os("PATH").unwrap_or_default();
+        places
+            .into_iter()
+            .filter_map(|(base, rest)| Some(PathBuf::from(std::env::var_os(base)?).join(rest)))
+            .chain(std::env::split_paths(&on_path).filter(|d| d.is_absolute()).map(|d| d.join("git.exe")))
+            .find(|exe| exe.is_file())
+    });
+    FOUND.clone()
+}
+
 fn run(
     root: &Path,
     dir: &Path,
@@ -30,9 +50,10 @@ fn run(
     scan: &Scan<'_>,
 ) -> Result<Vec<u8>, Error> {
     scan.check()?;
-    let mut command = Command::new("/usr/bin/git");
+    let mut command = Command::new(program().ok_or(Error::Command)?);
+    nix::port::process::quiet(&mut command);
     command.current_dir(root).env_clear();
-    for name in ["HOME", "PATH", "LANG"] {
+    for name in ["HOME", "PATH", "LANG"].into_iter().chain(if cfg!(windows) { &["SystemRoot", "TEMP"][..] } else { &[] }.iter().copied()) {
         if let Some(value) = std::env::var_os(name) {
             command.env(name, value);
         }
@@ -76,7 +97,11 @@ fn run(
         .stderr(Stdio::null())
         .spawn()
         .map_err(|_| Error::Command)?;
+    #[cfg(windows)]
+    let result = collect(&mut child, scan);
+    #[cfg(unix)]
     let mut pipe = child.stdout.take().expect("piped stdout");
+    #[cfg(unix)]
     let result = (|| {
         fcntl(pipe.as_raw_fd(), FcntlArg::F_SETFL(OFlag::O_NONBLOCK))
             .map_err(|_| Error::Command)?;
@@ -111,6 +136,37 @@ fn run(
     result
 }
 
+/// The output of `child`, read on a thread: a pipe here has no way to say "nothing yet".
+#[cfg(windows)]
+fn collect(child: &mut std::process::Child, scan: &Scan<'_>) -> Result<Vec<u8>, Error> {
+    let pipe = child.stdout.take().expect("piped stdout");
+    let (send, answer) = std::sync::mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        let mut output = Vec::new();
+        let read = pipe.take(OUTPUT_LIMIT as u64 + 1).read_to_end(&mut output);
+        let _ = send.send(read.map(|_| output));
+    });
+    let output = loop {
+        scan.check()?;
+        match answer.recv_timeout(Duration::from_millis(5)) {
+            Ok(read) => break read.map_err(|_| Error::Command)?,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(_) => return Err(Error::Command),
+        }
+    };
+    if output.len() > OUTPUT_LIMIT {
+        scan.limited.set(true);
+        return Err(Error::OutputLimit);
+    }
+    loop {
+        scan.check()?;
+        if let Some(status) = child.try_wait().map_err(|_| Error::Command)? {
+            return status.success().then_some(output).ok_or(Error::Command);
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Branch {
     Named(String),
@@ -122,6 +178,8 @@ fn absolute(base: &Path, path: &Path) -> Option<PathBuf> {
     for part in base.join(path).components() {
         match part {
             Component::RootDir | Component::Normal(_) => result.push(part),
+            #[cfg(windows)]
+            Component::Prefix(p) if matches!(p.kind(), std::path::Prefix::Disk(_)) => result.push(part),
             Component::CurDir => {}
             Component::ParentDir if result.pop() => {}
             _ => return None,
@@ -131,10 +189,16 @@ fn absolute(base: &Path, path: &Path) -> Option<PathBuf> {
 }
 
 fn open_absolute(path: &Path, directory: bool) -> Result<File, Error> {
-    let relative = path.strip_prefix("/").map_err(|_| Error::Untrusted)?;
-    open_relative_fd(Path::new("/"), relative, directory).map_err(|_| Error::Untrusted)
+    let (root, relative) = nix::port::fs::split_root(path).ok_or(Error::Untrusted)?;
+    open_relative_fd(&root, relative, directory).map_err(|_| Error::Untrusted)
 }
 
+/// A path to what `file` has open that Git can use too.
+#[cfg(windows)]
+fn descriptor_path(file: &File) -> PathBuf {
+    nix::port::fs::fd_path(file)
+}
+#[cfg(unix)]
 fn descriptor_path(file: &File) -> PathBuf {
     PathBuf::from(format!(
         "/proc/{}/fd/{}",
@@ -172,7 +236,7 @@ struct Admin {
 
 impl Admin {
     fn open(root: &Path) -> Result<Self, Error> {
-        let root = root.canonicalize().map_err(|_| Error::Untrusted)?;
+        let root = nix::port::fs::canonicalize(root).map_err(|_| Error::Untrusted)?;
         let checkout = open_absolute(&root, true)?;
         let marker = root.join(".git");
         let kind = descriptor_path(&checkout)
@@ -306,6 +370,16 @@ struct Shadow {
     files: Vec<File>,
 }
 
+/// A link to the open file or folder. Without the right to make links to files, Windows gets a
+/// copy of a file, and a junction for a folder.
+fn place(source: &File, at: &Path) -> Result<(), Error> {
+    let from = descriptor_path(source);
+    if cfg!(windows) && source.metadata().is_ok_and(|m| m.is_file()) {
+        return fs::copy(from, at).map(drop).map_err(|_| Error::Command);
+    }
+    symlink(from, at).map_err(|_| Error::Command)
+}
+
 impl Shadow {
     fn new() -> Result<Self, Error> {
         let path = std::env::temp_dir().join(format!("wyss-panel-git-{}", uuid::Uuid::new_v4()));
@@ -335,7 +409,7 @@ impl Shadow {
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
             Err(_) => return Err(Error::Untrusted),
         };
-        symlink(descriptor_path(&file), self.path.join(name)).map_err(|_| Error::Command)?;
+        place(&file, &self.path.join(name))?;
         self.files.push(file);
         Ok(())
     }
@@ -379,8 +453,7 @@ impl<'a> Repo<'a> {
         ) {
             // info/exclude is repository data. Lock it to the same descriptor as the other inputs.
             if let Ok(file) = open_absolute_file(&descriptor_path(&info).join("exclude")) {
-                symlink(descriptor_path(&file), shadow.path.join("info/exclude"))
-                    .map_err(|_| Error::Command)?;
+                place(&file, &shadow.path.join("info/exclude"))?;
                 shadow.files.push(file);
             }
         }
@@ -570,6 +643,18 @@ fn statuses(bytes: &[u8], by_path: &mut BTreeMap<Vec<u8>, u8>) {
     }
 }
 
+/// A file that is gone when it is closed.
+#[cfg(windows)]
+fn input(data: &[u8]) -> Option<File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    let path = std::env::temp_dir().join(format!("wyss-panel-input-{}", uuid::Uuid::new_v4()));
+    // FILE_FLAG_DELETE_ON_CLOSE
+    let mut input = fs::OpenOptions::new().read(true).write(true).create_new(true).custom_flags(0x0400_0000).open(path).ok()?;
+    input.write_all(data).ok()?;
+    input.rewind().ok()?;
+    Some(input)
+}
+#[cfg(unix)]
 fn input(data: &[u8]) -> Option<File> {
     use nix::sys::memfd::{MemFdCreateFlag, memfd_create};
     let mut input =
@@ -589,6 +674,21 @@ fn blob_matches(repo: &Repo<'_>, data: &[u8], oid: &str) -> Option<bool> {
     Some(std::str::from_utf8(&output).ok()?.trim() == oid)
 }
 
+/// Git for Windows checks text out with CRLF by default and keeps it with LF.
+fn same_text(repo: &Repo<'_>, data: &[u8], oid: &str) -> Option<bool> {
+    let same = blob_matches(repo, data, oid)?;
+    if same || cfg!(unix) || !data.windows(2).any(|w| w == b"\r\n") {
+        return Some(same);
+    }
+    let mut unix = Vec::with_capacity(data.len());
+    for (i, byte) in data.iter().enumerate() {
+        if !(*byte == b'\r' && data.get(i + 1) == Some(&b'\n')) {
+            unix.push(*byte);
+        }
+    }
+    blob_matches(repo, &unix, oid)
+}
+
 struct IndexStat<'a> {
     ctime: &'a str,
     mtime: &'a str,
@@ -596,12 +696,13 @@ struct IndexStat<'a> {
 }
 
 impl IndexStat<'_> {
-    fn matches(&self, disk: &Metadata) -> bool {
+    fn matches(&self, disk: &nix::port::fs::Meta) -> bool {
         fn time(field: &str) -> Option<(i64, i64)> {
             let (sec, nano) = field.split_once(':')?;
             Some((sec.parse().ok()?, nano.parse().ok()?))
         }
-        time(self.ctime) == Some((disk.ctime(), disk.ctime_nsec()))
+        // Git for Windows writes the creation time where Linux has the time of the last change.
+        (cfg!(windows) || time(self.ctime) == Some((disk.ctime(), disk.ctime_nsec())))
             && time(self.mtime) == Some((disk.mtime(), disk.mtime_nsec()))
             && self.size.parse::<u64>().ok() == Some(disk.len())
     }
@@ -618,7 +719,7 @@ fn worktree_change(
     let parent = open_relative_fd(files.root, path.parent()?, true);
     let disk_path = match parent.as_ref() {
         Ok(dir) => {
-            PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd())).join(path.file_name()?)
+            nix::port::fs::fd_path(dir).join(path.file_name()?)
         }
         Err(e)
             if e.kind() == ErrorKind::NotFound
@@ -631,14 +732,14 @@ fn worktree_change(
         }
         Err(_) => return Some(b'M'),
     };
-    let disk = match disk_path.symlink_metadata() {
+    let disk = match nix::port::fs::lmeta(&disk_path) {
         Ok(disk) => disk,
         Err(e) if e.kind() == ErrorKind::NotFound => return Some(b'D'),
         Err(_) => return Some(b'M'),
     };
     match mode {
         "100644" | "100755" if disk.is_file() => {
-            if repo.filemode && (disk.mode() & 0o100 != 0) != (mode == "100755") {
+            if cfg!(unix) && repo.filemode && (disk.mode() & 0o100 != 0) != (mode == "100755") {
                 return Some(b'M');
             }
             if stat.matches(&disk) {
@@ -647,7 +748,7 @@ fn worktree_change(
             repo.scan.take(&repo.scan.hashes)?;
             let same = files
                 .read(path)
-                .and_then(|(data, _)| blob_matches(repo, &data, oid));
+                .and_then(|(data, _)| same_text(repo, &data, oid));
             (same != Some(true)).then_some(b'M')
         }
         "120000" if disk.is_symlink() => {

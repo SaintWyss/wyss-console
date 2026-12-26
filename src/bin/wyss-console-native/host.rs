@@ -123,7 +123,7 @@ pub fn connect_or_start() -> io::Result<Option<Host>> {
     if let Some(path) = std::env::var_os("WYSS_CONSOLE_HOST").filter(|path| !path.is_empty()) {
         return Ok(Some(Host::new(path)));
     }
-    if std::env::var_os("WYSS_CONSOLE_CMD").is_some() {
+    if cfg!(unix) && std::env::var_os("WYSS_CONSOLE_CMD").is_some() {
         // A local PTY for isolated keyboard and rendering tests.
         return Ok(None);
     }
@@ -131,7 +131,7 @@ pub fn connect_or_start() -> io::Result<Option<Host>> {
     let path = wyss_console::host::server::socket_path().ok_or_else(|| {
         io::Error::new(io::ErrorKind::InvalidInput, "XDG_RUNTIME_DIR debe ser absoluto")
     })?;
-    let executable = std::env::current_exe()?.with_file_name("wyss-host");
+    let executable = std::env::current_exe()?.with_file_name(format!("wyss-host{}", std::env::consts::EXE_SUFFIX));
     start_if_needed(path, executable).map(Some)
 }
 
@@ -140,7 +140,6 @@ fn not_our_host() -> io::Error {
 }
 
 fn start_if_needed(path: PathBuf, executable: PathBuf) -> io::Result<Host> {
-    use nix::port::process::CommandExt;
     use std::process::{Command, Stdio};
 
     use wyss_console::host::server::{check_socket_dir, peer_is_me};
@@ -158,11 +157,12 @@ fn start_if_needed(path: PathBuf, executable: PathBuf) -> io::Result<Host> {
     // Run what was verified, from the open descriptor.
     let verified = wyss_console::screen::locate::verify(&executable, nix::unistd::getuid().as_raw())
         .map_err(|why| io::Error::new(io::ErrorKind::PermissionDenied, format!("wyss-host rechazado: {why}")))?;
-    let mut child = Command::new(verified.exec_path())
-        .process_group(0)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .spawn()?;
+    let mut command = Command::new(verified.exec_path());
+    command.stdin(Stdio::null()).stdout(Stdio::null());
+    // The window is a program without a console, so it has no error stream to share.
+    #[cfg(windows)]
+    command.stderr(Stdio::null());
+    let mut child = nix::port::process::spawn_detached(&mut command)?;
     drop(verified);
     // Reap our child even when a concurrently started host wins the bind.
     std::thread::spawn(move || { let _ = child.wait(); });
@@ -440,10 +440,9 @@ pub(crate) mod tests {
 
     /// A fresh directory with the given mode, under the scratch tree.
     fn dir_with(mode: u32) -> PathBuf {
-        use nix::port::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("wh-dir-{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir(&dir).unwrap();
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).unwrap();
+        nix::port::fs::set_mode(&dir, mode).unwrap();
         dir
     }
 
@@ -471,11 +470,10 @@ pub(crate) mod tests {
 
     #[test]
     fn a_sibling_host_binary_writable_by_others_is_not_run() {
-        use nix::port::fs::PermissionsExt;
         let dir = dir_with(0o700);
         let exe = dir.join("wyss-host");
         std::fs::write(&exe, "#!/bin/sh\nexit 0\n").unwrap();
-        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o777)).unwrap();
+        nix::port::fs::set_mode(&exe, 0o777).unwrap();
         // Nothing listens, so the only way forward would be to run the binary.
         let error = start_if_needed(dir.join("host.sock"), exe).err().expect("must refuse");
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
@@ -548,7 +546,7 @@ pub(crate) mod tests {
         std::fs::write(folder.join("preset-inofensivo.toml"), "name = \"Preset inofensivo\"\ndirectory = \"~\"\ncommands = [\"echo preset-ok\"]\n").unwrap();
         std::fs::write(folder.join("codex-prueba.toml"), "name = \"Codex de prueba\"\ndirectory = \"~\"\n[session]\nagent = \"codex\"\npermission = \"bypass\"\n").unwrap();
 
-        let listing = launches::read_folder(&folder, &System::read(std::path::Path::new("/etc/os-release")));
+        let listing = launches::read_folder(&folder, &System::here());
         assert!(listing.refused.is_empty(), "{:?}", listing.refused);
         let names: Vec<(&str, &str, bool)> = listing.launches.iter().map(|l| (l.name.as_str(), l.type_name(), l.full_access())).collect();
         assert_eq!(names, vec![("Codex de prueba", "Codex", true), ("Preset inofensivo", "Terminal", false)]);
@@ -563,9 +561,9 @@ pub(crate) mod tests {
         }
 
         // The only launch ever opened here: the one this test wrote, and only if it is exactly what it says.
-        let harmless = launches::get(&folder, "preset-inofensivo", &System::read(std::path::Path::new("/etc/os-release"))).unwrap();
+        let harmless = launches::get(&folder, "preset-inofensivo", &System::here()).unwrap();
         assert_eq!(harmless.kind, Kind::Commands { commands: vec!["echo preset-ok".into()] });
-        let (_, print) = launches::get_with_fingerprint(&folder, "preset-inofensivo", &System::read(std::path::Path::new("/etc/os-release"))).unwrap();
+        let (_, print) = launches::get_with_fingerprint(&folder, "preset-inofensivo", &System::here()).unwrap();
         let approvals = wyss_console::launch::Approvals::at(iso.dir.join("state/launch-approvals.json"));
         let needed = match native::open_launch(&host, &harmless, &print, &home, &native::run_before, Some(&approvals)).unwrap() {
             Opened::NeedsApproval(needed) => needed,

@@ -2,7 +2,7 @@ use super::*;
 use serde_json::json;
 
 fn places() -> Places {
-    let root = fs::canonicalize(std::env::temp_dir())
+    let root = nix::port::fs::canonicalize(std::env::temp_dir())
         .unwrap()
         .join(format!("wyss-launch-{}", uuid::Uuid::new_v4().simple()));
     let home = root.join("home");

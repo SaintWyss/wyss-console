@@ -41,8 +41,8 @@ fn locate(name: &str, claude: &Path, codex: &Path) -> Result<(PathBuf, PathBuf),
 /// The file's text (lossy UTF-8), cut at [`MAX_BYTES`] with a closing line when longer.
 pub fn read(name: &str, claude: &Path, codex: &Path) -> Result<String, Refusal> {
     let (folder, path) = locate(name, claude, codex)?;
-    let folder = folder.canonicalize().map_err(|_| Refusal::Unreadable)?;
-    let real = path.canonicalize().map_err(|_| Refusal::Unreadable)?;
+    let folder = nix::port::fs::canonicalize(&folder).map_err(|_| Refusal::Unreadable)?;
+    let real = nix::port::fs::canonicalize(&path).map_err(|_| Refusal::Unreadable)?;
     if !real.starts_with(&folder) || !real.is_file() {
         return Err(Refusal::Unreadable);
     }

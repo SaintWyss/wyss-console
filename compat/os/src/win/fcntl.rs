@@ -97,14 +97,14 @@ pub enum FlockArg {
 /// A lock held until dropped. Windows locks are mandatory, so what is locked is one byte far past
 /// the end of any file: the contents stay readable to everybody.
 #[derive(Debug)]
-pub struct Flock(File);
+pub struct Flock<T = File>(File, std::marker::PhantomData<T>);
 const FAR: u32 = 0x7FFF_FFFF;
 fn far() -> OVERLAPPED {
     let mut place = OVERLAPPED::default();
     place.Anonymous.Anonymous.OffsetHigh = FAR;
     place
 }
-impl Flock {
+impl Flock<File> {
     pub fn lock(file: File, how: FlockArg) -> std::result::Result<Self, (File, Errno)> {
         let mut flags = 0;
         if matches!(how, FlockArg::LockExclusive | FlockArg::LockExclusiveNonblock) {
@@ -115,25 +115,25 @@ impl Flock {
         }
         // SAFETY: an open handle and a local structure that outlives this synchronous call.
         if unsafe { LockFileEx(nt::handle(nt::raw(&file)), flags, 0, 1, 0, &mut far()) } != 0 {
-            return Ok(Self(file));
+            return Ok(Self(file, std::marker::PhantomData));
         }
         let error = std::io::Error::last_os_error();
         let busy = error.raw_os_error() == Some(ERROR_LOCK_VIOLATION as i32);
         Err((file, if busy { Errno::EBUSY } else { error.into() }))
     }
 }
-impl std::ops::Deref for Flock {
+impl std::ops::Deref for Flock<File> {
     type Target = File;
     fn deref(&self) -> &File {
         &self.0
     }
 }
-impl std::ops::DerefMut for Flock {
+impl std::ops::DerefMut for Flock<File> {
     fn deref_mut(&mut self) -> &mut File {
         &mut self.0
     }
 }
-impl Drop for Flock {
+impl<T> Drop for Flock<T> {
     fn drop(&mut self) {
         // SAFETY: the handle is still open; closing it would release the lock too, later.
         unsafe { UnlockFileEx(nt::handle(nt::raw(&self.0)), 0, 1, 0, &mut far()) };

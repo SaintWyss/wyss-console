@@ -314,7 +314,7 @@ mod tests {
 
     #[test]
     fn a_registry_that_cannot_be_read_is_kept_aside_not_overwritten() {
-        let dir = std::fs::canonicalize(std::env::temp_dir())
+        let dir = nix::port::fs::canonicalize(std::env::temp_dir())
             .unwrap()
             .join(format!("wyss-registry-{}", uuid::Uuid::new_v4().simple()));
         store::private_dir(&dir).unwrap();
@@ -333,7 +333,7 @@ mod tests {
 
     #[test]
     fn a_backup_made_in_the_same_second_does_not_replace_the_one_before() {
-        let dir = std::fs::canonicalize(std::env::temp_dir())
+        let dir = nix::port::fs::canonicalize(std::env::temp_dir())
             .unwrap()
             .join(format!("wyss-registry-{}", uuid::Uuid::new_v4().simple()));
         store::private_dir(&dir).unwrap();
@@ -350,7 +350,7 @@ mod tests {
 
     #[test]
     fn schema_one_registry_preserves_saved_session_and_project_profiles() {
-        let dir = std::fs::canonicalize(std::env::temp_dir())
+        let dir = nix::port::fs::canonicalize(std::env::temp_dir())
             .unwrap()
             .join(format!("wyss-registry-{}", uuid::Uuid::new_v4().simple()));
         store::private_dir(&dir).unwrap();

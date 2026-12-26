@@ -281,7 +281,7 @@ mod tests {
     const KEY: &str = concat!("sk-ant-", "api03-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789");
 
     fn store() -> (CredentialStore, std::sync::Arc<MemoryStore>, PathBuf) {
-        let dir = fs::canonicalize(std::env::temp_dir())
+        let dir = nix::port::fs::canonicalize(std::env::temp_dir())
             .unwrap()
             .join(format!("wyss-cred-{}", uuid::Uuid::new_v4().simple()));
         let memory = MemoryStore::new();

@@ -575,7 +575,7 @@ fn codex_skill_enabled(entries: &[(PathBuf, bool)], file: &Path) -> bool {
     if entries.is_empty() {
         return true;
     }
-    let real = std::fs::canonicalize(file).ok();
+    let real = nix::port::fs::canonicalize(file).ok();
     // The last entry naming this file, by either of its paths, decides.
     entries
         .iter()
@@ -1403,8 +1403,8 @@ fn composite_of(
     } else {
         link.parent()?.join(target)
     };
-    let resolved = std::fs::canonicalize(&target).ok()?;
-    let base = std::fs::canonicalize(env.home.join(GSD_BASE)).ok()?;
+    let resolved = nix::port::fs::canonicalize(&target).ok()?;
+    let base = nix::port::fs::canonicalize(env.home.join(GSD_BASE)).ok()?;
     let version = resolved
         .strip_prefix(&base)
         .ok()?
@@ -1595,7 +1595,7 @@ pub fn plugin_packages(env: &Environment) -> Vec<Composite> {
         return Vec::new();
     };
     let enabled = enabled_plugins(env);
-    let Ok(cache_real) = std::fs::canonicalize(&cache) else {
+    let Ok(cache_real) = nix::port::fs::canonicalize(&cache) else {
         return Vec::new();
     };
     let mut packages = Vec::new();
@@ -1616,7 +1616,7 @@ pub fn plugin_packages(env: &Environment) -> Vec<Composite> {
             continue;
         };
         // The record is the provider's, but a path it names is still only read inside the cache.
-        let Ok(real) = std::fs::canonicalize(&path) else {
+        let Ok(real) = nix::port::fs::canonicalize(&path) else {
             continue;
         };
         if !real.starts_with(&cache_real) || real == cache_real {
@@ -1690,7 +1690,7 @@ pub fn codex_plugin_packages(env: &Environment) -> Vec<Composite> {
     let Some(configured) = config["plugins"].as_object() else {
         return Vec::new();
     };
-    let cache_real = std::fs::canonicalize(&cache).ok();
+    let cache_real = nix::port::fs::canonicalize(&cache).ok();
     let mut packages = Vec::new();
     for (key, switch) in configured.iter().take(MAX_PLUGINS) {
         let Some((plugin, marketplace)) = key.split_once('@') else {
@@ -1702,7 +1702,7 @@ pub fn codex_plugin_packages(env: &Environment) -> Vec<Composite> {
         let enabled = switch["enabled"].as_bool();
         // The one cached version, read only inside the cache: a link out of it is not followed.
         let installed = cache_real.as_ref().and_then(|cache_real| {
-            let folder = std::fs::canonicalize(cache.join(marketplace).join(plugin)).ok()?;
+            let folder = nix::port::fs::canonicalize(cache.join(marketplace).join(plugin)).ok()?;
             if !folder.starts_with(cache_real) {
                 return None;
             }
@@ -1879,6 +1879,8 @@ fn origin(home: &Path, folder: &Path, name: &str) -> String {
         |_| folder.display().to_string(),
         |rest| format!("~/{}", rest.display()),
     );
+    #[cfg(windows)]
+    let shown = shown.replace('\\', "/");
     format!("{shown}/{name}")
 }
 
@@ -2183,15 +2185,14 @@ mod tests {
         assert!(launch_scan(&launch_env(&home, None), "codex").truncated);
         fs::remove_file(pack.join("odd/SKILL.md")).unwrap();
         // So is a folder that cannot be read.
-        use nix::port::fs::PermissionsExt;
-        fs::set_permissions(pack.join("inner"), fs::Permissions::from_mode(0o000)).unwrap();
+        nix::port::fs::set_mode(pack.join("inner"), 0o000).unwrap();
         let unreadable = launch_scan(&launch_env(&home, None), "codex").truncated;
-        fs::set_permissions(pack.join("inner"), fs::Permissions::from_mode(0o755)).unwrap();
+        nix::port::fs::set_mode(pack.join("inner"), 0o755).unwrap();
         assert!(unreadable);
         // A folder path is ignored, as Codex ignores it; the last entry for a file wins.
         assert_eq!(codex.base_off.iter().collect::<Vec<_>>(), ["alpha"]);
         // The order of the entries decides, whichever of a skill's paths each one names.
-        let real = fs::canonicalize(file("beta")).unwrap();
+        let real = nix::port::fs::canonicalize(file("beta")).unwrap();
         fs::write(
             home.join(".codex/config.toml"),
             format!(

@@ -9,8 +9,9 @@ use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
 use nix::port::{
         fs::{MetadataExt, OpenOptionsExt},
-        process::CommandExt,
     };
+#[cfg(unix)]
+use nix::port::process::CommandExt;
 use std::{
     ffi::{OsStr, OsString},
     fs::{self, OpenOptions},
@@ -27,7 +28,7 @@ const SETTINGS: [&str; 2] = ["settings.json", "settings.local.json"];
 
 fn private(dir: &Path) -> bool {
     dir.is_absolute()
-        && fs::symlink_metadata(dir)
+        && nix::port::fs::lmeta(dir)
             .is_ok_and(|m| m.is_dir() && m.uid() == geteuid().as_raw() && m.mode() & 0o777 == 0o700)
 }
 
@@ -45,6 +46,7 @@ fn current(dir: &Path) -> Option<Uuid> {
     }
 }
 
+#[cfg(unix)]
 /// One word for sh or fish. fish reads backslash escapes inside single quotes and sh does not,
 /// so quotes and backslashes are written outside them.
 fn word(text: &str) -> String {
@@ -60,6 +62,7 @@ fn word(text: &str) -> String {
     out
 }
 
+#[cfg(unix)]
 /// Reads the status input once, keeps our reading, then runs the owner's own status line on it.
 /// The helper gets an empty environment; the owner's command keeps the one it always had.
 fn chain(exe: &Path, dir: &Path, theirs: &str) -> Option<String> {
@@ -75,6 +78,34 @@ fn chain(exe: &Path, dir: &Path, theirs: &str) -> Option<String> {
     ))
 }
 
+/// The status line of Windows goes through Git Bash when it is there and PowerShell when it is not.
+/// A plain word means the same to both; anything else needs PowerShell to unquote it.
+#[cfg(windows)]
+fn command(exe: &Path, dir: &Path, channel: &str) -> Option<String> {
+    let slashes = |path: &Path| path.to_str().map(|p| p.replace('\\', "/"));
+    let words = [slashes(exe)?, RECEIVE.to_owned(), slashes(dir)?, channel.to_owned()];
+    let plain = |w: &String| w.bytes().all(|b| b.is_ascii_alphanumeric() || b"/:._-".contains(&b));
+    if words.iter().all(plain) {
+        return Some(words.join(" "));
+    }
+    if words.iter().any(|w| w.contains(['"', '$', '`', '%', '!'])) {
+        return None;
+    }
+    let quoted = words.map(|w| format!("'{}'", w.replace('\'', "''"))).join(" ");
+    Some(format!("powershell -NoProfile -Command \"& {quoted}\""))
+}
+
+/// A hook: on Windows its program is started directly, with no shell between.
+#[cfg(windows)]
+fn callback(exe: &Path, dir: &Path) -> Option<Value> {
+    Some(json!({"type": "command", "command": exe.to_str()?, "args": [RECEIVE, dir.to_str()?, "events"], "timeout": 5}))
+}
+#[cfg(unix)]
+fn callback(exe: &Path, dir: &Path) -> Option<Value> {
+    Some(json!({"type": "command", "command": command(exe, dir, "events")?, "timeout": 2}))
+}
+
+#[cfg(unix)]
 fn command(exe: &Path, dir: &Path, channel: &str) -> Option<String> {
     let quote = |arg: &OsStr| arg.to_str().map(word);
     Some(format!(
@@ -106,7 +137,7 @@ fn status_key(path: &Path) -> Result<Option<Value>, ()> {
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)
         .map_err(drop)?;
-    let meta = file.metadata().map_err(drop)?;
+    let meta = nix::port::fs::fmeta(&file).map_err(drop)?;
     if !meta.is_file() || meta.uid() != geteuid().as_raw() || meta.len() > MAX_INPUT {
         return Err(());
     }
@@ -152,7 +183,7 @@ fn owner_status(config: &Path, project: &Path, home: Option<&Path>) -> Owner {
     }
 }
 
-fn compose(mut overlay: Value, status: Option<Value>, events: &str) -> Option<Value> {
+fn compose(mut overlay: Value, status: Option<Value>, events: &Value) -> Option<Value> {
     let map = overlay.as_object_mut()?;
     if let Some(line) = status {
         map.entry("statusLine").or_insert(line);
@@ -185,7 +216,7 @@ fn compose(mut overlay: Value, status: Option<Value>, events: &str) -> Option<Va
             .as_array_mut()?
             .push(json!({
                 "matcher": matcher,
-                "hooks": [{"type": "command", "command": events, "timeout": 2}]
+                "hooks": [events]
             }));
     }
     Some(overlay)
@@ -207,6 +238,7 @@ fn on_disk(exe: PathBuf) -> Option<PathBuf> {
     Some(path.into())
 }
 
+#[cfg(unix)]
 /// Runs after the shell's startup files so the status-line decision sees its effective config
 /// directory. A failed overlay falls back to the original arguments and gives no dispatch signal.
 pub fn launch(args: &[OsString]) -> io::Error {
@@ -228,6 +260,15 @@ pub fn launch(args: &[OsString]) -> io::Error {
     Command::new(program)
         .args(prepared.as_deref().unwrap_or(original))
         .exec()
+}
+
+/// The folder Claude reads its settings from when nobody chose another.
+#[cfg(windows)]
+pub(super) fn config_dir() -> Option<PathBuf> {
+    std::env::var_os("CLAUDE_CONFIG_DIR")
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".claude")))
 }
 
 pub(super) fn prepare(
@@ -257,12 +298,16 @@ pub(super) fn prepare(
     let status = match owned {
         Owner::Keep => None,
         Owner::None => Some(json!({ "type": "command", "command": command(exe, dir, "usage")? })),
+        // ponytail: on Windows an owner's own status line stays alone, so usage is not read from it.
+        #[cfg(windows)]
+        Owner::Line(_) => None,
+        #[cfg(unix)]
         Owner::Line(mut line) => {
             line["command"] = chain(exe, dir, line["command"].as_str()?)?.into();
             Some(line)
         }
     };
-    let overlay = compose(settings, status, &command(exe, dir, "events")?)?;
+    let overlay = compose(settings, status, &callback(exe, dir)?)?;
     let bytes = serde_json::to_vec(&overlay).ok()?;
     let path = dir.join("activity-settings.json");
     store::write_atomic(&path, &bytes).ok()?;
@@ -357,8 +402,7 @@ fn write_turn(dir: &Path, event: &str) -> Option<()> {
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(dir.join("turn.lock"))
         .ok()?;
-    if !file
-        .metadata()
+    if !nix::port::fs::fmeta(&file)
         .is_ok_and(|m| m.is_file() && m.uid() == geteuid().as_raw())
     {
         return None;
@@ -537,11 +581,11 @@ mod tests {
         let previous = json!({"statusLine":{"type":"command","command":"original"},
             "hooks":{"Stop":[{"matcher":"","hooks":[{"type":"command","command":"original stop"}]}]}});
         let ours = json!({"type":"command","command":"wyss"});
-        let next = compose(previous.clone(), Some(ours), "monitor").unwrap();
+        let next = compose(previous.clone(), Some(ours), &json!({"type": "command", "command": "monitor", "timeout": 2})).unwrap();
         assert_eq!(next["statusLine"], previous["statusLine"]);
         assert_eq!(next["hooks"]["Stop"][0], previous["hooks"]["Stop"][0]);
         assert_eq!(next["hooks"]["Stop"][1]["hooks"][0]["command"], "monitor");
-        assert!(compose(json!({"hooks":{"Stop":"unknown"}}), None, "monitor").is_none());
+        assert!(compose(json!({"hooks":{"Stop":"unknown"}}), None, &json!({})).is_none());
     }
 
     #[test]

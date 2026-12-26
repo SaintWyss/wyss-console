@@ -3,7 +3,7 @@ use serde_json::json;
 use nix::port::fs::PermissionsExt;
 
 fn places() -> Places {
-    let root = fs::canonicalize(std::env::temp_dir())
+    let root = nix::port::fs::canonicalize(std::env::temp_dir())
         .unwrap()
         .join(format!("wyss-dist-{}", uuid::Uuid::new_v4().simple()));
     let home = root.join("home");
@@ -12,7 +12,7 @@ fn places() -> Places {
     fs::create_dir_all(&home).unwrap();
     let tool = bin.join("kimi");
     fs::write(&tool, "#!/bin/sh\n").unwrap();
-    fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+    nix::port::fs::set_mode(&tool, 0o755).unwrap();
     Places {
         folder: home.join(".config/wyss-console/distributors"),
         launches: home.join(".config/wyss-console/launch"),

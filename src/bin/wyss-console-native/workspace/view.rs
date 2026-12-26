@@ -3329,7 +3329,6 @@ fn project_help(mode: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nix::port::fs::PermissionsExt;
     use std::{fs, path::PathBuf, process::Command};
 
     fn saved_launch() -> Launch {
@@ -3398,7 +3397,7 @@ mod tests {
                 "#!/bin/sh\nprintf x >> \"$HOME/probe-count\"\nprintf '1.0\\n'\n",
             )
             .unwrap();
-            fs::set_permissions(program, fs::Permissions::from_mode(0o700)).unwrap();
+            nix::port::fs::set_mode(program, 0o700).unwrap();
         }
         let release = root.join("os-release");
         fs::write(&release, "ID=cachyos\nNAME=CachyOS\n").unwrap();

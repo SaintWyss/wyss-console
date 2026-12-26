@@ -1,7 +1,7 @@
 //! The preference store and service against private temporary directories. Nothing here
 //! touches the account running the tests: every path is under a directory of its own.
 use super::*;
-use nix::port::fs::{DirBuilderExt, MetadataExt, PermissionsExt, symlink};
+use nix::port::fs::{DirBuilderExt, MetadataExt, symlink};
 use std::{
     fs,
     io,
@@ -56,7 +56,7 @@ impl Account {
             .create(self.dir())
             .unwrap();
         fs::write(self.file(), bytes).unwrap();
-        fs::set_permissions(self.file(), fs::Permissions::from_mode(0o600)).unwrap();
+        nix::port::fs::set_mode(self.file(), 0o600).unwrap();
     }
     fn names(&self) -> Vec<String> {
         let mut names: Vec<_> = fs::read_dir(self.dir())
@@ -524,7 +524,7 @@ fn a_file_others_can_read_or_write_is_not_read_at_all() {
         let account = Account::new();
         // Content that would be accepted if it were read: a different font size shows it.
         account.plant(&json(&changed()));
-        fs::set_permissions(account.file(), fs::Permissions::from_mode(mode)).unwrap();
+        nix::port::fs::set_mode(account.file(), mode).unwrap();
         let service = account.service();
         let view = service.read();
         assert_eq!(view.storage, Storage::Unsafe, "{mode:o}");
@@ -544,9 +544,9 @@ fn a_symlinked_file_is_never_followed_read_or_written() {
     let account = Account::new();
     let target = account.root.join("elsewhere.json");
     fs::write(&target, json(&changed())).unwrap();
-    fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).unwrap();
+    nix::port::fs::set_mode(&target, 0o600).unwrap();
     fs::create_dir_all(account.dir()).unwrap();
-    fs::set_permissions(account.dir(), fs::Permissions::from_mode(0o700)).unwrap();
+    nix::port::fs::set_mode(account.dir(), 0o700).unwrap();
     symlink(&target, account.file()).unwrap();
     let service = account.service();
     let view = service.read();
@@ -572,7 +572,7 @@ fn a_reset_removes_a_link_and_not_what_it_points_at() {
     let target = account.root.join("precious");
     fs::write(&target, b"keep").unwrap();
     fs::create_dir_all(account.dir()).unwrap();
-    fs::set_permissions(account.dir(), fs::Permissions::from_mode(0o700)).unwrap();
+    nix::port::fs::set_mode(account.dir(), 0o700).unwrap();
     symlink(&target, account.file()).unwrap();
     account.service().reset().unwrap();
     assert!(fs::symlink_metadata(account.file()).is_err());
@@ -606,7 +606,7 @@ fn a_directory_others_can_enter_is_unavailable_and_left_alone() {
     for mode in [0o755, 0o750, 0o770, 0o777, 0o500] {
         let account = Account::new();
         account.plant(&json(&changed()));
-        fs::set_permissions(account.dir(), fs::Permissions::from_mode(mode)).unwrap();
+        nix::port::fs::set_mode(account.dir(), mode).unwrap();
         let service = account.service();
         let view = service.read();
         assert_eq!(view.storage, Storage::Unavailable, "{mode:o}");
@@ -622,7 +622,7 @@ fn a_directory_others_can_enter_is_unavailable_and_left_alone() {
             "{mode:o}"
         );
         // Nothing in it was touched.
-        fs::set_permissions(account.dir(), fs::Permissions::from_mode(0o700)).unwrap();
+        nix::port::fs::set_mode(account.dir(), 0o700).unwrap();
         assert_eq!(
             fs::read(account.file()).unwrap(),
             json(&changed()),

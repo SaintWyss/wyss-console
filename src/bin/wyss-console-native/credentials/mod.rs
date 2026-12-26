@@ -9,7 +9,7 @@ use std::{
 
 use gtk::{gio, glib, prelude::*};
 use wyss_console::{
-    agentconfig::{SecretToolStore, Vault},
+    agentconfig::{Vault, system_store},
     credentials::{CredentialError, CredentialStore, MAX_NAME, Meta, Provider},
 };
 
@@ -45,7 +45,7 @@ fn store() -> Result<Arc<CredentialStore>, CredentialError> {
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state")))
         .ok_or(CredentialError::StoreUnavailable)?
         .join("wyss-console/credentials");
-    let vault = Vault::new(Box::new(SecretToolStore::new()));
+    let vault = Vault::new(system_store());
     let store = Arc::new(CredentialStore::open(directory, vault)?);
     *existing = Some(Arc::clone(&store));
     Ok(store)

@@ -15,7 +15,7 @@ use std::path::Path;
 pub(super) fn roots(env: &Environment) -> Result<ApprovedRoots, InvalidRoot> {
     let mut roots = vec![
         env.codex_dir(),
-        env.system.join("codex"),
+        env.codex_system(),
         env.agents_skills_dir(),
     ];
     if let Some(project) = &env.project {
@@ -29,7 +29,7 @@ pub(super) fn roots(env: &Environment) -> Result<ApprovedRoots, InvalidRoot> {
 pub(super) fn read(reader: &ConfigReader, env: &Environment, sink: &mut Sink) {
     let bounds = *sink.bounds();
     let dir = env.codex_dir();
-    let system = env.system.join("codex");
+    let system = env.codex_system();
 
     let requirements = sink.document(
         reader,

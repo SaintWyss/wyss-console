@@ -6,7 +6,7 @@ use super::{
 use std::{fs, path::PathBuf};
 
 fn store() -> (ProfileStore, PathBuf) {
-    let dir = fs::canonicalize(std::env::temp_dir())
+    let dir = nix::port::fs::canonicalize(std::env::temp_dir())
         .unwrap()
         .join(format!("wyss-profiles-{}", uuid::Uuid::new_v4().simple()));
     (ProfileStore::open(dir.join("profiles")).unwrap(), dir)

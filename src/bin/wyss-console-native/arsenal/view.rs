@@ -1043,7 +1043,7 @@ fn read_sync() -> Status {
     let Some(paths) = sync::Paths::from_env() else {
         return Status::default();
     };
-    let host = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
+    let host = nix::port::hostname();
     sync::read_status(&paths, host.trim())
 }
 

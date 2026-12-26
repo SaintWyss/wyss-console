@@ -67,6 +67,7 @@ fn recorded_name(entry: &GuideEntry, sets: &[GuideSet]) -> String {
 fn source_origin(source: crate::agentconfig::SourceKey) -> &'static str {
     use crate::agentconfig::SourceKey::*;
     match source {
+        ClaudeManagedSettings if cfg!(windows) => r"C:\Program Files\ClaudeCode\managed-settings.json",
         ClaudeManagedSettings => "/etc/claude-code/managed-settings.json",
         ClaudeUserSettings => "$CLAUDE_CONFIG_DIR/settings.json or ~/.claude/settings.json",
         ClaudeUserState => "$CLAUDE_CONFIG_DIR/.claude.json or ~/.claude.json",
@@ -77,7 +78,9 @@ fn source_origin(source: crate::agentconfig::SourceKey) -> &'static str {
         ClaudeProjectMcp => ".mcp.json",
         ClaudeProjectSkills => ".claude/skills",
         ClaudeProjectRules => ".claude/rules",
+        CodexSystemRequirements if cfg!(windows) => r"%ProgramData%\OpenAI\Codex\requirements.toml",
         CodexSystemRequirements => "/etc/codex/requirements.toml",
+        CodexSystemManaged if cfg!(windows) => r"%ProgramData%\OpenAI\Codex\managed_config.toml",
         CodexSystemManaged => "/etc/codex/managed_config.toml",
         CodexUserConfig => "$CODEX_HOME/config.toml or ~/.codex/config.toml",
         CodexUserHooks => "$CODEX_HOME/hooks.json or ~/.codex/hooks.json",
@@ -260,7 +263,7 @@ fn hook_script_name(command: &str) -> Option<&str> {
                     && !matches!(*word, "bash" | "sh" | "python" | "python3" | "node")
             })
         })
-        .and_then(|word| word.rsplit('/').next())
+        .and_then(|word| word.rsplit(std::path::is_separator).next())
 }
 
 fn hint_uses(text: &str) -> Vec<String> {

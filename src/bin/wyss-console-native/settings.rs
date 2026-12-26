@@ -1,6 +1,8 @@
 use std::cell::{Cell, RefCell};
 use std::io::{self, Read};
-use nix::port::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+#[cfg(unix)]
+use nix::port::fs::MetadataExt;
+use nix::port::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -82,7 +84,7 @@ fn save_landing(page: Landing) -> Result<(), SettingsFailure> {
                 .mode(0o700)
                 .create(dir)?;
         }
-        let meta = match std::fs::symlink_metadata(dir) {
+        let meta = match nix::port::fs::lmeta(dir) {
             Err(error) if error.kind() == io::ErrorKind::NotFound && page == Landing::Console => {
                 return Ok(());
             }
@@ -992,7 +994,7 @@ fn build_host_stop(panel: &gtk::Box, window: &gtk::ApplicationWindow, host: Host
 }
 
 fn build_lifecycle(panel: &gtk::Box, host: Option<Host>) {
-    use wyss_console::host::persistence::{Facts, Placement, Sources, read_facts, to_json};
+    use wyss_console::host::persistence::{here, to_json};
 
     panel.append(&label(&tr("Terminals after the window closes"), "lbl"));
     let note = label(&tr("Reading…"), "hint");
@@ -1015,15 +1017,7 @@ fn build_lifecycle(panel: &gtk::Box, host: Option<Host>) {
                     )
                     .ok();
             }
-            let facts = Sources::system().as_ref().map_or(
-                Facts {
-                    linger: None,
-                    kill_user_processes: false,
-                    placement: Placement::Unknown,
-                },
-                read_facts,
-            );
-            Some(to_json(&facts))
+            Some(to_json(&here()))
         })
         .await
         .ok()
@@ -1077,6 +1071,7 @@ fn build_lifecycle(panel: &gtk::Box, host: Option<Host>) {
                 "window_close" => t!("Closing this window"),
                 "window_detach" => t!("Leaving a terminal (detach)"),
                 "screen_lock" => t!("Locking the screen"),
+                "logout" => t!("Signing out"),
                 "logout_with_lingering" => t!("Logging out, lingering on"),
                 "logout_without_lingering" => t!("Logging out, lingering off"),
                 "suspend_resume" => t!("Suspend and resume"),
@@ -1108,6 +1103,7 @@ const _: &[&str] = &[
     ),
     t!("A window that leaves detaches its terminals; the host closes none of them."),
     t!("Locking the screen keeps the session and changes no process."),
+    t!("Windows ends every program of the account when it signs out."),
     t!("With lingering the user's manager keeps running after the last session ends."),
     t!(
         "Without lingering the user's manager stops with the last session, and what runs inside it stops too."
@@ -1239,7 +1235,7 @@ mod tests {
                 let owners = config
                     .ancestors()
                     .filter_map(|path| {
-                        std::fs::symlink_metadata(path)
+                        nix::port::fs::lmeta(path)
                             .ok()
                             .map(|meta| (path, meta.uid()))
                     })

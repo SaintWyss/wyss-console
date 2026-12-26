@@ -2,7 +2,6 @@
 //! the process that runs. A fake agent prints what it received; each recipe is run for real
 //! through the shells installed here.
 use super::recipe::{Family, family, recipe, recipe_pinned, recipe_with_version_guard};
-use nix::port::fs::PermissionsExt;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -10,7 +9,7 @@ use std::{
 };
 
 fn fake_agent() -> (PathBuf, PathBuf) {
-    let dir = fs::canonicalize(std::env::temp_dir())
+    let dir = nix::port::fs::canonicalize(std::env::temp_dir())
         .unwrap()
         .join(format!("wyss-recipe-{}", uuid::Uuid::new_v4().simple()));
     fs::create_dir_all(&dir).unwrap();
@@ -20,7 +19,7 @@ fn fake_agent() -> (PathBuf, PathBuf) {
         "#!/bin/sh\nprintf 'argc=%s\\n' \"$#\"\nfor a in \"$@\"; do printf '[%s]\\n' \"$a\"; done\nprintf 'pid=%s\\nENV=%s\\n' \"$$\" \"$WYSS_FIXTURE\"\n",
     )
     .unwrap();
-    fs::set_permissions(&agent, fs::Permissions::from_mode(0o755)).unwrap();
+    nix::port::fs::set_mode(&agent, 0o755).unwrap();
     (dir, agent)
 }
 
@@ -111,13 +110,13 @@ fn a_multiline_instruction_word_with_backticks_arrives_whole() {
 #[test]
 fn the_agent_replaces_the_shell_so_the_terminals_process_is_the_agent() {
     // `exec` leaves one process: the pid the agent prints is the pid the shell had.
-    let dir = fs::canonicalize(std::env::temp_dir())
+    let dir = nix::port::fs::canonicalize(std::env::temp_dir())
         .unwrap()
         .join(format!("wyss-recipe-pid-{}", uuid::Uuid::new_v4().simple()));
     fs::create_dir_all(&dir).unwrap();
     let agent = dir.join("who");
     fs::write(&agent, "#!/bin/sh\necho $PPID\n").unwrap();
-    fs::set_permissions(&agent, fs::Permissions::from_mode(0o755)).unwrap();
+    nix::port::fs::set_mode(&agent, 0o755).unwrap();
     for shell in ["/usr/bin/bash", "/usr/bin/zsh", "/usr/bin/fish"] {
         if !Path::new(shell).exists() {
             continue;
@@ -154,7 +153,7 @@ fn a_shell_without_a_recipe_starts_the_agent_directly_and_says_so() {
 }
 
 fn bash_version_guard_fixture(tag: &str, shell_version: &str, on_start: &str) -> (PathBuf, std::process::Output) {
-    let root = fs::canonicalize(std::env::temp_dir())
+    let root = nix::port::fs::canonicalize(std::env::temp_dir())
         .unwrap()
         .join(format!("wyss-{tag}-{}", uuid::Uuid::new_v4().simple()));
     let (home, known, shell_path) = (root.join("home"), root.join("known"), root.join("shell"));
@@ -174,7 +173,7 @@ fn bash_version_guard_fixture(tag: &str, shell_version: &str, on_start: &str) ->
             format!("#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then printf '%s\\n' '{version}'; exit 0; fi\n{on_start}\n"),
         )
         .unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        nix::port::fs::set_mode(&path, 0o755).unwrap();
     }
     let words = ["fake-cli", "--model", "sonnet"].map(str::to_owned);
     let made = recipe_with_version_guard(shell, &words, &known.join("fake-cli"), Some("2.1.309 (Claude Code)"));
@@ -226,7 +225,7 @@ fn a_matching_shell_resolved_cli_is_marked_before_that_same_binary_starts() {
 
 #[test]
 fn the_version_guard_runs_for_each_supported_shell_family() {
-    let root = fs::canonicalize(std::env::temp_dir())
+    let root = nix::port::fs::canonicalize(std::env::temp_dir())
         .unwrap()
         .join(format!(
             "wyss-version-shells-{}",
@@ -252,7 +251,7 @@ fn the_version_guard_runs_for_each_supported_shell_family() {
             ),
         )
         .unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        nix::port::fs::set_mode(&path, 0o755).unwrap();
     }
     fs::write(
         home.join(".bashrc"),
@@ -432,7 +431,7 @@ fn codex_home_seen(shell_name: &str, pin: Option<&str>, versioned: bool) -> Opti
         eprintln!("skipped: {shell_name} is not installed");
         return None;
     }
-    let root = fs::canonicalize(std::env::temp_dir())
+    let root = nix::port::fs::canonicalize(std::env::temp_dir())
         .unwrap()
         .join(format!("wyss-pin-{}", uuid::Uuid::new_v4().simple()));
     let (home, bin, config) = (root.join("home"), root.join("bin"), root.join("config"));
@@ -445,7 +444,7 @@ fn codex_home_seen(shell_name: &str, pin: Option<&str>, versioned: bool) -> Opti
         "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 1.0; exit 0; fi\nprintf 'CODEX_HOME=[%s]\\n' \"$CODEX_HOME\"\n",
     )
     .unwrap();
-    fs::set_permissions(&agent, fs::Permissions::from_mode(0o755)).unwrap();
+    nix::port::fs::set_mode(&agent, 0o755).unwrap();
     // The owner's start-up file exports the owner's folder, as a real one could.
     let export = "export CODEX_HOME=/owner\n";
     fs::write(home.join(".bashrc"), export).unwrap();
@@ -518,14 +517,14 @@ fn secret_launch(shell: &str, lock_folder: bool) -> Option<(String, String, Opti
         ),
     )
     .unwrap();
-    fs::set_permissions(&agent, fs::Permissions::from_mode(0o755)).unwrap();
+    nix::port::fs::set_mode(&agent, 0o755).unwrap();
     let held = dir.join("held");
     fs::create_dir(&held).unwrap();
     let token = held.join("oauth-token");
     fs::write(&token, "fixture-token-1\n").unwrap();
     if lock_folder {
         // Readable, but nothing in it can be removed.
-        fs::set_permissions(&held, fs::Permissions::from_mode(0o500)).unwrap();
+        nix::port::fs::set_mode(&held, 0o500).unwrap();
     }
     let words = vec!["token-agent".to_owned()];
     let made = super::recipe::recipe_pinned_secret(&shell, &words, &agent, Some("9.9"), None, true);
@@ -542,7 +541,7 @@ fn secret_launch(shell: &str, lock_folder: bool) -> Option<(String, String, Opti
         .output()
         .unwrap();
     let still = token.exists();
-    let _ = fs::set_permissions(&held, fs::Permissions::from_mode(0o700));
+    let _ = nix::port::fs::set_mode(&held, 0o700);
     let seen = fs::read_to_string(&probe).unwrap_or_default();
     let printed = String::from_utf8_lossy(&out.stdout).into_owned();
     let _ = fs::remove_dir_all(&dir);

@@ -23,7 +23,10 @@ use crate::selection::{self, Mode, Pos, Selection};
 use crate::view::TermView;
 
 /// IBM Plex Mono when installed (the Console's font); pango falls back to the system monospace.
+#[cfg(unix)]
 const FONT: &str = "IBM Plex Mono, Monospace";
+#[cfg(windows)]
+const FONT: &str = "IBM Plex Mono, Cascadia Mono, Consolas, Segoe UI Symbol, monospace";
 const PAD: f32 = 4.0;
 const READ_BLOCK: usize = 256 * 1024;
 const WHEEL_LINES: f64 = 3.0;
@@ -325,6 +328,8 @@ struct State {
     pty: Option<Pty>,
     input: Input,
     input_revision: StdCell<u64>,
+    #[cfg(windows)]
+    resize_turn: StdCell<u32>,
     cell_w: StdCell<f64>,
     cell_h: StdCell<f64>,
     size: StdCell<(usize, usize)>,
@@ -633,6 +638,8 @@ impl Terminal {
             pty,
             input,
             input_revision: StdCell::new(0),
+            #[cfg(windows)]
+            resize_turn: StdCell::new(0),
             cell_w: StdCell::new(8.0),
             pointer: StdCell::new((0.0, 0.0)),
             cell_h: StdCell::new(16.0),
@@ -659,7 +666,7 @@ impl Terminal {
             let (d, r) = (state.clone(), state.clone());
             TermView::new(
                 Box::new(move |snap, w, h| draw(snap, &d, w, h)),
-                Box::new(move |w, h| resize(&r, w, h)),
+                Box::new(move |w, h| resize_soon(&r, w, h)),
             )
         };
         measure_font(&area, &state);
@@ -1016,6 +1023,24 @@ fn measure_font(area: &TermView, state: &State) {
     state.cell_h.set(((metrics.ascent() + metrics.descent()) as f64 / scale).ceil());
 }
 
+/// ConPTY repaints the screen at every size, and a repaint of the size before lands on the wrong
+/// rows: while the window is being dragged only the size it rests at is applied.
+#[cfg(windows)]
+fn resize_soon(state: &Rc<State>, w: i32, h: i32) {
+    let turn = state.resize_turn.get().wrapping_add(1);
+    state.resize_turn.set(turn);
+    let state = Rc::downgrade(state);
+    glib::timeout_add_local_once(Duration::from_millis(100), move || {
+        if let Some(state) = state.upgrade().filter(|state| state.resize_turn.get() == turn) {
+            resize(&state, w, h);
+        }
+    });
+}
+#[cfg(unix)]
+fn resize_soon(state: &Rc<State>, w: i32, h: i32) {
+    resize(state, w, h);
+}
+
 fn resize(state: &State, w: i32, h: i32) {
     let cols = (((w as f64) - 2.0 * PAD as f64) / state.cell_w.get()).floor().max(2.0) as usize;
     let lines = (((h as f64) - 2.0 * PAD as f64) / state.cell_h.get()).floor().max(1.0) as usize;
@@ -1148,7 +1173,11 @@ fn build_row(ctx: &pango::Context, font: &pango::FontDescription, cells: &[Cell]
         if cell.wide == Wide::Spacer {
             continue;
         }
-        let wide = cell.wide == Wide::Double;
+        // On Windows another font supplies the symbols, with its own width: each goes alone, so it
+        // does not push the ones after it.
+        let symbol = cfg!(windows)
+            && cell.text().chars().next().is_some_and(|c| c >= '\u{2190}' && !('\u{2500}'..='\u{259f}').contains(&c));
+        let wide = cell.wide == Wide::Double || symbol;
         if wide {
             flush_run(&mut layouts, &mut run);
         }
@@ -1204,9 +1233,12 @@ fn build_row(ctx: &pango::Context, font: &pango::FontDescription, cells: &[Cell]
             snap.append_color(&rgba, &graphene::Rect::new(x(x0), (y0 * ch).round(), x(x1) - x(x0), (y1 * ch).round() - (y0 * ch).round()));
         }
     }
+    // And with its own height: all of them stand on the main font's baseline.
+    let base = cfg!(windows).then(|| ctx.metrics(Some(font), None).ascent());
     for (col, layout) in &layouts {
         snap.save();
-        snap.translate(&graphene::Point::new(PAD + *col as f32 * cw, 0.0));
+        let y = base.map_or(0.0, |base| ((base - layout.baseline()) as f32 / pango::SCALE as f32).round());
+        snap.translate(&graphene::Point::new(PAD + *col as f32 * cw, y));
         snap.append_layout(layout, &rgba(pal.fg));
         snap.restore();
     }

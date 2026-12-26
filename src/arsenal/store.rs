@@ -1370,6 +1370,7 @@ fn valid_path(path: &str) -> bool {
                 && part != ".."
                 && part.len() <= 128
                 && !part.contains('\\')
+                && !(cfg!(windows) && part.contains(':'))
                 && !part.chars().any(char::is_control)
         })
 }
