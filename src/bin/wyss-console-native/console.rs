@@ -1100,13 +1100,22 @@ impl Ui {
             for (_, session) in self.tab_agents(i) {
                 let Some(signal) = activity::news(old, &self.activity.borrow(), &session) else { continue };
                 let title = self.tabs.borrow().get(i).map(|t| t.title.clone().unwrap_or_else(|| format!("{} {}", tr("Terminal"), t.n))).unwrap_or_default();
-                let note = gtk::gio::Notification::new(&title);
-                note.set_body(activity::text(signal).as_deref());
-                if signal != Signal::Done {
-                    note.set_priority(gtk::gio::NotificationPriority::High);
+                #[cfg(windows)]
+                {
+                    let (app, target) = (app.clone(), session.to_variant());
+                    let text = activity::text(signal).unwrap_or_default();
+                    nix::port::notice::show(&session, &title, &text, move || app.activate_action("show-session", Some(&target)));
                 }
-                note.set_default_action_and_target_value("app.show-session", Some(&session.to_variant()));
-                app.send_notification(Some(&session), &note);
+                #[cfg(unix)]
+                {
+                    let note = gtk::gio::Notification::new(&title);
+                    note.set_body(activity::text(signal).as_deref());
+                    if signal != Signal::Done {
+                        note.set_priority(gtk::gio::NotificationPriority::High);
+                    }
+                    note.set_default_action_and_target_value("app.show-session", Some(&session.to_variant()));
+                    app.send_notification(Some(&session), &note);
+                }
             }
         }
     }
@@ -1116,6 +1125,9 @@ impl Ui {
         let i = self.active.get();
         if let Some(app) = self.win.application().filter(|_| self.watching(i)) {
             for (_, session) in self.tab_agents(i) {
+                #[cfg(windows)]
+                nix::port::notice::withdraw(Some(&session));
+                #[cfg(unix)]
                 app.withdraw_notification(&session);
             }
         }

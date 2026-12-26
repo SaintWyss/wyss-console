@@ -12,6 +12,12 @@ fn main() {
         // `ghostty-vt.dll` sits beside the executable; its import library comes from the search
         // path of `tools/windows/env.sh`. The window is a program without a console.
         println!("cargo:rustc-link-lib=dylib=ghostty-vt");
+        // Icon, version and manifest of the window, compiled by `tools/windows/package.sh`.
+        println!("cargo:rerun-if-env-changed=WYSS_WIN_RESOURCES");
+        if let Ok(resources) = env::var("WYSS_WIN_RESOURCES") {
+            println!("cargo:rerun-if-changed={resources}");
+            println!("cargo:rustc-link-arg-bin=wyss-console={resources}");
+        }
         return;
     }
     let lib = Path::new(&env::var("CARGO_MANIFEST_DIR").unwrap()).join("third_party/ghostty/lib");

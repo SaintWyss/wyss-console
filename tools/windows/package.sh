@@ -4,9 +4,17 @@
 set -euo pipefail
 export LC_ALL=C
 out=${1:?usage: package.sh <new folder>}
+: "${WYSS_WIN_RC:?command that compiles resources, such as zig rc}"
 : "${WYSS_WIN_SYSROOT:?folder of MSYS2 that holds clang64}" "${WYSS_WIN_GHOSTTY:?ghostty-vt.dll}"
 target=x86_64-pc-windows-gnullvm
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.."
+# Icon, version and manifest of the window.
+version=$(sed -nE '0,/^version = "(.*)"/s//\1/p' Cargo.toml)
+work=$(mktemp -d); trap 'rm -r -- "$work"' EXIT
+cp -- tools/windows/wyss-console.{ico,manifest} "$work/"
+sed -e "s/WYSS_NUMBERS/${version//./,},0/" -e "s/WYSS_TEXT/\"$version\"/" tools/windows/wyss-console.rc > "$work/app.rc"
+(cd -- "$work" && $WYSS_WIN_RC app.rc app.res)
+export WYSS_WIN_RESOURCES="$work/app.res"
 cargo build --release --offline --locked --bins --target "$target"
 [[ ! -e $out ]] || { echo "package.sh: $out already exists" >&2; exit 1; }
 mkdir -p -- "$out/bin" "$out/share/glib-2.0"

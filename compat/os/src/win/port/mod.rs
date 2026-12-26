@@ -5,6 +5,7 @@ pub mod fd;
 pub mod ffi;
 pub mod fs;
 pub mod net;
+pub mod notice;
 pub mod process;
 
 /// Gives the process the environment the rest of the Console reads: `HOME` is the profile folder
