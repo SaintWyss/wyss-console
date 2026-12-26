@@ -203,12 +203,20 @@ struct Deadline<'a> {
 
 impl io::Read for Deadline<'_> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let left = self.end.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            return Err(io::ErrorKind::TimedOut.into());
+        loop {
+            let left = self.end.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            // On Windows closing a connection from another thread (`Conns::admit` does) does not
+            // wake a read that already waits on it: it waits in short turns and sees it closed.
+            let turn = if cfg!(windows) { left.min(EVICTION_WAIT / 4) } else { left };
+            self.stream.set_read_timeout(Some(turn))?;
+            match io::Read::read(&mut &*self.stream, buf) {
+                Err(error) if turn < left && matches!(error.kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock) => {}
+                done => return done,
+            }
         }
-        self.stream.set_read_timeout(Some(left))?;
-        io::Read::read(&mut &*self.stream, buf)
     }
 }
 
@@ -487,6 +495,7 @@ mod tests {
         assert_eq!(std::os::unix::fs::PermissionsExt::mode(&nix::port::fs::meta(&socket).unwrap().permissions()) & 0o777, 0o600);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_symlinked_directory_is_refused() {
         let base = std::env::var_os("WYSS_TEST_SCRATCH")

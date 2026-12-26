@@ -191,9 +191,7 @@ impl Composition {
 }
 
 fn read_file(root: &Path, relative: &Path, budget: &mut usize) -> Result<String, Omission> {
-    let path = root
-        .join(relative)
-        .canonicalize()
+    let path = nix::port::fs::canonicalize(root.join(relative))
         .map_err(|_| Omission::Unreadable)?;
     let relative = path
         .strip_prefix(root)

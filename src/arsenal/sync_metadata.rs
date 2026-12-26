@@ -671,10 +671,8 @@ fn move_file(from: &Dir, name: &str, to: &Dir, destination: &str) -> Result<(), 
 }
 
 fn sync_dirs(directory: &Dir, backups: &Dir) -> Result<(), String> {
-    backups
-        .file
-        .sync_all()
-        .and_then(|()| directory.file.sync_all())
+    nix::port::fs::sync_dir(&backups.file)
+        .and_then(|()| nix::port::fs::sync_dir(&directory.file))
         .map_err(|e| e.to_string())
 }
 

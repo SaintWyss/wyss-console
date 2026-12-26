@@ -138,6 +138,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
     fn a_folder_anybody_can_write_is_refused_whether_it_is_the_project_or_above_it() {
         let home = home();
         let open = folder(&home, "open", 0o777);

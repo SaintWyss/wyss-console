@@ -270,6 +270,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
     fn repeated_version_queries_share_the_probe_and_invalidate_on_change() {
         let root = std::env::temp_dir().join(format!("version-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&root).unwrap();

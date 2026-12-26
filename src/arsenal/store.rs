@@ -1630,6 +1630,7 @@ mod tests {
         reopened.db.busy_timeout(Duration::from_millis(50)).unwrap();
         assert_eq!(reopened.import(&skill("other", b"x")), Err(Error::Busy));
         holder.execute_batch("ROLLBACK;").unwrap();
+        drop((holder, reopened));
         std::fs::remove_file(path).unwrap();
     }
 

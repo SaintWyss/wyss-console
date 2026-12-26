@@ -1,6 +1,7 @@
 //! The parser helper as a real process: its protocol, what it refuses, and the isolation it puts
 //! on itself (each layer observed from the inside by the probe, with a baseline that shows the
 //! forbidden thing is possible without the layer).
+#![cfg(unix)]
 
 use std::{
     io::{Read, Write},

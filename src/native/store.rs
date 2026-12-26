@@ -47,12 +47,12 @@ pub(super) fn write_atomic_staged(path: &Path, bytes: &[u8]) -> Result<(), Atomi
 }
 
 #[cfg(unix)]
-fn sync_dir(dir: &Path) -> io::Result<()> {
+pub(super) fn sync_dir(dir: &Path) -> io::Result<()> {
     fs::File::open(dir)?.sync_all()
 }
 /// NTFS journals the rename itself.
 #[cfg(windows)]
-fn sync_dir(_: &Path) -> io::Result<()> {
+pub(super) fn sync_dir(_: &Path) -> io::Result<()> {
     Ok(())
 }
 

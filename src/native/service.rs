@@ -159,7 +159,7 @@ mod project_instruction_tests {
         assert!(!list.contains(&root.join("CLAUDE.local.md").display().to_string()));
         assert!(!list.contains(&owner.join("CLAUDE.md").display().to_string()));
         assert!(!list.contains(&format!("{}/**", owner.join("rules").display())));
-        assert!(list.contains(&format!("{}/**", project.display())));
+        assert!(list.contains(&project_glob(project.to_str().unwrap())));
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -202,7 +202,7 @@ mod project_instruction_tests {
         fs::create_dir_all(&owner).unwrap();
         fs::create_dir_all(&project).unwrap();
         let list = project_instruction_excludes(&project, &owner, None).unwrap();
-        assert!(list.contains(&format!("{}/**", project.display())));
+        assert!(list.contains(&project_glob(project.to_str().unwrap())));
         let overlay =
             project_instruction_overlay(r#"{"skillOverrides":{"design":"off"}}"#, &list).unwrap();
         let value: serde_json::Value = serde_json::from_str(&overlay).unwrap();
@@ -211,9 +211,9 @@ mod project_instruction_tests {
             value["claudeMdExcludes"]
                 .as_array()
                 .unwrap()
-                .contains(&serde_json::json!(format!("{}/**", project.display())))
+                .contains(&serde_json::json!(project_glob(project.to_str().unwrap())))
         );
-        assert!(list.contains(&root.join("parent/CLAUDE.md").display().to_string()));
+        assert!(list.contains(&project_glob(root.join("parent/CLAUDE.md").to_str().unwrap()).trim_end_matches("/**").to_owned()));
         assert!(
             !list
                 .iter()
@@ -888,11 +888,8 @@ impl NativeService {
         if path.len() > 4096 {
             return Err(invalid());
         }
-        let canonical = Path::new(path).canonicalize().map_err(|_| invalid())?;
-        let in_home = self
-            .inner
-            .home
-            .canonicalize()
+        let canonical = nix::port::fs::canonicalize(path).map_err(|_| invalid())?;
+        let in_home = nix::port::fs::canonicalize(&self.inner.home)
             .is_ok_and(|home| canonical.starts_with(home));
         (canonical.is_dir() && (known || in_home))
             .then_some(canonical)
@@ -1207,7 +1204,7 @@ impl NativeService {
                 .ok_or_else(|| NativeError::new("store_unavailable"))?;
             let owner = launch_home_codex::CodexOwner::from_process(&home);
             if ["AGENTS.override.md", "AGENTS.md"].iter().any(|name| {
-                owner.dir.join(name).canonicalize().is_ok_and(|target| target.starts_with(&project))
+                nix::port::fs::canonicalize(owner.dir.join(name)).is_ok_and(|target| target.starts_with(&project))
             }) {
                 return Err(NativeError::new("arsenal_project_glob"));
             }
@@ -1446,7 +1443,7 @@ impl NativeService {
                 || launch_home_codex::CodexOwner::from_process(&self.inner.home).dir,
                 |(_, path)| PathBuf::from(path),
             );
-            direct.canonicalize().ok().map(|executable| (home, executable))
+            nix::port::fs::canonicalize(&direct).ok().map(|executable| (home, executable))
         } else {
             None
         };

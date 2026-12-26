@@ -45,6 +45,7 @@ fn run(shell: &str, dir: &Path, words: &[&str]) -> Option<String> {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn every_shell_family_passes_words_as_words_and_runs_the_agent() {
     let (dir, _agent) = fake_agent();
     // Words that would be damaged by being parsed as text: spaces, quotes, `$`, a glob, an
@@ -82,6 +83,7 @@ fn every_shell_family_passes_words_as_words_and_runs_the_agent() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn a_multiline_instruction_word_with_backticks_arrives_whole() {
     // The owner's choices go to Codex as one `-c` word: several lines, quotes, `$` and backticks.
     let (dir, _agent) = fake_agent();
@@ -191,6 +193,7 @@ fn bash_version_guard_fixture(tag: &str, shell_version: &str, on_start: &str) ->
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn a_shell_startup_path_change_cannot_run_an_unverified_provider_build() {
     let (root, output) = bash_version_guard_fixture(
         "version-guard",
@@ -211,6 +214,7 @@ fn a_shell_startup_path_change_cannot_run_an_unverified_provider_build() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn a_matching_shell_resolved_cli_is_marked_before_that_same_binary_starts() {
     let (root, output) = bash_version_guard_fixture(
         "version-ok",
@@ -224,6 +228,7 @@ fn a_matching_shell_resolved_cli_is_marked_before_that_same_binary_starts() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn the_version_guard_runs_for_each_supported_shell_family() {
     let root = nix::port::fs::canonicalize(std::env::temp_dir())
         .unwrap()

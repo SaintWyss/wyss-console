@@ -455,7 +455,7 @@ pub(super) fn place(link: &Path, target: Option<&Path>) -> io::Result<()> {
             {
                 return Ok(());
             }
-            fs::remove_file(link)?;
+            nix::port::fs::remove_link(link)?;
         }
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => return Err(e),
@@ -517,13 +517,13 @@ pub fn build_with_skills(
     // Rules: a folder of its own, one link per kept file.
     let rules = dir.join("rules");
     if fs::symlink_metadata(&rules).is_ok_and(|m| !m.is_dir()) {
-        fs::remove_file(&rules)?;
+        nix::port::fs::remove_link(&rules)?;
     }
     store::private_dir(&rules)?;
     for entry in fs::read_dir(&rules)? {
         let entry = entry?;
         if entry.file_type()?.is_symlink() {
-            fs::remove_file(entry.path())?;
+            nix::port::fs::remove_link(entry.path())?;
         }
     }
     if spec.instructions
@@ -627,7 +627,7 @@ pub(super) fn place_selected_skills(
             let ours = entry.file_name().to_string_lossy().starts_with(".tmp-")
                 || fs::symlink_metadata(path.join(COPY_MARK)).is_ok_and(|meta| meta.is_file());
             if !kind.is_dir() {
-                fs::remove_file(&path)?;
+                nix::port::fs::remove_link(&path)?;
             } else if ours {
                 // `remove_dir_all` removes links themselves, never what they point at.
                 fs::remove_dir_all(&path)?;
@@ -1562,15 +1562,14 @@ mod tests {
         let state: Value =
             serde_json::from_slice(&fs::read(home.join(".claude.json")).unwrap()).unwrap();
         assert_eq!(state["hasCompletedOnboarding"], true);
-        use nix::port::fs::PermissionsExt;
+        use nix::port::fs::MetadataExt;
         assert_eq!(
-            fs::metadata(&home).unwrap().permissions().mode() & 0o777,
+            nix::port::fs::meta(&home).unwrap().mode() & 0o777,
             0o700
         );
         assert_eq!(
-            fs::metadata(home.join("settings.json"))
+            nix::port::fs::meta(home.join("settings.json"))
                 .unwrap()
-                .permissions()
                 .mode()
                 & 0o777,
             0o600

@@ -332,6 +332,7 @@ fn fixture_git(root: &Path, args: &[&str]) {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn git_reader_never_runs_fsmonitor_or_filters_and_counts_changes() {
     let dir = Fixture::new();
     let root = &dir.0;
@@ -397,6 +398,7 @@ fn git_reader_never_runs_fsmonitor_or_filters_and_counts_changes() {
     assert_eq!(git.tags, ["v1"]);
 }
 
+#[cfg(unix)]
 #[test]
 fn git_read_limits_config_and_rejects_nonregular_files() {
     let dir = Fixture::new();
@@ -427,6 +429,7 @@ fn bold_text_is_shown_bold_and_stars_that_open_nothing_stay_literal() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn panel_security_rejects_unbound_external_gitdirs() {
     let dir = Fixture::new();
     let main = dir.0.join("main");
@@ -478,6 +481,7 @@ fn panel_security_rejects_unbound_external_gitdirs() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn panel_security_ignores_includes_and_external_excludes() {
     let dir = Fixture::new();
     let root = dir.0.join("checkout");
@@ -514,6 +518,7 @@ fn panel_security_ignores_includes_and_external_excludes() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn panel_security_markdown_is_linear_and_readme_input_is_capped() {
     let input = "<".repeat(1 << 20);
     let start = std::time::Instant::now();
@@ -567,6 +572,7 @@ fn panel_security_remote_displays_only_host_for_opaque_paths() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn panel_security_git_and_inventory_share_the_deadline_and_hash_quota() {
     let dir = Fixture::new();
     fixture_git(&dir.0, &["init", "-q", "-b", "main"]);
@@ -603,6 +609,7 @@ fn panel_security_git_and_inventory_share_the_deadline_and_hash_quota() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn panel_split_index_remains_readable_without_writing_shared_metadata() {
     let dir = Fixture::new();
     fixture_git(&dir.0, &["init", "-q", "-b", "main"]);

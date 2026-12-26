@@ -278,7 +278,7 @@ impl ExtendedRegistry {
             // conversion or unlink failure refuses migration and leaves a recoverable copy.
             store::write_atomic(&path, &migrated)?;
             fs::remove_file(&v1_path)?;
-            fs::File::open(dir)?.sync_all()?;
+            store::sync_dir(dir)?;
         }
         data.schema = 2;
         Ok((path, data))
@@ -322,7 +322,7 @@ impl ExtendedRegistry {
         }
         if data.project_hashes.is_empty() {
             match fs::remove_file(path) {
-                Ok(()) => fs::File::open(dir)?.sync_all(),
+                Ok(()) => store::sync_dir(dir),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
                 Err(error) => Err(error),
             }
@@ -342,7 +342,7 @@ impl ExtendedRegistry {
     pub fn clear_default_overrides(dir: &Path) -> io::Result<()> {
         let (path, _) = Self::default_overrides(dir)?;
         match fs::remove_file(path) {
-            Ok(()) => fs::File::open(dir)?.sync_all(),
+            Ok(()) => store::sync_dir(dir),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
             Err(error) => Err(error),
         }
@@ -525,7 +525,7 @@ impl ExtendedRegistry {
             }
         }
         if removed {
-            fs::File::open(recovery_dir)?.sync_all()?;
+            store::sync_dir(&recovery_dir)?;
         }
         Ok(())
     }

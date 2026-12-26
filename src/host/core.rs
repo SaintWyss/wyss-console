@@ -668,7 +668,7 @@ impl HostCore {
 
     /// An agent's terminal is kept like any other, titled by what it runs.
     fn track_native(self: &Arc<Self>, info: &TerminalInfo, agent: &str, project: &str) {
-        let folder = project.split('/').rfind(|p| !p.is_empty()).unwrap_or("/");
+        let folder = project.split(std::path::is_separator).rfind(|p| !p.is_empty()).unwrap_or("/");
         self.track(info.clone(), format!("{agent} · {folder}"));
     }
 
@@ -819,6 +819,7 @@ mod listing_tests {
     use super::*;
 
     #[test]
+    #[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
     fn closed_terminals_are_not_restored_even_when_the_output_pump_already_ended() {
         let host = HostCore::new(None);
         let info = host

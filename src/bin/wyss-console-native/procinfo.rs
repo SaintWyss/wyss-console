@@ -76,6 +76,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
     fn tree_includes_descendants_and_sums_their_memory() {
         // sh -> sleep: the tree of the shell holds both.
         let mut sh = Command::new("sh").args(["-c", "sleep 30 & wait"]).stdout(Stdio::null()).spawn().unwrap();
@@ -102,6 +103,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
     fn cwd_follows_the_process() {
         let here = std::env::current_dir().unwrap().canonicalize().unwrap();
         assert_eq!(cwd(me()).unwrap().canonicalize().unwrap(), here);
@@ -134,6 +136,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
     fn a_real_worktree_shows_its_branch_and_a_loose_gitdir_pointer_does_not() {
         let d = scratch("gitfile");
         let git = |dir: &Path, args: &[&str]| {

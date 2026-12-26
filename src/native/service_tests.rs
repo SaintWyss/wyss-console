@@ -6,7 +6,7 @@ use super::{
     registry::State,
     service::{NativeService, StartRequest},
 };
-use nix::port::fs::PermissionsExt;
+use nix::port::fs::MetadataExt;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -239,6 +239,7 @@ fn a_new_folder_in_the_home_can_start_and_one_outside_it_cannot() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn the_catalogue_finds_what_is_installed_and_says_what_is_not() {
     let world = World::new();
     let launcher = world.service.launcher();
@@ -264,6 +265,7 @@ fn the_catalogue_finds_what_is_installed_and_says_what_is_not() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn an_agent_starts_through_the_shell_in_a_terminal_and_is_a_running_native_session() {
     let world = World::new();
     let reply = world.start(AgentId::ClaudeCode, None).unwrap();
@@ -280,6 +282,7 @@ fn an_agent_starts_through_the_shell_in_a_terminal_and_is_a_running_native_sessi
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn a_session_that_ends_by_itself_is_exited_with_its_code_and_the_record_survives() {
     let world = World::new();
     let reply = world.start(AgentId::Codex, None).unwrap();
@@ -293,6 +296,7 @@ fn a_session_that_ends_by_itself_is_exited_with_its_code_and_the_record_survives
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn claude_launch_without_extended_default_ignores_sidecar_write_failure() {
     let world = World::new();
     let sidecar = world.base.join("registry/m9-native-sessions-v1.json");
@@ -314,6 +318,7 @@ fn claude_launch_without_extended_default_ignores_sidecar_write_failure() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn stopping_ends_the_process_and_restarting_makes_a_new_session_of_the_same_kind() {
     let world = World::new();
     let first = world
@@ -372,6 +377,7 @@ fn stopping_ends_the_process_and_restarting_makes_a_new_session_of_the_same_kind
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn a_stale_restart_preview_leaves_the_existing_native_session_running() {
     let world = World::new();
     let body = Body {
@@ -413,6 +419,7 @@ fn a_stale_restart_preview_leaves_the_existing_native_session_running() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn a_running_native_session_is_stopped_only_after_its_replacement_starts() {
     let world = World::new();
     let first = world.start(AgentId::ClaudeCode, None).unwrap();
@@ -439,6 +446,7 @@ fn a_running_native_session_is_stopped_only_after_its_replacement_starts() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn a_shell_path_change_cannot_redirect_the_probed_provider_on_restart() {
     let world = World::new();
     let profile_id = world
@@ -496,6 +504,7 @@ fn a_shell_path_change_cannot_redirect_the_probed_provider_on_restart() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn a_profile_the_agent_cannot_apply_refuses_to_start_and_starts_nothing() {
     let world = World::new();
     let id = world
@@ -543,6 +552,7 @@ fn a_profile_the_agent_cannot_apply_refuses_to_start_and_starts_nothing() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn a_profile_change_after_preview_refuses_the_stale_start_without_creating_a_session() {
     let world = World::new();
     let mut body = Body {
@@ -581,6 +591,7 @@ fn a_profile_change_after_preview_refuses_the_stale_start_without_creating_a_ses
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn a_profile_writes_its_overlay_under_the_sessions_own_directory_and_never_elsewhere() {
     let world = World::new();
     let id = world
@@ -617,13 +628,12 @@ fn a_profile_writes_its_overlay_under_the_sessions_own_directory_and_never_elsew
     assert_eq!(overlay["disableAllHooks"], true);
     assert_eq!(overlay["skillOverrides"]["noisy"], "off");
     assert_eq!(
-        fs::metadata(&overlay_path).unwrap().permissions().mode() & 0o777,
+        nix::port::fs::meta(&overlay_path).unwrap().mode() & 0o777,
         0o600
     );
     assert_eq!(
-        fs::metadata(overlay_path.parent().unwrap())
+        nix::port::fs::meta(overlay_path.parent().unwrap())
             .unwrap()
-            .permissions()
             .mode()
             & 0o777,
         0o700
@@ -639,6 +649,7 @@ fn a_profile_writes_its_overlay_under_the_sessions_own_directory_and_never_elsew
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn after_a_restart_of_the_console_what_was_running_is_lost_not_exited() {
     let world = World::new();
     let reply = world.start(AgentId::ClaudeCode, None).unwrap();
@@ -656,6 +667,7 @@ fn after_a_restart_of_the_console_what_was_running_is_lost_not_exited() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn resources_are_sampled_only_when_asked() {
     let world = World::new();
     let reply = world.start(AgentId::ClaudeCode, None).unwrap();
@@ -687,6 +699,7 @@ fn a_request_with_an_unknown_field_or_a_free_command_is_not_a_start_request() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn closing_the_tab_of_an_agent_is_a_stop_not_a_failure() {
     let world = World::new();
     let reply = world.start(AgentId::ClaudeCode, None).unwrap();
@@ -703,6 +716,7 @@ fn closing_the_tab_of_an_agent_is_a_stop_not_a_failure() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn an_agent_does_not_inherit_the_markers_of_a_session_the_console_was_started_from() {
     let world = World::new();
     // The Console's own environment holds the markers of a running agent session, and one
@@ -754,6 +768,7 @@ fn the_markers_are_provider_session_variables_and_not_the_users_configuration() 
 
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn a_reviewed_brief_is_the_agents_first_message_as_one_word_and_a_bad_one_is_refused() {
     let world = World::new();
     let start = |brief: Option<&str>| {
@@ -832,6 +847,7 @@ fn arsenal_start(
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn reviewed_claude_instructions_use_a_session_file_and_exclude_project_discovery() {
     use crate::arsenal::{role_instructions::Choice, project_instructions::Snapshot};
     let world = World::new();
@@ -869,6 +885,7 @@ fn reviewed_claude_instructions_use_a_session_file_and_exclude_project_discovery
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn an_arsenal_exclusion_on_claude_is_not_refused_for_its_build() {
     let world = World::new();
     let launch = arsenal_launch(&["design"]);
@@ -893,6 +910,7 @@ fn an_arsenal_exclusion_on_claude_is_not_refused_for_its_build() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn a_qualified_build_launches_with_only_the_exclusion_overlay_and_keeps_it_for_restart() {
     let world = World::new();
     let version = super::capabilities::ARSENAL_TEST_VERSION;
@@ -986,6 +1004,7 @@ impl Drop for FakeOwnerEnv {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn a_codex_launch_home_is_built_for_a_changed_environment_only_and_a_failed_build_stops_the_start()
 {
     use super::launch_home_codex::CodexHomeSpec;
@@ -1156,6 +1175,7 @@ fn claude_home_world() -> (World, FakeOwnerEnv, FakeKeyRing) {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn a_claude_launch_with_a_home_pins_its_config_dir_and_never_puts_the_token_in_argv() {
     let (world, _env, _ring) = claude_home_world();
     let log = log_shell_argv(&world);
@@ -1189,6 +1209,7 @@ fn a_claude_launch_with_a_home_pins_its_config_dir_and_never_puts_the_token_in_a
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn a_claude_launch_without_a_home_has_no_pin() {
     let (world, _env, _ring) = claude_home_world();
     let log = log_shell_argv(&world);
@@ -1201,6 +1222,7 @@ fn a_claude_launch_without_a_home_has_no_pin() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn a_codex_launch_pins_its_home_only_when_it_has_one() {
     use super::launch_home_codex::CodexHomeSpec;
     let world = World::new();
@@ -1385,6 +1407,7 @@ fn assert_nothing_started(world: &World, marker: &Path) {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn reviewed_codex_restart_keeps_each_review_in_its_own_launch_home() {
     use super::arsenal::InstructionReview;
     use crate::arsenal::role_instructions::Choice;
@@ -1422,6 +1445,7 @@ exec cat"#,
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn a_claude_launch_with_a_home_of_its_own_is_refused_when_the_project_is_the_owner_home() {
     let (world, _env, _ring) = project_is_home_world();
     let marker = marker_agents(&world);
@@ -1432,6 +1456,7 @@ fn a_claude_launch_with_a_home_of_its_own_is_refused_when_the_project_is_the_own
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn a_codex_launch_with_a_home_of_its_own_is_refused_when_the_project_is_the_owner_home() {
     let (world, _env, _ring) = project_is_home_world();
     let marker = marker_agents(&world);
@@ -1442,6 +1467,7 @@ fn a_codex_launch_with_a_home_of_its_own_is_refused_when_the_project_is_the_owne
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn launches_without_a_home_of_their_own_start_in_the_owner_home() {
     let (world, _env, _ring) = project_is_home_world();
     marker_agents(&world);
@@ -1468,6 +1494,7 @@ fn launches_without_a_home_of_their_own_start_in_the_owner_home() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn a_restart_of_a_launch_with_a_home_of_its_own_is_refused_in_the_owner_home_too() {
     let world = World::new();
     let marker = marker_agents(&world);
@@ -1521,6 +1548,7 @@ fn review_request(world: &World, plan_token: Option<String>) -> StartRequest {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn a_preview_token_starts_once() {
     let world = World::new();
     let preview = world
@@ -1542,6 +1570,7 @@ fn a_preview_token_starts_once() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn a_token_the_preview_never_issued_or_one_past_its_time_does_not_start() {
     let world = World::new();
     // A token is not something a client can compute from the plan.
@@ -1564,6 +1593,7 @@ fn a_token_the_preview_never_issued_or_one_past_its_time_does_not_start() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn a_restart_without_a_token_keeps_its_plan_but_never_grants_full_access_again() {
     let world = World::new();
     let reviewed = world.start(AgentId::ClaudeCode, Some("template-review")).unwrap();
@@ -1607,6 +1637,7 @@ fn a_restart_without_a_token_keeps_its_plan_but_never_grants_full_access_again()
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn the_shell_between_never_holds_the_sign_in_token_in_its_environment() {
     let (world, _env, _ring) = claude_home_world();
     let log = world.base.parent().unwrap().join("shell-env");
@@ -1650,6 +1681,7 @@ fn token_files(base: &Path) -> Vec<PathBuf> {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn a_start_that_fails_to_save_the_registry_after_writing_the_token_leaves_no_token_file() {
     let (world, _env, _ring) = claude_home_world();
     // An extended default for the project: the Claude start must clear it durably first.
@@ -1694,6 +1726,7 @@ fn a_token_file_a_stopped_host_left_behind_is_removed_when_the_host_opens() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn a_full_access_restart_goes_on_with_a_fresh_preview_token_used_once() {
     let world = World::new();
     let full = world
@@ -1739,6 +1772,7 @@ fn provider_with_help(file: &Path, version: &str, help: &str) {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn codex_new_help_applies_edits_and_mcp_without_a_version_record() {
     let world = World::new();
     provider_with_help(&world.bin.join("codex"), "codex-cli 0.999.0", CODEX_HELP);
@@ -1791,6 +1825,7 @@ fn codex_new_help_applies_edits_and_mcp_without_a_version_record() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn codex_updated_or_unreadable_help_starts_without_unannounced_permission_options() {
     for (help, expected) in [
         (
@@ -1833,6 +1868,7 @@ fn codex_updated_or_unreadable_help_starts_without_unannounced_permission_option
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn claude_help_controls_flags_on_an_unrecorded_version() {
     let world = World::new();
     let cli = world.bin.join("claude");
@@ -1882,6 +1918,7 @@ fn claude_help_controls_flags_on_an_unrecorded_version() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn a_preview_without_bypass_does_not_authorize_it_after_an_upgrade() {
     let world = World::new();
     let cli = world.bin.join("codex");
@@ -1926,6 +1963,7 @@ fn a_preview_without_bypass_does_not_authorize_it_after_an_upgrade() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn a_preset_compiled_from_the_library_is_accepted_by_preview_and_start() {
     let world = World::new();
     let (store, scan) = crate::arsenal::library::tests::fixture("claude_code", b"keep body");
@@ -2010,7 +2048,7 @@ fn stored_skills(
 }
 
 fn mode(path: &Path) -> u32 {
-    fs::symlink_metadata(path).unwrap().permissions().mode() & 0o777
+    nix::port::fs::lmeta(path).unwrap().mode() & 0o777
 }
 
 fn files(list: &[(&str, &[u8])]) -> Vec<(String, Vec<u8>)> {
@@ -2020,6 +2058,7 @@ fn files(list: &[(&str, &[u8])]) -> Vec<(String, Vec<u8>)> {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn a_claude_preset_copies_its_stored_skills_into_its_own_folder_and_skips_an_altered_one() {
     let (world, _env, _ring) = claude_home_world();
     let owner = std::env::var_os("HOME")
@@ -2124,6 +2163,7 @@ fn a_claude_preset_copies_its_stored_skills_into_its_own_folder_and_skips_an_alt
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn a_codex_preset_copies_its_stored_skills_into_its_codex_home() {
     let world = World::new();
     script(
@@ -2198,6 +2238,7 @@ fn claude_printing_its_folder(world: &World) {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn without_a_stored_token_a_preset_with_copies_starts_as_the_owner_and_says_why() {
     let (world, _env, _ring) = claude_home_world();
     // The key ring holds no token.
@@ -2242,6 +2283,7 @@ fn without_a_stored_token_a_preset_with_copies_starts_as_the_owner_and_says_why(
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn a_codex_preset_with_copies_whose_folder_cannot_be_built_starts_as_the_owner_and_says_why() {
     let world = World::new();
     script(
@@ -2276,6 +2318,7 @@ fn a_codex_preset_with_copies_whose_folder_cannot_be_built_starts_as_the_owner_a
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn a_codex_preset_without_copies_any_more_gets_the_link_to_the_owner_skills_back() {
     let world = World::new();
     script(

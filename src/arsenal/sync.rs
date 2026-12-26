@@ -504,7 +504,7 @@ pub fn input_stamp(paths: &Paths) -> Result<InputStamp, String> {
             .into_iter()
             .chain(["arsenal.sqlite", "arsenal.sqlite-wal"])
         {
-            stamps.push(nix::port::fs::lmeta(&directory.join(name)).ok().map(stamp));
+            stamps.push(nix::port::fs::lmeta(directory.join(name)).ok().map(stamp));
         }
     }
     for folder in ["blobs", LIBRARY_DEVICES, METADATA_DEVICES] {
@@ -2236,7 +2236,7 @@ fn write_new(
             other => format!("publish: {other}"),
         });
     }
-    let _ = dir.file.sync_all();
+    let _ = nix::port::fs::sync_dir(&dir.file);
     Ok(())
 }
 

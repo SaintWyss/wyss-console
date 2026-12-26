@@ -653,6 +653,7 @@ commands = ["sudo apt update", "sudo apt full-upgrade"]
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
     fn directories_resolve_against_the_hosts_home_and_must_exist() {
         let tmp = std::env::temp_dir();
         let home = tmp.to_string_lossy().into_owned();

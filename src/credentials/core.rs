@@ -276,7 +276,7 @@ impl CredentialStore {
 mod tests {
     use super::super::vault::MemoryStore;
     use super::*;
-    use nix::port::fs::PermissionsExt;
+    use nix::port::fs::MetadataExt;
 
     const KEY: &str = concat!("sk-ant-", "api03-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789");
 
@@ -327,13 +327,12 @@ mod tests {
         let file = fs::read_to_string(dir.join("c").join(format!("{}.json", meta.id))).unwrap();
         assert!(!file.contains(KEY) && !file.contains("ABCDEFGH"));
         assert!(!serde_json::to_string(&listed).unwrap().contains("ABCDEFGH"));
-        let mode = fs::metadata(dir.join("c").join(format!("{}.json", meta.id)))
+        let mode = nix::port::fs::meta(dir.join("c").join(format!("{}.json", meta.id)))
             .unwrap()
-            .permissions()
             .mode();
         assert_eq!(mode & 0o777, 0o600);
         assert_eq!(
-            fs::metadata(dir.join("c")).unwrap().permissions().mode() & 0o777,
+            nix::port::fs::meta(dir.join("c")).unwrap().mode() & 0o777,
             0o700
         );
         assert_eq!(store.verify(&meta.id), Ok(true));

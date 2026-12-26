@@ -161,6 +161,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
     fn this_process_tree_is_measured_and_a_gone_one_is_not() {
         let me = i32::try_from(std::process::id()).unwrap();
         let mut child = std::process::Command::new("sleep")

@@ -8,6 +8,7 @@ use super::place::{Facts, hook, is_credential_file, judge_file};
 use super::place::{link_target, names};
 use super::reader::{ConfigReader, EntryKind, parse_json, settle};
 use super::roots::{ApprovedRoots, InvalidRoot};
+#[cfg(unix)]
 use nix::{sys::stat::Mode, unistd::mkfifo};
 use nix::port::fs::{DirBuilderExt, symlink};
 use std::{
@@ -148,6 +149,7 @@ fn no_source_has_a_write_capability() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn only_plain_absolute_paths_are_walked() {
     let not_plain = Err(SourceFailure::UntrustedPath {
         reason: UntrustedReason::NotPlain,
@@ -162,6 +164,7 @@ fn only_plain_absolute_paths_are_walked() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn a_link_target_is_resolved_against_the_link_directory() {
     let link = Path::new("/home/x/.claude/CLAUDE.md");
     assert_eq!(
@@ -257,6 +260,7 @@ fn missing_and_empty_sources_are_not_errors_of_the_provider() {
 
 /// Unreadable is not absent, and a file that comes back is read again.
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn unreadable_is_distinct_from_missing_and_a_returning_file_is_read() {
     let root = Root::new();
     let path = root.file("settings.json", b"{}");
@@ -339,6 +343,7 @@ fn links_are_followed_to_the_bound_and_no_further() {
 /// A final link is never followed by the open; its target is walked and judged
 /// again from the root, and a target in a place others can write is not read.
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn a_link_target_in_an_untrusted_place_is_not_read() {
     let root = Root::new();
     let open = root.dir("open", 0o777);
@@ -381,6 +386,7 @@ fn a_link_on_the_way_or_a_file_on_the_way_is_refused() {
 
 /// A group-writable provider directory is read, and can never be written.
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn a_shared_directory_is_read_and_never_writable() {
     let root = Root::new();
     root.dir("dot-claude", 0o755);
@@ -408,6 +414,7 @@ fn a_file_with_a_second_name_is_read_only() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn what_is_not_a_regular_file_is_unsupported_and_never_hangs() {
     let root = Root::new();
@@ -616,6 +623,7 @@ fn failures_serialise_as_closed_words() {
 /// Only the closed list is reachable, and a place outside it is not
 /// even looked at.
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn a_path_outside_the_approved_roots_is_refused_before_it_is_looked_at() {
     let root = Root::new();
     let other = Root::new();
@@ -645,6 +653,7 @@ fn a_path_outside_the_approved_roots_is_refused_before_it_is_looked_at() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn roots_are_plain_absolute_and_never_the_whole_file_system() {
     for bad in ["/", "relative/dir", "/home/../etc", "/home/u\n/x", ""] {
         assert_eq!(
@@ -824,6 +833,7 @@ fn a_directory_swapped_for_a_link_after_it_was_opened_is_not_followed() {
 /// Legitimate shared configuration is read, as a file and as a folder, and flagged so
 /// that nothing later writes it; only a place anyone can write is refused.
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn group_writable_configuration_is_read_but_never_writable_and_world_writable_is_refused() {
     let root = Root::new();
     root.dir("shared", 0o755);
@@ -865,6 +875,7 @@ fn group_writable_configuration_is_read_but_never_writable_and_world_writable_is
 // ---- bounds, and arithmetic at their edges -------------------------------------------
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn bounds_refuse_zero_and_anything_past_their_ceiling() {
     let ok = |file_bytes, items, elements, depth, hops, listing, attempts| {
         Bounds::new(file_bytes, items, elements, depth, hops, listing, attempts)

@@ -2,6 +2,7 @@
 //! the test. What it shows is what a terminal survives and what it does not: the window leaving
 //! (no window here: a client that comes and goes), a host that is killed, and a new host after it.
 //! Nothing of the owner's runtime directory, host, shell configuration or state is touched.
+#![cfg(unix)]
 
 use serde_json::{Value, json};
 use std::{

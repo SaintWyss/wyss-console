@@ -447,6 +447,7 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
     fn startup_reuses_a_live_socket_without_launching_a_binary() {
         let dir = dir_with(0o700);
         let path = dir.join("host.sock");
@@ -459,6 +460,7 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
     fn a_socket_in_a_directory_open_to_others_is_not_trusted() {
         let dir = dir_with(0o777);
         let path = dir.join("host.sock");
@@ -489,6 +491,7 @@ pub(crate) mod tests {
     /// Against a real host started in an isolated HOME/XDG tree (never the user's host):
     /// Cargo builds the sibling `wyss-host` for the isolated tests.
     #[test]
+    #[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
     fn isolated_host_roundtrip() {
         let iso = IsolatedHost::start();
         let host = Host::new(&iso.sock);
@@ -532,6 +535,7 @@ pub(crate) mod tests {
     /// agents are asked of the host, and the preset is opened and read back. Nothing here ever starts an
     /// agent: `native_start` is exercised only against recorded answers (`native.rs`).
     #[test]
+    #[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
     fn isolated_launch_flow() {
         use crate::launches::{self, Kind, System};
         use crate::native::{self, Opened};

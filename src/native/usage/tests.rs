@@ -211,7 +211,7 @@ fn cached_quota_stays_stale_after_reopen_and_is_not_refreshed_by_a_repeated_snap
         .stale(1001)
     );
     assert_eq!(
-        fs::metadata(root.join("usage.json")).unwrap().mode() & 0o777,
+        nix::port::fs::meta(root.join("usage.json")).unwrap().mode() & 0o777,
         0o600
     );
     fs::remove_dir_all(root).unwrap();

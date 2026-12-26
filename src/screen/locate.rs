@@ -186,6 +186,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
     fn a_private_executable_is_accepted_and_runs_through_its_descriptor() {
         let dir = scratch("ok");
         let path = program(&dir, "helper", 0o755);
@@ -203,6 +204,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
     fn write_bits_for_the_group_or_others_are_refused_whatever_the_group() {
         let dir = scratch("bits");
         for (mode, why) in [
@@ -220,6 +222,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
     fn something_that_is_not_a_regular_file_is_refused() {
         let dir = scratch("kinds");
         assert_eq!(verify(&dir, me()).unwrap_err(), "not_a_file");
@@ -228,6 +231,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
     fn a_directory_others_can_write_above_the_file_is_refused() {
         let dir = scratch("dirs");
         let open = dir.join("open");
@@ -236,7 +240,7 @@ mod tests {
         assert!(verify(&path, me()).is_ok());
         // Group-writable is accepted only when the group is the user's private one.
         nix::port::fs::set_mode(&open, 0o770).unwrap();
-        let private = group_is_private(std::fs::metadata(&open).unwrap().gid(), me());
+        let private = group_is_private(nix::port::fs::meta(&open).unwrap().gid(), me());
         assert_eq!(verify(&path, me()).is_ok(), private);
         nix::port::fs::set_mode(&open, 0o707).unwrap();
         assert_eq!(verify(&path, me()).unwrap_err(), "writable_directory");
@@ -245,6 +249,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
     fn a_symlink_is_judged_by_where_it_leads() {
         let dir = scratch("links");
         let target = program(&dir, "real", 0o755);
@@ -260,6 +265,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[cfg(unix)]
     #[test]
     fn only_a_group_that_is_the_users_own_alone_counts_as_private() {
         let gid = nix::unistd::getgid().as_raw();
@@ -286,6 +292,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
     fn the_first_candidate_that_passes_is_the_one_used() {
         let dir = scratch("first");
         let weak = program(&dir, "a", 0o777);

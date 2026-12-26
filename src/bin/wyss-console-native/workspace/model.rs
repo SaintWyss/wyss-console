@@ -970,6 +970,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
     fn workspace_save_and_reload_in_private_xdg_configuration() {
         let root = std::env::temp_dir().join(format!("workspace-{}", uuid::Uuid::new_v4()));
         let mut command = std::process::Command::new(std::env::current_exe().unwrap());
@@ -996,6 +997,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
     fn round_trip_child() {
         let Some(root) = std::env::var_os("WYSS_WORKSPACE_ROUND_TRIP").map(std::path::PathBuf::from) else {
             return;

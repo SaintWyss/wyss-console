@@ -819,6 +819,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
     fn a_commands_launch_changed_outside_types_nothing_until_approved_for_its_folder() {
         let dir = std::env::temp_dir().join(format!("wyss-approvals-{}", uuid::Uuid::new_v4().simple()));
         let approvals = wyss_console::launch::Approvals::at(dir.join("launch-approvals.json"));
@@ -841,6 +842,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
     fn a_commands_launch_creates_a_terminal_in_its_folder_and_types_the_commands() {
         let (path, h) = fake_host(vec![("term_create", json!({"ok": {"terminal_id": "t-5"}})), ("term_write", json!({"ok": 15}))]);
         let l = Launch { id: "x".into(), name: "Preset de prueba".into(), directory: "/tmp".into(), update: false, kind: Kind::Commands { commands: vec!["echo preset-ok".into()] } };
@@ -856,6 +858,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
     fn before_commands_report_ok_exit_codes_and_timeouts() {
         let temp = std::env::temp_dir();
         let folder = temp.to_str().unwrap();

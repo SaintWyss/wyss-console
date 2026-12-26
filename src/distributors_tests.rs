@@ -1,6 +1,6 @@
 use super::*;
 use serde_json::json;
-use nix::port::fs::PermissionsExt;
+use nix::port::fs::MetadataExt;
 
 fn places() -> Places {
     let root = nix::port::fs::canonicalize(std::env::temp_dir())
@@ -26,6 +26,7 @@ fn request(value: serde_json::Value) -> SaveRequest {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn an_added_distributor_is_saved_found_by_name_and_read_back() {
     let places = places();
     assert!(list(&places).unwrap().distributors.is_empty());
@@ -38,9 +39,8 @@ fn an_added_distributor_is_saved_found_by_name_and_read_back() {
     assert_eq!(saved.executable, "kimi");
     assert!(saved.found.as_deref().unwrap().ends_with("/bin/kimi"));
     assert_eq!(saved.update.as_deref(), Some("uv tool upgrade kimi-cli"));
-    let mode = fs::metadata(places.folder.join("kimi-cli.toml"))
+    let mode = nix::port::fs::meta(places.folder.join("kimi-cli.toml"))
         .unwrap()
-        .permissions()
         .mode();
     assert_eq!(mode & 0o777, 0o600);
     // Not installed: listed, and nothing is run to find out.
@@ -129,7 +129,7 @@ fn nothing_is_written_through_a_link_and_new_files_are_bounded() {
     nix::port::fs::symlink(&elsewhere, &places.folder).unwrap();
     assert!(save(&places, &request(json!({"name": "x", "open": "kimi"}))).is_err());
     assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0);
-    fs::remove_file(&places.folder).unwrap();
+    nix::port::fs::remove_link(&places.folder).unwrap();
     // At most MAX_FILES new ones.
     for i in 0..MAX_FILES {
         save(

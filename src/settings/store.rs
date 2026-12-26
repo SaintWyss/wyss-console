@@ -355,11 +355,11 @@ fn write_atomic(
 }
 
 fn sync_dir(dir: &Path) -> io::Result<()> {
-    OpenOptions::new()
+    let dir = OpenOptions::new()
         .read(true)
         .custom_flags(nix::libc::O_DIRECTORY | nix::libc::O_NOFOLLOW | nix::libc::O_CLOEXEC)
-        .open(dir)?
-        .sync_all()
+        .open(dir)?;
+    nix::port::fs::sync_dir(&dir)
 }
 
 /// A temporary file younger than this may belong to a write that is still going on, in

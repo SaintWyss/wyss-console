@@ -2124,6 +2124,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
     fn a_launch_scan_reads_what_each_providers_own_configuration_already_switches_off() {
         let home = home();
         for name in ["design", "tokens"] {

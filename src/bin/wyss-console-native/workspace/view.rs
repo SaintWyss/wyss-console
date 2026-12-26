@@ -3381,6 +3381,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
     fn workspace_listing_does_not_load_skill_availability() {
         let root = crate::personalization_scratch()
             .join(format!("workspace-cache-{}", uuid::Uuid::new_v4()));

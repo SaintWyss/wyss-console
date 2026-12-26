@@ -38,6 +38,7 @@ fn write(places: &Places, name: &str, text: &str) {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn a_missing_folder_is_made_once_with_the_shipped_launches() {
     let places = places();
     let list = list(&places).unwrap();
@@ -88,8 +89,8 @@ fn a_missing_folder_is_made_once_with_the_shipped_launches() {
         assert_eq!(*permission, None);
         assert!(before.is_empty());
     }
-    use nix::port::fs::PermissionsExt;
-    let mode = fs::metadata(&places.folder).unwrap().permissions().mode();
+    use nix::port::fs::MetadataExt;
+    let mode = nix::port::fs::meta(&places.folder).unwrap().mode();
     assert_eq!(mode & 0o777, 0o700);
     // The owner deletes one: it is not written back.
     fs::remove_file(places.folder.join("codex.toml")).unwrap();
@@ -233,6 +234,7 @@ fn a_launch_is_read_again_by_its_id_and_a_path_never_names_one() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn before_commands_run_in_order_in_the_folder_and_report_what_each_did() {
     let places = places();
     let marker = places.home.join("work/marker");
@@ -267,6 +269,7 @@ fn before_commands_run_in_order_in_the_folder_and_report_what_each_did() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn a_before_command_that_hangs_is_stopped_with_what_it_started() {
     let places = places();
     let marker = places.home.join("work/child-alive");
@@ -287,6 +290,7 @@ fn a_before_command_that_hangs_is_stopped_with_what_it_started() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn what_a_before_command_leaves_running_is_stopped_when_it_ends() {
     let places = places();
     let marker = places.home.join("work/left-behind");
@@ -377,9 +381,9 @@ fn a_saved_launch_is_private_names_its_preset_and_reads_back_the_same() {
         }
     );
     let path = places.folder.join("estudiar-utn.toml");
-    use nix::port::fs::PermissionsExt;
+    use nix::port::fs::MetadataExt;
     assert_eq!(
-        fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        nix::port::fs::meta(&path).unwrap().mode() & 0o777,
         0o600
     );
     let text = fs::read_to_string(&path).unwrap();
@@ -662,6 +666,7 @@ fn variant(distro: &str, commands: &[&str], options: &[&str], manual: bool) -> V
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn variants_are_saved_read_back_and_this_computers_one_stays() {
     let places = places();
     list(&places).unwrap();
@@ -889,6 +894,7 @@ fn a_file_from_before_profiles_were_removed_is_read_by_its_template_name_only() 
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn a_file_changed_outside_with_before_commands_needs_approval_and_then_runs() {
     let places = places();
     let marker = places.home.join("work/ran");
@@ -910,10 +916,9 @@ fn a_file_changed_outside_with_before_commands_needs_approval_and_then_runs() {
     approvals.approve(&refused.fingerprint).unwrap();
     run_before(&launch, &print, BEFORE_TIMEOUT, &approvals).unwrap();
     assert!(marker.exists());
-    use nix::port::fs::PermissionsExt;
-    let mode = fs::metadata(places.home.join(".local/state/wyss-console/launch-approvals.json"))
+    use nix::port::fs::MetadataExt;
+    let mode = nix::port::fs::meta(places.home.join(".local/state/wyss-console/launch-approvals.json"))
         .unwrap()
-        .permissions()
         .mode();
     assert_eq!(mode & 0o777, 0o600);
     // Edited again by another program: the approval was for the old text.
@@ -945,6 +950,7 @@ fn a_session_with_neither_before_nor_full_access_needs_no_approval() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn a_before_command_does_not_see_the_consoles_secrets() {
     let places = places();
     let out = places.home.join("work/env");
@@ -988,6 +994,7 @@ fn check_commands(approvals: &Approvals, print: &str, launch: &Launch) -> Result
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn the_shipped_and_the_workspace_command_launches_are_approved_as_written_and_a_change_asks() {
     let places = places();
     list(&places).unwrap();
@@ -1061,8 +1068,10 @@ fn saving_variants_does_not_approve_hidden_base_commands() {
     check_commands(&approvals(&places), &print, &visible).unwrap();
 }
 
+#[cfg(unix)]
 #[test]
 fn a_command_before_the_start_ends_with_who_waits_for_it() {
+    #[cfg(unix)]
     use nix::port::process::ExitStatusExt;
     let mut child = std::thread::spawn(|| before_process("sleep 5; exit 0", Path::new("/")).spawn().unwrap()).join().unwrap();
     assert_eq!(child.wait().unwrap().signal(), Some(nix::libc::SIGKILL));

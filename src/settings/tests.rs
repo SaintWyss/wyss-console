@@ -308,6 +308,7 @@ fn schema_one_with_unrecognized_fields_is_preserved_as_recovered_data() {
     assert_eq!(fs::read(account.rejected()).unwrap(), old_with_extra);
 }
 
+#[cfg(unix)]
 #[test]
 fn the_file_and_its_directory_are_private() {
     let account = Account::new();
@@ -337,9 +338,9 @@ fn an_unchanged_set_is_not_written_again() {
     let account = Account::new();
     let service = account.service();
     service.update(changed()).unwrap();
-    let before = fs::metadata(account.file()).unwrap().ino();
+    let before = nix::port::fs::meta(account.file()).unwrap().ino();
     service.update(changed()).unwrap();
-    assert_eq!(fs::metadata(account.file()).unwrap().ino(), before);
+    assert_eq!(nix::port::fs::meta(account.file()).unwrap().ino(), before);
 }
 
 #[test]
@@ -349,7 +350,7 @@ fn a_directory_that_does_not_exist_yet_is_created_private_by_the_first_save() {
     let service = account.service();
     assert_eq!(service.read().storage, Storage::Ready);
     service.update(changed()).unwrap();
-    assert_eq!(fs::metadata(account.dir()).unwrap().mode() & 0o777, 0o700);
+    assert_eq!(nix::port::fs::meta(account.dir()).unwrap().mode() & 0o777, 0o700);
     assert_eq!(account.service().read().preferences, changed());
 }
 
@@ -519,6 +520,7 @@ fn a_much_newer_schema_number_is_still_just_newer() {
 // ---------------------------------------------------------------- unsafe storage
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn a_file_others_can_read_or_write_is_not_read_at_all() {
     for mode in [0o644, 0o640, 0o666, 0o660, 0o400, 0o700] {
         let account = Account::new();
@@ -534,7 +536,7 @@ fn a_file_others_can_read_or_write_is_not_read_at_all() {
         assert!(!account.rejected().exists(), "{mode:o}");
         // A change replaces it with a private file.
         service.update(changed()).unwrap();
-        assert_eq!(fs::metadata(account.file()).unwrap().mode() & 0o777, 0o600);
+        assert_eq!(nix::port::fs::meta(account.file()).unwrap().mode() & 0o777, 0o600);
         assert_eq!(account.service().read().storage, Storage::Ready);
     }
 }
@@ -602,6 +604,7 @@ fn a_file_that_is_a_directory_or_a_pipe_is_unsafe_not_a_crash() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn a_directory_others_can_enter_is_unavailable_and_left_alone() {
     for mode in [0o755, 0o750, 0o770, 0o777, 0o500] {
         let account = Account::new();
@@ -663,6 +666,7 @@ fn without_a_store_the_defaults_apply_and_nothing_is_saved() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn a_store_needs_a_plain_absolute_path() {
     assert!(Store::at(PathBuf::from("relative/config")).is_none());
     assert!(Store::at(PathBuf::from("/tmp/../etc")).is_none());
@@ -678,7 +682,7 @@ fn a_write_interrupted_before_the_rename_changes_nothing() {
     let service = account.service();
     service.update(changed()).unwrap();
     let saved = fs::read(account.file()).unwrap();
-    let inode = fs::metadata(account.file()).unwrap().ino();
+    let inode = nix::port::fs::meta(account.file()).unwrap().ino();
     let mut other = Preferences::default();
     other.terminal.font_size = 11;
     let interrupted = account
@@ -687,7 +691,7 @@ fn a_write_interrupted_before_the_rename_changes_nothing() {
     assert_eq!(interrupted, Err(StoreError::Io));
     // The live file is the old one, whole, and no temporary file is left.
     assert_eq!(fs::read(account.file()).unwrap(), saved);
-    assert_eq!(fs::metadata(account.file()).unwrap().ino(), inode);
+    assert_eq!(nix::port::fs::meta(account.file()).unwrap().ino(), inode);
     assert_eq!(account.names(), ["preferences.json"]);
     assert_eq!(account.service().read().preferences, changed());
 }
@@ -699,11 +703,11 @@ fn a_successful_write_replaces_the_file_and_never_truncates_it_in_place() {
     service.update(changed()).unwrap();
     // A reader holding the old file open keeps reading the old, whole content.
     let old = fs::File::open(account.file()).unwrap();
-    let before = fs::metadata(account.file()).unwrap().ino();
+    let before = nix::port::fs::meta(account.file()).unwrap().ino();
     let mut next = changed();
     next.terminal.font_size = 22;
     service.update(next).unwrap();
-    assert_ne!(fs::metadata(account.file()).unwrap().ino(), before);
+    assert_ne!(nix::port::fs::meta(account.file()).unwrap().ino(), before);
     let mut seen = Vec::new();
     io::Read::read_to_end(&mut &old, &mut seen).unwrap();
     assert_eq!(seen, {
@@ -950,7 +954,7 @@ fn an_update_racing_a_reset_leaves_one_of_the_two() {
 fn about_is_made_of_build_constants() {
     let about = About::of_build();
     assert_eq!(about.version, env!("CARGO_PKG_VERSION"));
-    assert!(about.platform.starts_with("linux-"));
+    assert!(about.platform.starts_with(std::env::consts::OS));
     if let Some(revision) = about.revision {
         assert!((7..=40).contains(&revision.len()));
         assert!(

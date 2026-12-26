@@ -8,7 +8,7 @@ use super::{
 };
 use crate::native::service_tests::World;
 use serde_json::{Value, json};
-use nix::port::fs::PermissionsExt;
+use nix::port::fs::MetadataExt;
 use std::{
     fs,
     path::PathBuf,
@@ -114,6 +114,7 @@ fn parser_of(client: &Remote, id: &str) -> Value {
 
 /// Settings → General stops the host this way: its terminals' processes go with it.
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn stopping_the_host_stops_what_runs_in_its_terminals() {
     let host = Host::start(Duration::from_secs(600));
     let client = host.client();
@@ -151,6 +152,7 @@ fn the_host_says_what_happens_to_its_terminals() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn a_terminal_outlives_the_client_that_made_it_and_a_late_client_sees_what_was_printed() {
     let host = Host::start(Duration::from_secs(600));
     let first = host.client();
@@ -191,6 +193,7 @@ fn a_terminal_outlives_the_client_that_made_it_and_a_late_client_sees_what_was_p
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn an_agent_started_through_the_host_is_listed_with_its_tag_and_survives_its_client() {
     let host = Host::start(Duration::from_secs(600));
     let client = host.client();
@@ -236,6 +239,7 @@ fn an_agent_started_through_the_host_is_listed_with_its_tag_and_survives_its_cli
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn a_long_read_waits_for_new_output_and_a_short_one_does_not() {
     let host = Host::start(Duration::from_secs(600));
     let client = host.client();
@@ -288,15 +292,16 @@ fn a_long_read_waits_for_new_output_and_a_short_one_does_not() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn the_socket_is_private_a_second_host_is_refused_and_a_stale_socket_is_replaced() {
     let host = Host::start(Duration::from_secs(600));
     let dir = host.socket.parent().unwrap();
     assert_eq!(
-        fs::metadata(dir).unwrap().permissions().mode() & 0o777,
+        nix::port::fs::meta(dir).unwrap().mode() & 0o777,
         0o700
     );
     assert_eq!(
-        fs::metadata(&host.socket).unwrap().permissions().mode() & 0o777,
+        nix::port::fs::meta(&host.socket).unwrap().mode() & 0o777,
         0o600
     );
     assert!(matches!(
@@ -371,6 +376,7 @@ fn it_says_what_it_is_and_refuses_what_it_does_not_know() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn a_host_with_nothing_to_hold_exits_by_itself_and_one_that_holds_a_terminal_does_not() {
     let host = Host::start(Duration::from_millis(400));
     let client = host.client();
@@ -468,6 +474,7 @@ fn threads_named(prefix: &str) -> Vec<String> {
         .collect()
 }
 
+#[cfg(unix)]
 /// An idle host waits for socket connections and terminal output without repeatedly polling the PTY.
 #[test]
 fn a_host_with_an_idle_terminal_waits_instead_of_polling() {
@@ -573,6 +580,7 @@ mod screen {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
     fn a_late_client_receives_the_screen_a_repaint_and_where_in_the_output_it_is() {
         let host = Host::start(Duration::from_secs(600));
         if !helper_there(&host) {
@@ -626,6 +634,7 @@ mod screen {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn killing_the_parser_helper_does_not_touch_the_terminal_and_the_screen_comes_back() {
         let host = Host::start(Duration::from_secs(600));
@@ -674,6 +683,7 @@ mod screen {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
     fn a_burst_of_resizes_while_output_flows_leaves_the_parser_at_the_ptys_final_size() {
         let host = Host::start(Duration::from_secs(600));
         if !helper_there(&host) {
@@ -721,6 +731,7 @@ mod screen {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
     fn attaching_again_and_again_creates_nothing_and_changes_no_process() {
         let host = Host::start(Duration::from_secs(600));
         if !helper_there(&host) {
@@ -765,6 +776,7 @@ mod screen {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
     fn an_exited_terminal_keeps_its_last_screen_and_says_it_exited() {
         let host = Host::start(Duration::from_secs(600));
         if !helper_there(&host) {
@@ -803,6 +815,7 @@ mod screen {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
     fn input_still_reaches_the_program_while_nobody_is_reading_its_flood() {
         let host = Host::start(Duration::from_secs(600));
         let client = host.client();
@@ -843,6 +856,7 @@ mod screen {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
     fn without_a_helper_a_terminal_still_works_and_the_window_is_told_to_replay() {
         let host = Host::start(Duration::from_secs(600));
         host.core.use_screen_spawner(None);
@@ -895,6 +909,7 @@ mod perf {
             .unwrap()
     }
 
+    #[cfg(unix)]
     #[test]
     #[ignore = "measurement"]
     fn attach_latency_and_sixteen_terminals() {
@@ -1072,6 +1087,7 @@ static CAP_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// With many silent connections open, a new client is still answered and the host does not hold
 /// more than its cap of connection threads.
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn silent_connections_do_not_starve_a_new_client_nor_grow_without_bound() {
     let _one_at_a_time = CAP_TESTS.lock().unwrap_or_else(|e| e.into_inner());
     let host = Host::start(Duration::from_secs(600));
@@ -1087,6 +1103,7 @@ fn silent_connections_do_not_starve_a_new_client_nor_grow_without_bound() {
 
 /// Long polls fill their share of the cap, never the whole of it: a new client is still answered.
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn a_full_set_of_long_polls_still_leaves_room_for_short_calls() {
     let _one_at_a_time = CAP_TESTS.lock().unwrap_or_else(|e| e.into_inner());
     let host = Host::start(Duration::from_secs(600));

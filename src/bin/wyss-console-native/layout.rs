@@ -587,13 +587,13 @@ mod tests {
 
     #[test]
     fn save_and_load_round_trip_on_disk_with_private_modes() {
-        use nix::port::fs::PermissionsExt;
+        use nix::port::fs::MetadataExt;
         let dir = std::env::temp_dir().join(format!("layout-test-{}", std::process::id()));
         let path = dir.join("gtk-term/layout.json");
         let _ = std::fs::remove_dir_all(&dir);
         save(&path, &saved()).unwrap();
         assert_eq!(load(&path), Some(saved()));
-        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(nix::port::fs::meta(&path).unwrap().mode() & 0o777, 0o600);
         std::fs::write(&path, "{ not json").unwrap();
         assert_eq!(load(&path), None);
         let _ = std::fs::remove_dir_all(&dir);

@@ -464,15 +464,15 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
     fn a_host_whose_program_was_replaced_uses_the_installed_one() {
-        use nix::port::fs::PermissionsExt;
         let root = Path::new("/dev/shm").join(format!("wyss-replaced-{}", Uuid::new_v4().simple()));
         std::fs::create_dir(&root).unwrap();
-        std::fs::set_permissions(&root, PermissionsExt::from_mode(0o700)).unwrap();
+        nix::port::fs::set_mode(&root, 0o700).unwrap();
         let exe = root.join("wyss-host");
         let install = |mode| {
             std::fs::copy("/usr/bin/sleep", &exe).unwrap();
-            std::fs::set_permissions(&exe, PermissionsExt::from_mode(mode)).unwrap();
+            nix::port::fs::set_mode(&exe, mode).unwrap();
         };
         install(0o755);
         let mut child = Command::new(&exe).arg("60").spawn().unwrap();
@@ -483,7 +483,7 @@ mod tests {
         let gone = on_disk(deleted.clone());
         install(0o755);
         let replaced = on_disk(deleted.clone());
-        std::fs::set_permissions(&exe, PermissionsExt::from_mode(0o777)).unwrap();
+        nix::port::fs::set_mode(&exe, 0o777).unwrap();
         let unsafe_file = on_disk(deleted.clone());
         child.kill().unwrap();
         child.wait().unwrap();
@@ -503,7 +503,7 @@ mod tests {
         for folder in [&config, &project.join(".claude"), &dir] {
             std::fs::create_dir_all(folder).unwrap();
         }
-        std::fs::set_permissions(&dir, nix::port::fs::PermissionsExt::from_mode(0o700)).unwrap();
+        nix::port::fs::set_mode(&dir, 0o700).unwrap();
         std::fs::write(config.join("settings.json"), user).unwrap();
         if let Some(text) = project_settings {
             std::fs::write(project.join(".claude/settings.json"), text).unwrap();
@@ -511,13 +511,14 @@ mod tests {
         // The stand-in for the helper keeps what it was given on stdin.
         let exe = root.join("it's \\ helper");
         std::fs::write(&exe, "#!/bin/sh\ncat > \"$0.got\"\n").unwrap();
-        std::fs::set_permissions(&exe, nix::port::fs::PermissionsExt::from_mode(0o700)).unwrap();
+        nix::port::fs::set_mode(&exe, 0o700).unwrap();
         prepare(&dir, &exe, &config, &project, &[]).unwrap();
         let bytes = std::fs::read(dir.join("activity-settings.json")).unwrap();
         (serde_json::from_slice(&bytes).unwrap(), root)
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
     fn the_owners_status_line_still_shows_and_the_reading_arrives() {
         let user = r#"{"statusLine":{"type":"command","command":"printf 'BADGE '; cat","padding":1}}"#;
         let (overlay, root) = launch_overlay(user, None);
@@ -568,6 +569,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
     fn a_projects_status_line_is_never_copied() {
         let user = r#"{"statusLine":{"type":"command","command":"mine"}}"#;
         let project = r#"{"statusLine":{"type":"command","command":"theirs"}}"#;
@@ -628,12 +630,13 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
     fn a_cleared_or_resumed_conversation_is_still_read() {
         let root = Path::new("/dev/shm").join(format!("wyss-clear-{}", Uuid::new_v4().simple()));
         let launched = Uuid::new_v4();
         let dir = root.join(launched.simple().to_string());
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::set_permissions(&dir, nix::port::fs::PermissionsExt::from_mode(0o700)).unwrap();
+        nix::port::fs::set_mode(&dir, 0o700).unwrap();
         let send = |channel: &str, data: Value| {
             receive(&[dir.clone().into(), channel.into()], data.to_string().as_bytes())
         };

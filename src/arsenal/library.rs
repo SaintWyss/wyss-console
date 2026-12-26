@@ -415,6 +415,7 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
     fn a_codex_preset_names_the_skill_file_of_each_skill_switched_off_and_its_choices() {
         let (store, scan) = fixture("codex", b"keep body");
         let data = data_dir();

@@ -172,6 +172,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
     fn typed_quotes_each_argument_and_execs() {
         assert_eq!(typed(&["htop".into()]), b"exec htop\r");
         assert_eq!(typed(&["echo".into(), "it's a b".into()]), b"exec echo 'it'\\''s a b'\r");

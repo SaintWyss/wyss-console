@@ -38,13 +38,14 @@ pub struct tm {
     pub tm_isdst: i32,
 }
 
-/// Seconds since 1970 of a UTC date.
+/// Seconds since 1970 of a UTC date. A day its month does not have becomes the one it stands for
+/// (30 February is 1 or 2 March), as the C function does, so a caller can tell it was not a date.
 ///
 /// # Safety
 /// `tm` points to a valid structure.
 pub unsafe fn timegm(tm: *mut tm) -> i64 {
     // SAFETY: the caller's promise.
-    let t = unsafe { &*tm };
+    let t = unsafe { &mut *tm };
     let month = i64::from(t.tm_mon);
     let year = i64::from(t.tm_year) + 1900 + month.div_euclid(12);
     // Days from the civil date, counting years from March.
@@ -54,7 +55,18 @@ pub unsafe fn timegm(tm: *mut tm) -> i64 {
     let yoe = y.rem_euclid(400);
     let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + i64::from(t.tm_mday) - 1;
     let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468;
-    days * 86_400 + i64::from(t.tm_hour) * 3600 + i64::from(t.tm_min) * 60 + i64::from(t.tm_sec)
+    let last = match m {
+        2 if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    };
+    let seconds = days * 86_400 + i64::from(t.tm_hour) * 3600 + i64::from(t.tm_min) * 60 + i64::from(t.tm_sec);
+    if !(1..=last).contains(&t.tm_mday) || !(0..24).contains(&t.tm_hour) || !(0..60).contains(&t.tm_min) || !(0..60).contains(&t.tm_sec) {
+        // Only that it changed matters to the callers, not the fields it would have become.
+        t.tm_mday = 0;
+    }
+    seconds
 }
 
 #[cfg(test)]
@@ -69,5 +81,8 @@ mod tests {
         assert_eq!(at(1970, 1, 1, 0, 0, 0), 0);
         assert_eq!(at(2000, 2, 29, 12, 0, 0), 951_825_600);
         assert_eq!(at(2026, 12, 26, 3, 4, 5), 1_798_254_245);
+        let mut no = tm { tm_year: 126, tm_mon: 1, tm_mday: 30, ..tm::default() };
+        unsafe { timegm(&mut no) };
+        assert_ne!(no.tm_mday, 30);
     }
 }

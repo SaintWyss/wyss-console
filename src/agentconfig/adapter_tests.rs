@@ -7,7 +7,9 @@ use super::model::{
     TooLarge, UntrustedReason,
 };
 use super::{Inventory, Item};
-use nix::port::fs::{DirBuilderExt, PermissionsExt, symlink};
+#[cfg(unix)]
+use nix::port::fs::PermissionsExt;
+use nix::port::fs::{DirBuilderExt, symlink};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -403,8 +405,8 @@ fn a_projects_codex_configuration_is_read_only_when_the_user_trusts_the_project(
     home.put(
         ".codex/config.toml",
         &format!(
-            "model = \"user\"\n[projects.\"{}\"]\ntrust_level = \"trusted\"\n",
-            project.display()
+            "model = \"user\"\n[projects.{:?}]\ntrust_level = \"trusted\"\n",
+            project.to_str().unwrap()
         ),
     );
     let trusted = inventory(&env, Bounds::PROPOSED).unwrap();
@@ -480,6 +482,7 @@ fn a_settings_link_to_outside_the_roots_is_refused_without_reading_it() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn a_group_writable_provider_directory_is_read_and_never_writable() {
     let home = Home::new();
     home.put(".claude/settings.json", r#"{ "model": "opus" }"#);
@@ -522,6 +525,7 @@ fn relocation_variables_move_the_roots_and_only_them() {
     assert!(!text.contains("home-model"));
 }
 
+#[cfg(unix)]
 #[test]
 fn reading_changes_no_file_of_any_provider() {
     let home = claude_home();

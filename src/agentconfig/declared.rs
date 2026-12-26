@@ -39,7 +39,7 @@ fn valid_name(name: &str) -> bool {
 pub fn load(state: &Path) -> Vec<String> {
     let folder = state.join("configuration");
     let me = geteuid().as_raw();
-    let Ok(dir) = fs::symlink_metadata(&folder) else {
+    let Ok(dir) = nix::port::fs::lmeta(&folder) else {
         return Vec::new();
     };
     if !dir.is_dir() || dir.uid() != me || dir.mode() & 0o022 != 0 {
@@ -52,7 +52,7 @@ pub fn load(state: &Path) -> Vec<String> {
     else {
         return Vec::new();
     };
-    let Ok(meta) = file.metadata() else {
+    let Ok(meta) = nix::port::fs::fmeta(&file) else {
         return Vec::new();
     };
     if !meta.is_file() || meta.uid() != me || meta.mode() & 0o022 != 0 || meta.len() > MOST_BYTES {

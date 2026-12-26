@@ -416,7 +416,7 @@ fn sign_in_link(link: &Path, target: Option<&Path>, apply: bool) -> io::Result<(
                 Some(target) if found == target => Ok(()),
                 Some(_) => Err(fail("codex_home_sign_in_unexpected")),
                 // A link holds no sign-in: one the owner no longer has a target for goes.
-                None if apply => fs::remove_file(link),
+                None if apply => nix::port::fs::remove_link(link),
                 None => Ok(()),
             }
         }
@@ -803,8 +803,9 @@ pub fn options(owner: &CodexOwner) -> CodexOptions {
             let Some(name) = parent.strip_prefix(&skills).ok().and_then(Path::to_str) else {
                 continue;
             };
+            let name = if cfg!(windows) { name.replace('\\', "/") } else { name.to_owned() };
             if file.is_file() && name.split('/').all(launch_home::name_ok) {
-                account_listing_bytes.insert(name.to_owned(), launch_home::listed_bytes(parent));
+                account_listing_bytes.insert(name, launch_home::listed_bytes(parent));
             }
         }
     }
@@ -908,7 +909,7 @@ mod plugin_tests {
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
-    use nix::port::fs::{MetadataExt, PermissionsExt, symlink};
+    use nix::port::fs::{MetadataExt, symlink};
 
     #[test]
     fn codex_account_skills_and_mcp_inventory_come_from_the_selected_home() {
@@ -1061,7 +1062,7 @@ mod tests {
     }
 
     fn mode(path: &Path) -> u32 {
-        fs::symlink_metadata(path).unwrap().permissions().mode() & 0o777
+        nix::port::fs::lmeta(path).unwrap().mode() & 0o777
     }
 
     fn is_link(path: &Path) -> bool {
@@ -1305,6 +1306,7 @@ mod tests {
     }
 
     // 6
+    #[cfg(unix)]
     #[test]
     fn sign_in_entries_are_links_and_the_fake_auth_is_never_touched() {
         let f = fx("auth-untouched");
@@ -1332,6 +1334,7 @@ mod tests {
         assert!(is_link(&f.home.join(AUTH)));
     }
 
+    #[cfg(unix)]
     #[test]
     fn missing_owner_lock_is_created_empty_0600_once() {
         let f = fx("lock-created");
@@ -1343,7 +1346,7 @@ mod tests {
         assert_eq!(mode(&lock), 0o600);
         let ino = meta.ino();
         f.ok();
-        assert_eq!(fs::metadata(&lock).unwrap().ino(), ino);
+        assert_eq!(nix::port::fs::meta(&lock).unwrap().ino(), ino);
     }
 
     #[test]
@@ -1352,10 +1355,10 @@ mod tests {
         let lock = f.owner.dir.join(AUTH_LOCK);
         fs::write(&lock, "held").unwrap();
         nix::port::fs::set_mode(&lock, 0o600).unwrap();
-        let ino = fs::metadata(&lock).unwrap().ino();
+        let ino = nix::port::fs::meta(&lock).unwrap().ino();
         f.ok();
         f.ok();
-        assert_eq!(fs::metadata(&lock).unwrap().ino(), ino);
+        assert_eq!(nix::port::fs::meta(&lock).unwrap().ino(), ino);
         assert_eq!(fs::read_to_string(&lock).unwrap(), "held");
         assert_eq!(mode(&lock), 0o600);
     }
@@ -1500,7 +1503,7 @@ mod tests {
     fn own_sessions_folder_with_an_owner_sessions_is_refused() {
         let f = fx("sessions-clash");
         f.ok();
-        fs::remove_file(f.home.join(SESSIONS)).unwrap();
+        nix::port::fs::remove_link(f.home.join(SESSIONS)).unwrap();
         fs::create_dir(f.home.join(SESSIONS)).unwrap();
         assert_eq!(
             code(f.build(&CodexHomeSpec::default())),
@@ -1718,6 +1721,7 @@ mod tests {
     }
 
     // 17
+    #[cfg(unix)]
     #[test]
     fn owner_lock_that_group_or_other_can_write_is_refused_and_left_exactly_as_it_was() {
         for lock_mode in [0o620, 0o602, 0o660, 0o606, 0o666] {
@@ -1749,12 +1753,12 @@ mod tests {
         let lock = f.owner.dir.join(AUTH_LOCK);
         fs::create_dir(&lock).unwrap();
         fs::write(lock.join("keep"), "x").unwrap();
-        let ino = fs::metadata(&lock).unwrap().ino();
+        let ino = nix::port::fs::meta(&lock).unwrap().ino();
         assert_eq!(
             code(f.build(&CodexHomeSpec::default())),
             "codex_home_owner_lock_unexpected"
         );
-        assert_eq!(fs::metadata(&lock).unwrap().ino(), ino);
+        assert_eq!(nix::port::fs::meta(&lock).unwrap().ino(), ino);
         assert_eq!(fs::read_to_string(lock.join("keep")).unwrap(), "x");
         assert!(gone(&f.home));
 
@@ -1764,14 +1768,14 @@ mod tests {
         let real = f.root.join("real.lock");
         fs::write(&real, "held").unwrap();
         nix::port::fs::set_mode(&real, 0o600).unwrap();
-        let ino = fs::metadata(&real).unwrap().ino();
+        let ino = nix::port::fs::meta(&real).unwrap().ino();
         symlink(&real, &lock).unwrap();
         assert_eq!(
             code(f.build(&CodexHomeSpec::default())),
             "codex_home_owner_lock_unexpected"
         );
         assert_eq!(fs::read_link(&lock).unwrap(), real);
-        assert_eq!(fs::metadata(&real).unwrap().ino(), ino);
+        assert_eq!(nix::port::fs::meta(&real).unwrap().ino(), ino);
         assert_eq!(fs::read_to_string(&real).unwrap(), "held");
         assert_eq!(mode(&real), 0o600);
         assert!(gone(&f.home));
@@ -1790,6 +1794,7 @@ mod tests {
     }
 
     // 19
+    #[cfg(unix)]
     #[test]
     fn owner_lock_that_nobody_else_can_write_is_accepted_and_not_modified() {
         // 0644 is what Codex 0.169.0 itself creates (no mode on open, usual umask).
@@ -2089,6 +2094,7 @@ pub fn config_sets_developer_instructions(path: &Path) -> bool {
 mod developer_instructions_tests {
     use super::config_sets_developer_instructions as sets;
 
+    #[cfg(unix)]
     #[test]
     fn only_a_readable_config_without_the_key_lets_a_launch_set_it() {
         let dir = std::env::temp_dir().join(format!("codex-config-{}", uuid::Uuid::new_v4().simple()));

@@ -267,7 +267,12 @@ pub(crate) fn inherited(fd: &impl AsRawFd, gid: u32, me: u32) -> Writers {
 }
 
 /// Writes an ACL for a test: the entries as `(tag, permissions, id)`.
-#[cfg(test)]
+/// Windows keeps no POSIX lists: a test that needs one is skipped as on a disk without them.
+#[cfg(all(test, windows))]
+pub(crate) fn set_acl_for_test(_: &std::path::Path, _: &[(u16, u16, u32)]) -> bool {
+    false
+}
+#[cfg(all(test, unix))]
 pub(crate) fn set_acl_for_test(path: &std::path::Path, entries: &[(u16, u16, u32)]) -> bool {
     use nix::port::ffi::OsStrExt;
     let mut bytes = 2_u32.to_le_bytes().to_vec();

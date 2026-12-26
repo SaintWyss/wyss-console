@@ -418,8 +418,8 @@ mod tests {
         assert!(!roles.damaged);
         assert_eq!(roles.assigned.get("x").map(String::as_str), Some("worker"));
         write(&dir, Change::Forget { launch: "x".into() }).unwrap();
-        use nix::port::fs::PermissionsExt;
-        let mode = fs::metadata(dir.join(FILE)).unwrap().permissions().mode() & 0o777;
+        use nix::port::fs::MetadataExt;
+        let mode = nix::port::fs::meta(dir.join(FILE)).unwrap().mode() & 0o777;
         assert_eq!(mode, 0o600);
         fs::remove_dir_all(dir).unwrap();
     }

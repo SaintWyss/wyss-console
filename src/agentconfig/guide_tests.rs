@@ -46,6 +46,7 @@ fn agents_keep_only_plugin_and_payload_sets() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn classifies_each_skill_by_where_it_resolves() {
     let home = home();
     let skills = home.join(".claude/skills");
@@ -208,8 +209,8 @@ fn reads_plugins_agents_and_the_body_by_id_only() {
     fs::write(
         home.join(".claude/plugins/installed_plugins.json"),
         format!(
-            r#"{{"plugins":{{"caveman@market":[{{"installPath":"{}"}}]}}}}"#,
-            plugin.display()
+            r#"{{"plugins":{{"caveman@market":[{{"installPath":{:?}}}]}}}}"#,
+            plugin.to_str().unwrap()
         ),
     )
     .unwrap();
@@ -298,8 +299,8 @@ fn reads_plugins_through_a_link_that_stays_inside_the_roots() {
     fs::write(
         plugins.join("installed_plugins.json"),
         format!(
-            r#"{{"plugins":{{"p@m":[{{"installPath":"{}"}}]}}}}"#,
-            plugin.display()
+            r#"{{"plugins":{{"p@m":[{{"installPath":{:?}}}]}}}}"#,
+            plugin.to_str().unwrap()
         ),
     )
     .unwrap();
@@ -322,8 +323,8 @@ fn a_link_of_mine_into_a_plugin_belongs_to_that_plugin() {
     fs::write(
         home.join(".claude/plugins/installed_plugins.json"),
         format!(
-            r#"{{"plugins":{{"p@m":[{{"installPath":"{}"}}]}}}}"#,
-            plugin.display()
+            r#"{{"plugins":{{"p@m":[{{"installPath":{:?}}}]}}}}"#,
+            plugin.to_str().unwrap()
         ),
     )
     .unwrap();

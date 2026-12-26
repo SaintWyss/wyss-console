@@ -78,11 +78,11 @@ fn by_path(path: &Path, flags: u32) -> io::Result<Meta> {
 const BACKUP: u32 = 0x0200_0000;
 const OPEN_LINK: u32 = 0x0020_0000;
 /// Without following a final link.
-pub fn lmeta(path: &Path) -> io::Result<Meta> {
-    by_path(path, OPEN_LINK)
+pub fn lmeta(path: impl AsRef<Path>) -> io::Result<Meta> {
+    by_path(path.as_ref(), OPEN_LINK)
 }
-pub fn meta(path: &Path) -> io::Result<Meta> {
-    by_path(path, 0)
+pub fn meta(path: impl AsRef<Path>) -> io::Result<Meta> {
+    by_path(path.as_ref(), 0)
 }
 
 /// A mode with nothing for group and others closes the file to them; a wider one changes nothing.
@@ -135,6 +135,14 @@ pub fn symlink<P: AsRef<Path>, Q: AsRef<Path>>(original: P, link: Q) -> io::Resu
         return std::os::windows::fs::symlink_file(original, link);
     }
     std::os::windows::fs::symlink_dir(original, link).or_else(|_| junction(&real, link))
+}
+
+/// Removes the link itself, never what it points at: one to a folder is a folder entry here.
+pub fn remove_link(path: impl AsRef<Path>) -> io::Result<()> {
+    let path = path.as_ref();
+    std::fs::remove_file(path).or_else(|error| {
+        if lmeta(path)?.is_symlink() { std::fs::remove_dir(path) } else { Err(error) }
+    })
 }
 
 fn junction(target: &Path, link: &Path) -> io::Result<()> {

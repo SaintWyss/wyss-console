@@ -18,6 +18,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
     fn the_file_is_found_under_xdg_config_home_or_dot_config() {
         assert_eq!(
             path_from(Some("/home/a/custom".into()), Some("/home/a".into())),

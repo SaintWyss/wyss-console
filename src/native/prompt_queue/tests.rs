@@ -1,5 +1,5 @@
 use super::*;
-use nix::port::fs::PermissionsExt;
+use nix::port::fs::MetadataExt;
 
 fn root() -> PathBuf {
     let path = std::env::temp_dir().join(format!("prompt-{}", Uuid::new_v4().simple()));
@@ -45,7 +45,7 @@ fn edits_preserve_order_and_session_scope_across_reopen() {
     assert_eq!(reopened.get(&session), Some(queue));
     assert!(reopened.get(&other).unwrap().entries.is_empty());
     assert_eq!(
-        std::fs::metadata(path).unwrap().permissions().mode() & 0o777,
+        nix::port::fs::meta(path).unwrap().mode() & 0o777,
         0o600
     );
     assert!(!Arming::default().active(), "a reloaded app begins paused");

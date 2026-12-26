@@ -331,6 +331,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_system_sources_exist_on_a_linux_machine_and_are_read_only_paths() {
         let s = Sources::system().expect("a user");

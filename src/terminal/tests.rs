@@ -1,5 +1,6 @@
 use super::*;
 use crate::contracts::WireUuid;
+#[cfg(unix)]
 use nix::{errno::Errno, sys::signal::kill, unistd::Pid};
 
 fn request() -> CreateTerminal {
@@ -60,6 +61,7 @@ fn output_until(service: &TerminalService, id: &TerminalId, expected: &[u8]) -> 
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn creates_real_pty_with_unique_identity_and_valid_cwd() {
     let service = TerminalService::default();
     let terminal = shell(&service);
@@ -83,6 +85,7 @@ fn creates_real_pty_with_unique_identity_and_valid_cwd() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn two_terminals_interact_independently_and_accept_multiple_writes() {
     let service = TerminalService::default();
     let first = shell(&service);
@@ -107,6 +110,7 @@ fn two_terminals_interact_independently_and_accept_multiple_writes() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn byte_output_is_not_decoded_or_ansi_parsed() {
     let service = TerminalService::default();
     let terminal = shell(&service);
@@ -122,6 +126,7 @@ fn byte_output_is_not_decoded_or_ansi_parsed() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn resize_reaches_real_pty_and_shell() {
     let service = TerminalService::default();
     let terminal = shell(&service);
@@ -143,6 +148,7 @@ fn resize_reaches_real_pty_and_shell() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn invalid_dimensions_reject_create_and_resize() {
     let service = TerminalService::default();
     let terminal = shell(&service);
@@ -177,6 +183,7 @@ fn invalid_dimensions_reject_create_and_resize() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn start_dir_uses_a_valid_home_in_its_canonical_form() {
     let home = format!("{}/src", env!("CARGO_MANIFEST_DIR"));
     let canonical = std::path::Path::new(&home).canonicalize().unwrap();
@@ -211,6 +218,7 @@ fn start_dir_falls_back_to_the_account_home_only_when_home_is_unset() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn explicit_cwd_takes_precedence_and_is_still_validated() {
     let service = TerminalService::default();
     let dir = format!("{}/src", env!("CARGO_MANIFEST_DIR"));
@@ -273,6 +281,7 @@ fn unknown_id_operations_reject_deterministically() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn natural_exit_is_reaped_and_remaining_output_is_readable() {
     let service = TerminalService::default();
@@ -302,6 +311,7 @@ fn natural_exit_is_reaped_and_remaining_output_is_readable() {
     service.close(&terminal.terminal_id).unwrap();
 }
 
+#[cfg(unix)]
 #[test]
 fn close_releases_handles_reaps_child_and_removes_registry_entry() {
     let service = TerminalService::default();
@@ -342,6 +352,7 @@ fn close_releases_handles_reaps_child_and_removes_registry_entry() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn close_escalates_when_shell_ignores_hangup() {
     let service = TerminalService::default();
     // A shell that keeps running while it ignores the hangup. `dash`, which is `/bin/sh` on
@@ -370,6 +381,7 @@ fn close_escalates_when_shell_ignores_hangup() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn nonreading_consumer_fills_bounded_queue_but_close_still_completes() {
     let service = TerminalService::default();
     let terminal = shell(&service);
@@ -420,6 +432,7 @@ fn bounded_buffer_preserves_split_binary_chunks_and_credit() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn invalid_input_and_spawn_failures_are_structured_and_do_not_leave_entries() {
     let service = TerminalService::default();
     let failure = service
@@ -447,6 +460,7 @@ fn invalid_input_and_spawn_failures_are_structured_and_do_not_leave_entries() {
     service.close(&terminal.terminal_id).unwrap();
 }
 
+#[cfg(unix)]
 #[test]
 fn production_shell_selection_uses_account_shell_and_default_home() {
     let service = TerminalService::default();
@@ -501,6 +515,7 @@ fn create_dto_cannot_select_an_executable() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn input_backpressure_times_out_with_partial_write_diagnostics() {
     let service = TerminalService::default();
     let terminal = shell(&service);
@@ -525,6 +540,7 @@ fn input_backpressure_times_out_with_partial_write_diagnostics() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn concurrent_close_has_exactly_one_success() {
     let service = TerminalService::default();
     let terminal = shell(&service);
@@ -557,6 +573,7 @@ fn concurrent_close_has_exactly_one_success() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn registry_capacity_is_bounded_and_reusable_after_close() {
     let service = TerminalService::default();
     let mut terminals = Vec::new();
@@ -577,6 +594,7 @@ fn registry_capacity_is_bounded_and_reusable_after_close() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn late_completed_close_reclaims_slot_and_keeps_closed_status() {
     let service = TerminalService::default();
     let terminal = shell(&service);
@@ -597,6 +615,7 @@ fn late_completed_close_reclaims_slot_and_keeps_closed_status() {
     service.close(&next.terminal_id).unwrap();
 }
 
+#[cfg(unix)]
 #[test]
 fn dropping_last_service_requests_child_cleanup() {
     let service = TerminalService::default();
@@ -614,6 +633,7 @@ fn dropping_last_service_requests_child_cleanup() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn renderer_term_is_scoped_to_spawned_shell() {
     let before = std::env::var_os("TERM");
     let service = TerminalService::default();

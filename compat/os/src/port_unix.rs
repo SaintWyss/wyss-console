@@ -30,10 +30,10 @@ pub mod fs {
         file.metadata()
     }
     /// Without following a final link.
-    pub fn lmeta(path: &Path) -> io::Result<Meta> {
+    pub fn lmeta(path: impl AsRef<Path>) -> io::Result<Meta> {
         std::fs::symlink_metadata(path)
     }
-    pub fn meta(path: &Path) -> io::Result<Meta> {
+    pub fn meta(path: impl AsRef<Path>) -> io::Result<Meta> {
         std::fs::metadata(path)
     }
     pub fn set_mode(path: impl AsRef<Path>, mode: u32) -> io::Result<()> {
@@ -45,6 +45,7 @@ pub mod fs {
     pub fn canonicalize(path: impl AsRef<Path>) -> io::Result<PathBuf> {
         std::fs::canonicalize(path)
     }
+    pub use std::fs::remove_file as remove_link;
     /// Makes a rename inside `dir` durable.
     pub fn sync_dir(dir: &File) -> io::Result<()> {
         dir.sync_all()

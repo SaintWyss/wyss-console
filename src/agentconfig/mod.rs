@@ -2,7 +2,7 @@
 //! Shared helpers cover path permissions, secret redaction, and credential storage.
 
 mod acl;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod acl_tests;
 
 #[cfg(test)]

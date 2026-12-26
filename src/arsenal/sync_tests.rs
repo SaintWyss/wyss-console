@@ -1224,6 +1224,7 @@ fn empty(dir: &Path) -> bool {
     fs::read_dir(dir).unwrap().next().is_none()
 }
 
+#[cfg(unix)]
 #[test]
 fn a_link_planted_in_the_shared_folder_redirects_no_write_and_no_read() {
     use nix::port::fs::symlink;
@@ -1536,6 +1537,7 @@ fn review_independent_conflict_merges_do_not_resurrect_a_later_deletion() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn review_directory_limit_counts_non_utf8_names() {
     use nix::port::ffi::OsStringExt;
     let dir = shared();
@@ -2425,6 +2427,7 @@ fn review_a_poisoned_blob_is_quarantined_and_the_good_one_is_applied_later() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
 fn review_a_shared_folder_others_can_write_to_is_refused() {
     let dir = shared();
     let mut acer = machine(&dir, "fixture-node-a");

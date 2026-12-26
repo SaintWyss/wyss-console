@@ -223,7 +223,7 @@ fn atomic(dir: &File, name: &str, data: &[u8]) -> io::Result<()> {
         file.write_all(data)?;
         file.sync_all()?;
         renameat(fd, temp.as_str(), fd, name)?;
-        dir.sync_all()
+        nix::port::fs::sync_dir(dir)
     })();
     if result.is_err() {
         let _ = unlinkat(fd, temp.as_str(), UnlinkatFlags::NoRemoveDir);
@@ -308,7 +308,7 @@ fn clear(dir: &Path, name: &str) -> io::Result<()> {
         format!("{name}.md").as_str(),
         UnlinkatFlags::NoRemoveDir,
     ) {
-        Ok(()) => dir.sync_all(),
+        Ok(()) => nix::port::fs::sync_dir(&dir),
         Err(nix::errno::Errno::ENOENT) => Ok(()),
         Err(e) => Err(e.into()),
     }
@@ -349,9 +349,10 @@ pub fn command(
 mod tests {
     use super::*;
     use std::fs;
-    use nix::port::fs::PermissionsExt;
+    use nix::port::fs::MetadataExt;
 
     #[test]
+    #[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
     fn panel_security_cache_rejects_symlink_ancestors_and_open_modes() {
         use nix::port::fs::symlink;
         let fixture = crate::project::tests::Fixture::new();
@@ -404,6 +405,7 @@ mod tests {
         assert!(!moved.join("flujo.md").exists());
     }
 
+    #[cfg(unix)]
     #[test]
     fn writes_private_atomic_sections_and_clears_them() {
         let fixture = crate::project::tests::Fixture::new();
@@ -425,16 +427,16 @@ mod tests {
         .unwrap();
         assert_ne!(
             old.metadata().unwrap().ino(),
-            fs::metadata(dir.join("flujo.md")).unwrap().ino()
+            nix::port::fs::meta(dir.join("flujo.md")).unwrap().ino()
         );
         for name in [".lock", "meta.json", "flujo.md"] {
             assert_eq!(
-                fs::metadata(dir.join(name)).unwrap().permissions().mode() & 0o777,
+                nix::port::fs::meta(dir.join(name)).unwrap().mode() & 0o777,
                 0o600
             );
         }
         assert_eq!(
-            fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
+            nix::port::fs::meta(&dir).unwrap().mode() & 0o777,
             0o700
         );
         let data = sections(&project, &dir);
