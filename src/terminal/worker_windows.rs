@@ -62,6 +62,13 @@ fn open(launch: Launch, cwd: PathBuf, size: TerminalSize) -> Result<Opened, Term
     for (name, value) in launch.env {
         command.env(name, value);
     }
+    // `wyss-panel` is beside this program: found after everything the user has.
+    if let Some(folder) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(std::path::Path::to_path_buf)) {
+        let path = command.get_env("PATH").unwrap_or_default().to_owned();
+        if let Ok(path) = std::env::join_paths(std::env::split_paths(&path).chain([folder])) {
+            command.env("PATH", path);
+        }
+    }
     let child = pair
         .slave
         .spawn_command(command)

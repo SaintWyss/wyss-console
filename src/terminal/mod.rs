@@ -147,8 +147,8 @@ impl TerminalService {
         home: PathBuf,
     ) -> Result<TerminalInfo, TerminalError> {
         let launch = Launch {
+            args: shell_args(&shell),
             program: shell,
-            args: if cfg!(windows) { Vec::new() } else { vec!["-i".to_owned()] },
             env: Vec::new(),
             remove_env: Vec::new(),
         };
@@ -487,4 +487,24 @@ fn start_dir(home: Option<&OsStr>, account_home: &Path) -> Result<PathBuf, Termi
 }
 fn executable(path: &Path) -> bool {
     path.is_absolute() && nix::port::fs::executable(path)
+}
+
+/// What makes a shell interactive.
+#[cfg(unix)]
+pub(crate) fn shell_args(_: &std::path::Path) -> Vec<String> {
+    vec!["-i".to_owned()]
+}
+/// PowerShell and cmd are interactive without being told. PowerShell keeps the folder of `cd` to
+/// itself: its prompt also gives it to the process, where the window reads it.
+#[cfg(windows)]
+pub(crate) fn shell_args(shell: &std::path::Path) -> Vec<String> {
+    const FOLLOW: &str = "$global:WyssPrompt = $function:prompt; function global:prompt { \
+        try { if ($PWD.Provider.Name -eq 'FileSystem') { [Environment]::CurrentDirectory = $PWD.ProviderPath } } catch {}; \
+        & $global:WyssPrompt }";
+    let name = shell.file_stem().and_then(|n| n.to_str()).unwrap_or_default().to_ascii_lowercase();
+    if name == "powershell" || name == "pwsh" {
+        ["-NoExit", "-Command", FOLLOW].map(str::to_owned).to_vec()
+    } else {
+        Vec::new()
+    }
 }

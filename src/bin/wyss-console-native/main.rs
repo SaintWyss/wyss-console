@@ -158,12 +158,12 @@ fn build(app: &gtk::Application, cfg: console::Config, service: SettingsService,
     if let Ok(path) = std::env::var("WYSS_CONSOLE_SHOT") {
         let win = win.clone();
         let after = std::env::var("WYSS_CONSOLE_SHOT_AFTER").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(2);
-        glib::timeout_add_seconds_local_once(after, move || shot(&win, &path));
+        glib::timeout_add_seconds_local_once(after, move || shot(win.upcast_ref(), &path));
     }
 }
 
 /// The window as it is drawn, as a PNG (visual check).
-fn shot(win: &gtk::ApplicationWindow, path: &str) {
+fn shot(win: &gtk::Window, path: &str) {
     let paint = gtk::WidgetPaintable::new(Some(win));
     let (w, h) = (win.width() as f32, win.height() as f32);
     let snap = gtk::Snapshot::new();

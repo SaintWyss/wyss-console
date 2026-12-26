@@ -2273,13 +2273,19 @@ pub fn build(
 /// Test aid for screenshots: `WYSS_CONSOLE_DEMO` is a comma-separated list of `launch-menu` (opens the Launch
 /// menu), `open:<launch id>` (opens that launch as its menu entry does), `search:<text>` (opens the search bar of the focused pane with that text), `type:<text>`
 /// (writes it in the focused pane and presses Enter), `click:<name>` (presses the button or opens the
-/// section with that label or tooltip) and `shot:<path>` (the window as a PNG). One step every 1.5 s.
+/// section with that label or tooltip), `fill:<text>` (writes it in the first empty field) and
+/// `shot:<path>` (the window in front as a PNG). One step every 1.5 s.
 fn run_demo(ui: &Rc<Ui>) {
     let Ok(demo) = std::env::var(DEMO_VAR) else { return };
     for (i, step) in demo.split(',').enumerate() {
         let ui = ui.clone();
         let step = step.to_owned();
         glib::timeout_add_local_once(std::time::Duration::from_millis(900 + 1500 * i as u64), move || {
+            let front: gtk::Window = gtk::Window::list_toplevels()
+                .into_iter()
+                .filter_map(|w| w.downcast::<gtk::Window>().ok())
+                .find(|w| w.is_visible() && w.transient_for().is_some())
+                .unwrap_or_else(|| ui.win.clone().upcast());
             let focus = ui.tabs.borrow().get(ui.active.get()).map(|t| t.focus.clone());
             if step == "launch-menu" {
                 ui.toggle_launches();
@@ -2294,9 +2300,13 @@ fn run_demo(ui: &Rc<Ui>) {
                 p.term.type_text(text);
                 p.term.enter();
             } else if let Some(path) = step.strip_prefix("shot:") {
-                crate::shot(&ui.win, path);
+                crate::shot(&front, path);
+            } else if let Some(text) = step.strip_prefix("fill:") {
+                if !fill(front.upcast_ref(), text) {
+                    eprintln!("demo: no empty field");
+                }
             } else if let Some(name) = step.strip_prefix("click:")
-                && !press(ui.win.upcast_ref(), name)
+                && !press(front.upcast_ref(), name)
             {
                 eprintln!("demo: nothing is called {name}");
             }
@@ -2304,19 +2314,33 @@ fn run_demo(ui: &Rc<Ui>) {
     }
 }
 
+/// Writes `text` in the first visible empty field below `at`.
+fn fill(at: &gtk::Widget, text: &str) -> bool {
+    if !at.is_visible() {
+        return false;
+    }
+    if let Some(field) = at.dynamic_cast_ref::<gtk::Editable>().filter(|f| f.is_editable() && f.text().is_empty()) {
+        field.set_text(text);
+        return true;
+    }
+    std::iter::successors(at.first_child(), |w| w.next_sibling()).any(|w| fill(&w, text))
+}
+
 /// Activates the first visible widget below `at` with that label or tooltip.
 fn press(at: &gtk::Widget, name: &str) -> bool {
     if !at.is_visible() {
         return false;
     }
-    let called = at.tooltip_text().is_some_and(|t| t == name)
-        || at.downcast_ref::<gtk::Button>().and_then(|b| b.label()).is_some_and(|t| t == name)
-        || at.downcast_ref::<gtk::Label>().is_some_and(|l| l.text() == name);
+    // `Name*` is any that starts so.
+    let same = |t: &str| name.strip_suffix('*').map_or(t == name, |start| t.starts_with(start));
+    let called = at.tooltip_text().is_some_and(|t| same(&t))
+        || at.downcast_ref::<gtk::Button>().and_then(|b| b.label()).is_some_and(|t| same(&t))
+        || at.downcast_ref::<gtk::Label>().is_some_and(|l| same(&l.text()));
     if called {
         // The label of a composed button or row stands for what holds it.
         let mut widget = Some(at.clone());
         while let Some(w) = widget {
-            if w.activate() {
+            if w.activate() || w.last_child().and_downcast::<gtk::Switch>().is_some_and(|s| s.activate()) {
                 return true;
             }
             widget = w.parent();
