@@ -7,6 +7,13 @@ fn main() {
     if env::var_os("CARGO_FEATURE_GUI").is_none() {
         return;
     }
+    // The target, not the machine that builds: Windows is built from Linux too.
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        // `ghostty-vt.dll` sits beside the executable; its import library comes from the search
+        // path of `tools/windows/env.sh`. The window is a program without a console.
+        println!("cargo:rustc-link-lib=dylib=ghostty-vt");
+        return;
+    }
     let lib = Path::new(&env::var("CARGO_MANIFEST_DIR").unwrap()).join("third_party/ghostty/lib");
     println!("cargo:rerun-if-changed={}", lib.display());
     assert!(lib.join("libghostty-vt.so").exists(), "missing {}/libghostty-vt.so, see README.md", lib.display());

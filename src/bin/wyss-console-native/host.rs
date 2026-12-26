@@ -2,7 +2,7 @@
 //! big-endian length plus JSON. The UI uses the shared runtime socket unless a test supplies an explicit one.
 
 use std::io::{self, Read, Write};
-use std::os::unix::net::UnixStream;
+use nix::port::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -140,7 +140,7 @@ fn not_our_host() -> io::Error {
 }
 
 fn start_if_needed(path: PathBuf, executable: PathBuf) -> io::Result<Host> {
-    use std::os::unix::process::CommandExt;
+    use nix::port::process::CommandExt;
     use std::process::{Command, Stdio};
 
     use wyss_console::host::server::{check_socket_dir, peer_is_me};
@@ -315,7 +315,7 @@ pub fn parse_screen(v: &Value) -> Result<Option<Screen>, HostError> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use std::os::unix::net::UnixListener;
+    use nix::port::net::UnixListener;
 
     #[test]
     fn frame_roundtrip_and_limits() {
@@ -440,7 +440,7 @@ pub(crate) mod tests {
 
     /// A fresh directory with the given mode, under the scratch tree.
     fn dir_with(mode: u32) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
+        use nix::port::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("wh-dir-{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir(&dir).unwrap();
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).unwrap();
@@ -471,7 +471,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_sibling_host_binary_writable_by_others_is_not_run() {
-        use std::os::unix::fs::PermissionsExt;
+        use nix::port::fs::PermissionsExt;
         let dir = dir_with(0o700);
         let exe = dir.join("wyss-host");
         std::fs::write(&exe, "#!/bin/sh\nexit 0\n").unwrap();
@@ -602,7 +602,7 @@ pub(crate) mod tests {
 
     impl IsolatedHost {
         fn start() -> IsolatedHost {
-            use std::os::unix::fs::DirBuilderExt;
+            use nix::port::fs::DirBuilderExt;
             // One tree per host: tests of this process run in parallel.
             static N: AtomicU64 = AtomicU64::new(0);
             let dir = std::env::temp_dir().join(format!("wh-t{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));

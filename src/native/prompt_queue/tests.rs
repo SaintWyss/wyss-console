@@ -1,5 +1,5 @@
 use super::*;
-use std::os::unix::fs::PermissionsExt;
+use nix::port::fs::PermissionsExt;
 
 fn root() -> PathBuf {
     let path = std::env::temp_dir().join(format!("prompt-{}", Uuid::new_v4().simple()));

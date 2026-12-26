@@ -73,7 +73,7 @@ impl ChildHandle for ProcessChild {
 
 impl Spawner for ProcessSpawner {
     fn spawn(&self) -> std::io::Result<Spawned> {
-        use std::os::unix::process::CommandExt;
+        use nix::port::process::CommandExt;
         let mut command = std::process::Command::new(self.exe.exec_path());
         command
             .arg0("wyss-screen")

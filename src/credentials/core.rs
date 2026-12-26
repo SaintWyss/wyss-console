@@ -276,7 +276,7 @@ impl CredentialStore {
 mod tests {
     use super::super::vault::MemoryStore;
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
+    use nix::port::fs::PermissionsExt;
 
     const KEY: &str = concat!("sk-ant-", "api03-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789");
 

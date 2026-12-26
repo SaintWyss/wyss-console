@@ -3,8 +3,8 @@ use super::{
     protocol::{Answer, HostError, Request, read_frame, write_frame},
 };
 use serde_json::Value;
+use nix::port::net::UnixStream;
 use std::{
-    os::unix::net::UnixStream,
     path::PathBuf,
     time::Duration,
 };

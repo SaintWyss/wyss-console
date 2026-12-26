@@ -8,9 +8,9 @@ use super::{
 };
 use crate::native::service_tests::World;
 use serde_json::{Value, json};
+use nix::port::fs::PermissionsExt;
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
     path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
@@ -309,7 +309,7 @@ fn the_socket_is_private_a_second_host_is_refused_and_a_stale_socket_is_replaced
     assert!(matches!(server::bind(&other), Err(BindError::Unsafe)));
     // A socket nobody answers on is a leftover.
     let stale = dir.join("stale.sock");
-    drop(std::os::unix::net::UnixListener::bind(&stale).unwrap());
+    drop(nix::port::net::UnixListener::bind(&stale).unwrap());
     assert!(server::bind(&stale).is_ok());
 }
 
@@ -1049,7 +1049,7 @@ mod perf {
 fn a_client_that_drips_its_request_is_cut_off_at_the_frame_deadline() {
     use std::io::Write;
     let host = Host::start(Duration::from_secs(600));
-    let mut stream = std::os::unix::net::UnixStream::connect(&host.socket).unwrap();
+    let mut stream = nix::port::net::UnixStream::connect(&host.socket).unwrap();
     let started = Instant::now();
     // A length prefix promising a frame that never completes, one byte per second.
     let _ = stream.write_all(&[0, 0, 0]);
@@ -1076,7 +1076,7 @@ fn silent_connections_do_not_starve_a_new_client_nor_grow_without_bound() {
     let _one_at_a_time = CAP_TESTS.lock().unwrap_or_else(|e| e.into_inner());
     let host = Host::start(Duration::from_secs(600));
     let silent: Vec<_> = (0..100)
-        .map(|_| std::os::unix::net::UnixStream::connect(&host.socket).unwrap())
+        .map(|_| nix::port::net::UnixStream::connect(&host.socket).unwrap())
         .collect();
     std::thread::sleep(Duration::from_millis(300));
     let hello = host.client().call("hello", Value::Null).unwrap();

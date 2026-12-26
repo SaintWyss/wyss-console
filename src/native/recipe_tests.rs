@@ -2,9 +2,9 @@
 //! the process that runs. A fake agent prints what it received; each recipe is run for real
 //! through the shells installed here.
 use super::recipe::{Family, family, recipe, recipe_pinned, recipe_with_version_guard};
+use nix::port::fs::PermissionsExt;
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };

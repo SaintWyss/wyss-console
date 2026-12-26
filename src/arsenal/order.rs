@@ -182,7 +182,7 @@ impl Runner for ClaudeRunner {
         input: &[u8],
         cancel: &Arc<AtomicBool>,
     ) -> Result<Vec<u8>, Failure> {
-        use std::os::unix::process::CommandExt;
+        use nix::port::process::CommandExt;
         let mut child = Command::new(&self.executable)
             .current_dir("/")
             .args(args)

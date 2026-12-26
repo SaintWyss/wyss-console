@@ -107,7 +107,7 @@ pub fn set(directory: &Path, selection: &str, choice: &Choice) -> io::Result<()>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::symlink;
+    use nix::port::fs::symlink;
 
     #[test]
     fn saves_role_and_removes_default() {

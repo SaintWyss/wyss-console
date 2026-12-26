@@ -7,8 +7,8 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, Read, Write};
-use std::os::fd::{AsRawFd, FromRawFd};
-use std::os::unix::fs::MetadataExt;
+use nix::port::fd::{AsRawFd, FromRawFd};
+use nix::port::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -21,7 +21,7 @@ fn hash(bytes: &[u8]) -> String {
 }
 
 pub fn cache_path(project: &Project) -> Option<PathBuf> {
-    use std::os::unix::ffi::OsStrExt;
+    use nix::port::ffi::OsStrExt;
     let base = std::env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
@@ -349,11 +349,11 @@ pub fn command(
 mod tests {
     use super::*;
     use std::fs;
-    use std::os::unix::fs::PermissionsExt;
+    use nix::port::fs::PermissionsExt;
 
     #[test]
     fn panel_security_cache_rejects_symlink_ancestors_and_open_modes() {
-        use std::os::unix::fs::symlink;
+        use nix::port::fs::symlink;
         let fixture = crate::project::tests::Fixture::new();
         let outside = fixture.0.join("outside");
         fs::create_dir(&outside).unwrap();

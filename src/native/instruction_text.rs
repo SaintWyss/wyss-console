@@ -63,7 +63,7 @@ pub fn read(name: &str, claude: &Path, codex: &Path) -> Result<String, Refusal> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::symlink;
+    use nix::port::fs::symlink;
 
     fn dirs(tag: &str) -> (PathBuf, PathBuf, PathBuf) {
         let root = std::env::temp_dir().join(format!(

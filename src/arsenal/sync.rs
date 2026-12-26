@@ -22,8 +22,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
-use std::os::fd::AsRawFd;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use nix::port::fd::AsRawFd;
+use nix::port::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -495,7 +495,7 @@ fn reconcile_at(
 pub struct InputStamp(Vec<Option<FileStamp>>);
 
 pub fn input_stamp(paths: &Paths) -> Result<InputStamp, String> {
-    use std::os::unix::fs::MetadataExt;
+    use nix::port::fs::MetadataExt;
     let stamp = |meta: fs::Metadata| (meta.ino(), meta.len(), meta.mtime(), meta.mtime_nsec());
     let mut stamps = Vec::new();
     if let Some(directory) = &paths.metadata {
@@ -2394,7 +2394,7 @@ fn read_record(
     cache: &mut Cache,
     schema: &str,
 ) -> Result<Option<Record>, &'static str> {
-    use std::os::unix::fs::MetadataExt;
+    use nix::port::fs::MetadataExt;
     let file = dir
         .file(name)
         .map_err(|_| "not a record file")?
@@ -2933,7 +2933,7 @@ impl Dir {
     fn private(path: &Path) -> Result<Dir, String> {
         make_dir(path).map_err(|e| format!("folder: {e}"))?;
         let file = open_flags(path, true, true).map_err(|e| format!("folder: {e}"))?;
-        use std::os::unix::fs::MetadataExt;
+        use nix::port::fs::MetadataExt;
         let meta = file.metadata().map_err(|e| format!("folder: {e}"))?;
         if meta.uid() != nix::unistd::geteuid().as_raw() || meta.mode() & 0o077 != 0 {
             return Err("folder: not private".into());
@@ -2964,7 +2964,7 @@ impl Dir {
             Err(_) => return Err(format!("folder: {name} is not a plain folder")),
         };
         // Someone else's folder, or one others may write to, could be filled behind our back.
-        use std::os::unix::fs::MetadataExt;
+        use nix::port::fs::MetadataExt;
         let meta = file.metadata().map_err(|e| format!("folder: {e}"))?;
         if meta.uid() != nix::unistd::geteuid().as_raw() {
             return Err(format!("folder: {name} belongs to another user"));
@@ -2988,7 +2988,7 @@ impl Dir {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(_) => return Err("not a plain file".into()),
         };
-        use std::os::unix::fs::MetadataExt;
+        use nix::port::fs::MetadataExt;
         match file.metadata() {
             Ok(meta) if meta.is_file() && meta.uid() == nix::unistd::geteuid().as_raw() => {
                 Ok(Some(file))

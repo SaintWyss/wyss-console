@@ -11,11 +11,11 @@ mod worker;
 use crate::contracts::identities::TerminalId;
 use buffer::OutputBuffer;
 use contracts::*;
+use nix::port::{fs::PermissionsExt, net::UnixStream};
 use std::{
     collections::{BTreeMap, VecDeque},
     ffi::OsStr,
     io::Write,
-    os::unix::{fs::PermissionsExt, net::UnixStream},
     path::{Path, PathBuf},
     sync::{
         Arc, Condvar, Mutex, MutexGuard,

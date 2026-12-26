@@ -211,7 +211,7 @@ pub fn recipe_pinned_secret(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
+    use nix::port::fs::PermissionsExt;
 
     #[test]
     fn fish_trace_does_not_print_the_oauth_token() {

@@ -5,13 +5,13 @@ use super::model::{Bounds, ContentHash, InvalidBounds, PathTrust, SourceFailure,
 use super::place::{self, Want};
 use super::roots::ApprovedRoots;
 use nix::{dir::Dir, sys::stat::fstat};
+use nix::port::fd::{AsRawFd, IntoRawFd, OwnedFd};
+use nix::port::ffi::OsStrExt;
+use nix::port::fs::FileExt;
 use std::{
     ffi::OsString,
     fmt,
     fs::File,
-    os::fd::{AsRawFd, IntoRawFd, OwnedFd},
-    os::unix::ffi::OsStrExt,
-    os::unix::fs::FileExt,
     path::{Path, PathBuf},
 };
 

@@ -7,10 +7,10 @@ use super::acl::{
 };
 use super::declared;
 use nix::unistd::{getegid, geteuid};
+use nix::port::fd::OwnedFd;
+use nix::port::fs::{DirBuilderExt, PermissionsExt};
 use std::{
     fs,
-    os::fd::OwnedFd,
-    os::unix::fs::{DirBuilderExt, PermissionsExt},
     path::PathBuf,
 };
 
@@ -26,7 +26,7 @@ fn dir(mode: u32) -> (PathBuf, OwnedFd) {
 
 fn who(base: &PathBuf, fd: &OwnedFd) -> Writers {
     let meta = fs::metadata(base).unwrap();
-    use std::os::unix::fs::MetadataExt;
+    use nix::port::fs::MetadataExt;
     writers(fd, meta.mode(), meta.gid(), geteuid().as_raw())
 }
 
@@ -129,7 +129,7 @@ fn the_file_of_named_accounts_is_believed_only_when_only_the_owner_can_write_it(
     // Absent, or a link, or too large: nothing.
     assert!(declared::load(&state_with(None)).is_empty());
     let linked = state_with(None);
-    std::os::unix::fs::symlink(
+    nix::port::fs::symlink(
         good.join("configuration/trusted-writers"),
         linked.join("configuration/trusted-writers"),
     )
@@ -147,7 +147,7 @@ fn the_file_of_named_accounts_is_believed_only_when_only_the_owner_can_write_it(
     assert!(declared::load(&open_folder).is_empty());
     let behind_a_link = state_with(None);
     fs::remove_dir(behind_a_link.join("configuration")).unwrap();
-    std::os::unix::fs::symlink(
+    nix::port::fs::symlink(
         good.join("configuration"),
         behind_a_link.join("configuration"),
     )
@@ -205,7 +205,7 @@ fn the_acl_a_directory_gives_what_is_made_in_it_is_read_apart() {
 #[test]
 fn an_attribute_that_cannot_be_asked_for_is_somebody_who_cannot_be_named() {
     use super::acl::inherited;
-    use std::os::unix::fs::OpenOptionsExt;
+    use nix::port::fs::OpenOptionsExt;
     let (base, _) = dir(0o700);
     // A descriptor that only names the directory cannot be asked for its attributes. That is a
     // failure to know, not an absence: both the ACL it has and the one it gives are unverified.

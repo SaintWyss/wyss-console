@@ -9,10 +9,10 @@ use super::place::{link_target, names};
 use super::reader::{ConfigReader, EntryKind, parse_json, settle};
 use super::roots::{ApprovedRoots, InvalidRoot};
 use nix::{sys::stat::Mode, unistd::mkfifo};
+use nix::port::fs::{DirBuilderExt, PermissionsExt, symlink};
 use std::{
     ffi::OsStr,
     fs,
-    os::unix::fs::{DirBuilderExt, PermissionsExt, symlink},
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };

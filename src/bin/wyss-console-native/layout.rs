@@ -339,7 +339,7 @@ pub fn load(path: &std::path::Path) -> Option<SavedLayout> {
 /// Writes the layout atomically (temp file + rename), folder 0700, file 0600.
 pub fn save(path: &std::path::Path, l: &SavedLayout) -> std::io::Result<()> {
     use std::io::Write;
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    use nix::port::fs::{DirBuilderExt, OpenOptionsExt};
     let dir = path.parent().ok_or_else(|| std::io::Error::other("no parent"))?;
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
     let tmp = dir.join(format!(".layout.{}.tmp", std::process::id()));
@@ -587,7 +587,7 @@ mod tests {
 
     #[test]
     fn save_and_load_round_trip_on_disk_with_private_modes() {
-        use std::os::unix::fs::PermissionsExt;
+        use nix::port::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("layout-test-{}", std::process::id()));
         let path = dir.join("gtk-term/layout.json");
         let _ = std::fs::remove_dir_all(&dir);

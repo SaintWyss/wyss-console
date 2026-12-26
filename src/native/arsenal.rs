@@ -741,7 +741,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("elsewhere")).unwrap();
         std::fs::write(dir.join("elsewhere/SKILL.md"), "x").unwrap();
         std::fs::create_dir_all(skills.join("linked")).unwrap();
-        std::os::unix::fs::symlink(
+        nix::port::fs::symlink(
             dir.join("elsewhere/SKILL.md"),
             skills.join("linked/SKILL.md"),
         )

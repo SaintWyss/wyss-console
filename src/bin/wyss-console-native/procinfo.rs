@@ -203,7 +203,7 @@ mod tests {
     #[test]
     fn the_slow_path_agrees_with_the_fast_one() {
         let parents = parent_map();
-        assert_eq!(parents.get(&me()).copied(), Some(std::os::unix::process::parent_id() as i32));
+        assert_eq!(parents.get(&me()).copied(), Some(nix::port::process::parent_id() as i32));
     }
 
     #[test]

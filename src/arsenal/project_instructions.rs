@@ -1,9 +1,9 @@
 //! The bytes reviewed for a single launch, and the persistent selection (ids and hashes only).
+use nix::port::ffi::OsStrExt;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     io::{self, Read},
-    os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
 };
 
@@ -591,7 +591,7 @@ fn parse(bytes: &[u8]) -> Option<State> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::symlink;
+    use nix::port::fs::symlink;
 
     struct Fixture(PathBuf);
     impl Fixture {

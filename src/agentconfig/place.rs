@@ -14,10 +14,10 @@ use nix::{
     sys::stat::{Mode, SFlag, fstat, fstatat},
     unistd::geteuid,
 };
+use nix::port::fd::{AsRawFd, FromRawFd, OwnedFd};
+use nix::port::ffi::OsStrExt;
 use std::{
     ffi::{OsStr, OsString},
-    os::fd::{AsRawFd, FromRawFd, OwnedFd},
-    os::unix::ffi::OsStrExt,
     path::{Component, Path, PathBuf},
 };
 

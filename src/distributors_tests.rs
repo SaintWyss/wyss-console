@@ -1,6 +1,6 @@
 use super::*;
 use serde_json::json;
-use std::os::unix::fs::PermissionsExt;
+use nix::port::fs::PermissionsExt;
 
 fn places() -> Places {
     let root = fs::canonicalize(std::env::temp_dir())
@@ -126,7 +126,7 @@ fn nothing_is_written_through_a_link_and_new_files_are_bounded() {
     let elsewhere = places.home.join("elsewhere");
     fs::create_dir_all(&elsewhere).unwrap();
     fs::create_dir_all(places.folder.parent().unwrap()).unwrap();
-    std::os::unix::fs::symlink(&elsewhere, &places.folder).unwrap();
+    nix::port::fs::symlink(&elsewhere, &places.folder).unwrap();
     assert!(save(&places, &request(json!({"name": "x", "open": "kimi"}))).is_err());
     assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0);
     fs::remove_file(&places.folder).unwrap();

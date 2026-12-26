@@ -2,11 +2,11 @@
 use super::{catalogue::AgentId, prompt_queue::Signal, store};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use nix::port::fs::{MetadataExt, OpenOptionsExt};
 use std::{
     collections::HashMap,
     fs::{self, File, OpenOptions},
     io::{self, Read, Seek, SeekFrom},
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
 };
 use uuid::Uuid;

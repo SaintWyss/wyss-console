@@ -25,7 +25,7 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::io;
-use std::os::unix::fs::OpenOptionsExt;
+use nix::port::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use std::collections::BTreeMap;
@@ -422,7 +422,7 @@ fn sign_in_link(link: &Path, target: Option<&Path>, apply: bool) -> io::Result<(
         }
         Ok(_) => Err(fail("codex_home_sign_in_unexpected")),
         Err(e) if e.kind() == io::ErrorKind::NotFound => match target {
-            Some(target) if apply => std::os::unix::fs::symlink(target, link),
+            Some(target) if apply => nix::port::fs::symlink(target, link),
             _ => Ok(()),
         },
         Err(e) => Err(e),
@@ -468,7 +468,7 @@ fn plain_path(dir: &Path) -> io::Result<()> {
 /// Codex opens `<home>/auth.lock` without a mode (0.169.0, `storage.rs` `lock_for_write`), so the
 /// file it creates is 0644 under the usual umask: reading is fine, group/other writing is not.
 fn owner_lock(path: &Path) -> io::Result<bool> {
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    use nix::port::fs::{MetadataExt, PermissionsExt};
     match fs::symlink_metadata(path) {
         Ok(meta)
             if meta.is_file()
@@ -908,7 +908,7 @@ mod plugin_tests {
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
-    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+    use nix::port::fs::{MetadataExt, PermissionsExt, symlink};
 
     #[test]
     fn codex_account_skills_and_mcp_inventory_come_from_the_selected_home() {

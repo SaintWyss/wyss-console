@@ -1,6 +1,6 @@
 use super::*;
 use std::fs;
-use std::os::unix::fs::symlink;
+use nix::port::fs::symlink;
 
 fn home() -> PathBuf {
     let home = std::env::temp_dir().join(format!("guide-{}", uuid::Uuid::new_v4().simple()));

@@ -136,7 +136,7 @@ mod project_instruction_tests {
 
     #[test]
     fn project_excludes_protect_global_symlink_targets() {
-        use std::os::unix::fs::symlink;
+        use nix::port::fs::symlink;
         let root = std::env::temp_dir().join(format!("role-targets-{}", uuid::Uuid::new_v4()));
         let owner = root.join(".claude");
         let project = root.join("repo");
@@ -2277,7 +2277,7 @@ impl Drop for TokenFileGuard {
 /// lives for one start and must not outlive a power cut.
 fn write_token_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
+    use nix::port::fs::OpenOptionsExt;
     fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -2315,7 +2315,7 @@ fn sweep_token_files(sessions: &Path) {
 }
 
 fn remove_stale_token(dir: &Path, token: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
+    use nix::port::fs::PermissionsExt;
     let removed = match fs::remove_file(token) {
         Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied
             && fs::symlink_metadata(dir).is_ok_and(|meta| meta.is_dir()) =>

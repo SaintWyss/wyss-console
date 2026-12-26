@@ -4,8 +4,8 @@ use crate::screen::{
     sandbox::Applied,
     {Limits, Terminal},
 };
+use nix::port::net::UnixStream;
 use std::{
-    os::unix::net::UnixStream,
     sync::atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 

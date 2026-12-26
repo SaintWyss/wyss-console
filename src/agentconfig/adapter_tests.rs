@@ -7,9 +7,9 @@ use super::model::{
     TooLarge, UntrustedReason,
 };
 use super::{Inventory, Item};
+use nix::port::fs::{DirBuilderExt, PermissionsExt, symlink};
 use std::{
     fs,
-    os::unix::fs::{DirBuilderExt, PermissionsExt, symlink},
     path::{Path, PathBuf},
 };
 

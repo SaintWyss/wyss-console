@@ -1965,7 +1965,8 @@ mod estimate_tests {
 
     #[test]
     fn skill_switches_child() {
-        use std::{fs, os::unix::fs::symlink};
+        use nix::port::fs::symlink;
+        use std::fs;
         let Some(root) = crate::personalization_child_root("workspace-skill-switches") else {
             return;
         };

@@ -89,7 +89,7 @@ fn screen_helper() -> Option<Arc<wyss_console::screen::locate::Verified>> {
     {
         // A test build's artifact is whatever the build's umask made it; the rules stay as strict as
         // in production, so the artifact is normalised first.
-        use std::os::unix::fs::PermissionsExt;
+        use nix::port::fs::PermissionsExt;
         for name in ["wyss-screen", "../wyss-screen"] {
             let _ =
                 std::fs::set_permissions(dir.join(name), std::fs::Permissions::from_mode(0o755));

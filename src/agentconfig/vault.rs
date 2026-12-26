@@ -304,7 +304,7 @@ impl Vault {
 
 /// Holds an exclusive lock on `path` (created 0600, never through a link) until dropped.
 pub fn exclusive(path: &Path) -> std::io::Result<nix::fcntl::Flock<std::fs::File>> {
-    use std::os::unix::fs::OpenOptionsExt;
+    use nix::port::fs::OpenOptionsExt;
     let file = std::fs::OpenOptions::new()
         .read(true)
         .write(true)

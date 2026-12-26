@@ -88,7 +88,7 @@ fn a_missing_folder_is_made_once_with_the_shipped_launches() {
         assert_eq!(*permission, None);
         assert!(before.is_empty());
     }
-    use std::os::unix::fs::PermissionsExt;
+    use nix::port::fs::PermissionsExt;
     let mode = fs::metadata(&places.folder).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o700);
     // The owner deletes one: it is not written back.
@@ -179,7 +179,7 @@ fn a_bad_file_is_listed_with_why_and_the_others_still_load() {
         vec![b'#'; MAX_FILE_BYTES as usize + 1],
     )
     .unwrap();
-    std::os::unix::fs::symlink("/etc/hostname", places.folder.join("link.toml")).unwrap();
+    nix::port::fs::symlink("/etc/hostname", places.folder.join("link.toml")).unwrap();
     let list = list(&places).unwrap();
     assert_eq!(list.launches.len(), 1);
     assert_eq!(list.launches[0].id, "ok");
@@ -377,7 +377,7 @@ fn a_saved_launch_is_private_names_its_preset_and_reads_back_the_same() {
         }
     );
     let path = places.folder.join("estudiar-utn.toml");
-    use std::os::unix::fs::PermissionsExt;
+    use nix::port::fs::PermissionsExt;
     assert_eq!(
         fs::metadata(&path).unwrap().permissions().mode() & 0o777,
         0o600
@@ -479,7 +479,7 @@ fn a_save_never_writes_through_a_link() {
     seed(&places.folder).unwrap();
     let victim = places.home.join("victim.txt");
     fs::write(&victim, "keep").unwrap();
-    std::os::unix::fs::symlink(&victim, places.folder.join("linked.toml")).unwrap();
+    nix::port::fs::symlink(&victim, places.folder.join("linked.toml")).unwrap();
     let refusal = save(
         &places,
         &request(json!({
@@ -910,7 +910,7 @@ fn a_file_changed_outside_with_before_commands_needs_approval_and_then_runs() {
     approvals.approve(&refused.fingerprint).unwrap();
     run_before(&launch, &print, BEFORE_TIMEOUT, &approvals).unwrap();
     assert!(marker.exists());
-    use std::os::unix::fs::PermissionsExt;
+    use nix::port::fs::PermissionsExt;
     let mode = fs::metadata(places.home.join(".local/state/wyss-console/launch-approvals.json"))
         .unwrap()
         .permissions()
@@ -1063,7 +1063,7 @@ fn saving_variants_does_not_approve_hidden_base_commands() {
 
 #[test]
 fn a_command_before_the_start_ends_with_who_waits_for_it() {
-    use std::os::unix::process::ExitStatusExt;
+    use nix::port::process::ExitStatusExt;
     let mut child = std::thread::spawn(|| before_process("sleep 5; exit 0", Path::new("/")).spawn().unwrap()).join().unwrap();
     assert_eq!(child.wait().unwrap().signal(), Some(nix::libc::SIGKILL));
 }

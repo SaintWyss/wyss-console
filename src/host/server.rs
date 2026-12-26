@@ -7,13 +7,13 @@ use super::{
     protocol::{Answer, HostError, Request, read_frame, write_frame},
 };
 use nix::poll::{PollFd, PollFlags, poll};
-use std::{
-    io,
-    os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd},
-    os::unix::{
+use nix::port::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};
+use nix::port::{
         fs::{DirBuilderExt, FileTypeExt, PermissionsExt},
         net::{UnixListener, UnixStream},
-    },
+    };
+use std::{
+    io,
     path::{Path, PathBuf},
     sync::{
         Arc, Condvar, Mutex,
@@ -465,7 +465,7 @@ mod tests {
         let real = base.join("real");
         std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&real).unwrap();
         let link = base.join("link");
-        std::os::unix::fs::symlink(&real, &link).unwrap();
+        nix::port::fs::symlink(&real, &link).unwrap();
         let ok = (check_socket_dir(&real), check_private_dir(&real));
         let through_link = (check_socket_dir(&link), check_private_dir(&link));
         let _ = std::fs::remove_dir_all(&base);

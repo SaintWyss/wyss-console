@@ -245,7 +245,7 @@ fn origin_hides_credentials_and_query_tokens() {
 
 #[test]
 fn scan_is_bounded_and_does_not_read_ignored_or_symlinked_files() {
-    use std::os::unix::fs::symlink;
+    use nix::port::fs::symlink;
     let dir = Fixture::new();
     let root = dir.0.join("project");
     fs::create_dir_all(root.join("src")).unwrap();

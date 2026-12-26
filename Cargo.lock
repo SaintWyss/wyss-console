@@ -1217,7 +1217,6 @@ dependencies = [
  "chacha20poly1305",
  "getrandom 0.3.4",
  "gtk4",
- "nix",
  "portable-pty",
  "rusqlite",
  "serde",
@@ -1225,7 +1224,17 @@ dependencies = [
  "sha2",
  "toml",
  "uuid",
+ "wyss-os",
  "zeroize",
+]
+
+[[package]]
+name = "wyss-os"
+version = "0.1.0"
+dependencies = [
+ "bitflags 2.13.2",
+ "nix",
+ "windows-sys",
 ]
 
 [[package]]

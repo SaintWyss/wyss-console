@@ -2078,7 +2078,7 @@ mod tests {
         )
         .unwrap();
         fs::create_dir_all(codex.join("plugins/cache/curated")).unwrap();
-        std::os::unix::fs::symlink(
+        nix::port::fs::symlink(
             home.join("outside/escape"),
             codex.join("plugins/cache/curated/escape"),
         )
@@ -2179,11 +2179,11 @@ mod tests {
         assert!(!codex.truncated);
         // A nested SKILL.md that is a link could name a file elsewhere: the inventory is incomplete.
         fs::create_dir_all(pack.join("odd")).unwrap();
-        std::os::unix::fs::symlink(file("alpha"), pack.join("odd/SKILL.md")).unwrap();
+        nix::port::fs::symlink(file("alpha"), pack.join("odd/SKILL.md")).unwrap();
         assert!(launch_scan(&launch_env(&home, None), "codex").truncated);
         fs::remove_file(pack.join("odd/SKILL.md")).unwrap();
         // So is a folder that cannot be read.
-        use std::os::unix::fs::PermissionsExt;
+        use nix::port::fs::PermissionsExt;
         fs::set_permissions(pack.join("inner"), fs::Permissions::from_mode(0o000)).unwrap();
         let unreadable = launch_scan(&launch_env(&home, None), "codex").truncated;
         fs::set_permissions(pack.join("inner"), fs::Permissions::from_mode(0o755)).unwrap();
@@ -2247,7 +2247,7 @@ mod tests {
         let outside = home.join("outside");
         fs::create_dir_all(&outside).unwrap();
         fs::write(outside.join("SKILL.md"), "---\ndescription: x\n---").unwrap();
-        std::os::unix::fs::symlink(&outside, home.join(".claude/skills/linked")).unwrap();
+        nix::port::fs::symlink(&outside, home.join(".claude/skills/linked")).unwrap();
         let scan = scan_home(home.clone(), None);
         let linked = find(&scan, "skill", "linked");
         assert_eq!(linked.blocked, Some("symbolic_link"));
@@ -2346,7 +2346,7 @@ mod tests {
             format!(r#"{{"schema":"{GSD_SCHEMA}","artifact_count":1950}}"#),
         )
         .unwrap();
-        std::os::unix::fs::symlink(
+        nix::port::fs::symlink(
             payload.join("skills/gsd-help"),
             home.join(".claude/skills/gsd-help"),
         )
@@ -2378,7 +2378,7 @@ mod tests {
             format!(r#"{{"schema":"{GSD_SCHEMA}","artifact_count":3}}"#),
         )
         .unwrap();
-        std::os::unix::fs::symlink(&outside, home.join(".claude/skills/fake")).unwrap();
+        nix::port::fs::symlink(&outside, home.join(".claude/skills/fake")).unwrap();
         let scan = scan_home(home.clone(), None);
         assert_eq!(find(&scan, "skill", "fake").managed_by, None);
         assert!(scan.composites.is_empty());

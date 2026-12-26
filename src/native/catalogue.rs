@@ -1,11 +1,11 @@
 //! The closed list of agents the Console can start. The UI names an
 //! `agent_id`, never an executable.
 use serde::{Deserialize, Serialize};
+use nix::port::fs::PermissionsExt;
 use std::{
     collections::HashMap,
     ffi::OsString,
     io::Read,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{Arc, Mutex, OnceLock, mpsc},
@@ -249,7 +249,7 @@ mod tests {
         };
         std::fs::write(&executable, script("  --sandbox <MODE>")).unwrap();
         std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
-        std::os::unix::fs::symlink(&executable, &alias).unwrap();
+        nix::port::fs::symlink(&executable, &alias).unwrap();
         assert!(cached_cli_help(&executable).has("--sandbox"));
         assert!(cached_cli_help(&alias).has("--sandbox"));
         assert_eq!(std::fs::read(&counter).unwrap(), b"x");
@@ -274,7 +274,7 @@ mod tests {
         };
         std::fs::write(&executable, script("v1")).unwrap();
         std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
-        std::os::unix::fs::symlink(&executable, &alias).unwrap();
+        nix::port::fs::symlink(&executable, &alias).unwrap();
 
         assert_eq!(
             cached_provider_version(AgentId::Opencode, &alias).as_deref(),

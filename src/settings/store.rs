@@ -8,10 +8,10 @@
 use super::model::{Preferences, SCHEMA_VERSION};
 use super::paths::{ancestors, descend, owned_dir};
 use nix::unistd::geteuid;
+use nix::port::fs::{MetadataExt, OpenOptionsExt};
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Component, Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };

@@ -1,0 +1,211 @@
+//! Files with an owner, permission bits and an identity.
+use super::fd::AsRawFd;
+use crate::win::{facts, nt, sys::stat::FileStat};
+use std::{
+    fs::{DirBuilder, File, Metadata, OpenOptions},
+    io,
+    os::windows::fs::{FileExt as _, MetadataExt as _, OpenOptionsExt as Win},
+    path::{Path, PathBuf},
+};
+
+/// Owner, permission bits and identity, read from the open file and its access list. The standard
+/// library's own metadata has none of them on Windows.
+#[derive(Debug, Clone, Copy)]
+pub struct Meta(FileStat);
+impl Meta {
+    fn kind(&self) -> u32 {
+        self.0.st_mode & 0o170_000
+    }
+    pub fn is_file(&self) -> bool {
+        self.kind() == 0o100_000
+    }
+    pub fn is_dir(&self) -> bool {
+        self.kind() == 0o040_000
+    }
+    pub fn is_symlink(&self) -> bool {
+        self.kind() == 0o120_000
+    }
+    pub fn file_type(&self) -> Self {
+        *self
+    }
+    #[allow(clippy::len_without_is_empty)]
+    pub fn len(&self) -> u64 {
+        self.0.st_size.max(0) as u64
+    }
+    pub fn uid(&self) -> u32 {
+        self.0.st_uid
+    }
+    pub fn gid(&self) -> u32 {
+        self.0.st_gid
+    }
+    pub fn mode(&self) -> u32 {
+        self.0.st_mode
+    }
+    pub fn dev(&self) -> u64 {
+        self.0.st_dev
+    }
+    pub fn ino(&self) -> u64 {
+        self.0.st_ino
+    }
+    pub fn nlink(&self) -> u64 {
+        self.0.st_nlink
+    }
+    pub fn mtime(&self) -> i64 {
+        self.0.st_mtime
+    }
+    pub fn mtime_nsec(&self) -> i64 {
+        self.0.st_mtime_nsec
+    }
+    pub fn ctime(&self) -> i64 {
+        self.0.st_ctime
+    }
+    pub fn ctime_nsec(&self) -> i64 {
+        self.0.st_ctime_nsec
+    }
+    pub fn modified(&self) -> io::Result<std::time::SystemTime> {
+        let since = std::time::Duration::new(self.0.st_mtime.max(0) as u64, self.0.st_mtime_nsec as u32);
+        Ok(std::time::UNIX_EPOCH + since)
+    }
+}
+
+pub fn fmeta(file: &File) -> io::Result<Meta> {
+    Ok(Meta(facts::of(nt::handle(file.as_raw_fd()))?))
+}
+fn by_path(path: &Path, flags: u32) -> io::Result<Meta> {
+    let file = Win::custom_flags(OpenOptions::new().access_mode(nt::READ_FACTS), BACKUP | flags).open(path)?;
+    fmeta(&file)
+}
+const BACKUP: u32 = 0x0200_0000;
+const OPEN_LINK: u32 = 0x0020_0000;
+/// Without following a final link.
+pub fn lmeta(path: &Path) -> io::Result<Meta> {
+    by_path(path, OPEN_LINK)
+}
+pub fn meta(path: &Path) -> io::Result<Meta> {
+    by_path(path, 0)
+}
+
+/// A mode with nothing for group and others closes the file to them; a wider one changes nothing.
+pub fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
+    const WRITE_DAC: u32 = 0x0004_0000;
+    let file = Win::custom_flags(OpenOptions::new().access_mode(nt::READ_FACTS | WRITE_DAC), BACKUP | OPEN_LINK).open(path)?;
+    Ok(facts::restrict(nt::handle(file.as_raw_fd()), mode)?)
+}
+pub fn set_file_mode(file: &File, mode: u32) -> io::Result<()> {
+    set_mode(&fd_path(file), mode)
+}
+
+/// The real path, in the short form people and programs use.
+pub fn canonicalize(path: &Path) -> io::Result<PathBuf> {
+    std::fs::canonicalize(path).map(nt::plain)
+}
+
+/// NTFS journals the rename itself, and a folder cannot be flushed without the right to write it.
+pub fn sync_dir(_: &File) -> io::Result<()> {
+    Ok(())
+}
+
+/// The path of what `fd` has open. A name that opens nothing when the handle has no path.
+pub fn fd_path(fd: &impl AsRawFd) -> PathBuf {
+    nt::path_of(nt::handle(fd.as_raw_fd())).unwrap_or_else(|_| PathBuf::from(r"\\?\C:\?"))
+}
+
+/// A regular file with an extension Windows starts as a program.
+pub fn executable(path: &Path) -> bool {
+    meta(path).is_ok_and(|m| m.is_file() && m.mode() & 0o100 != 0)
+}
+
+/// A symbolic link, or a junction where the account may not make links and the target is a folder.
+pub fn symlink<P: AsRef<Path>, Q: AsRef<Path>>(original: P, link: Q) -> io::Result<()> {
+    let (original, link) = (original.as_ref(), link.as_ref());
+    let real = if original.is_absolute() {
+        original.to_path_buf()
+    } else {
+        link.parent().unwrap_or(Path::new("")).join(original)
+    };
+    if !real.is_dir() {
+        return std::os::windows::fs::symlink_file(original, link);
+    }
+    std::os::windows::fs::symlink_dir(original, link).or_else(|_| junction(&real, link))
+}
+
+fn junction(target: &Path, link: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::System::{IO::DeviceIoControl, Ioctl::FSCTL_SET_REPARSE_POINT, SystemServices::IO_REPARSE_TAG_MOUNT_POINT};
+    let target = canonicalize(target)?;
+    let shown: Vec<u16> = target.as_os_str().encode_wide().collect();
+    let real: Vec<u16> = r"\??\".encode_utf16().chain(shown.iter().copied()).collect();
+    // The names end in a NUL that their lengths do not count.
+    let names: Vec<u16> = real.iter().chain(&[0]).chain(&shown).chain(&[0]).copied().collect();
+    let bytes = |v: &[u16]| (v.len() * 2) as u16;
+    let mut data = Vec::new();
+    data.extend(IO_REPARSE_TAG_MOUNT_POINT.to_le_bytes());
+    for n in [8 + bytes(&names), 0, 0, bytes(&real), bytes(&real) + 2, bytes(&shown)] {
+        data.extend(n.to_le_bytes());
+    }
+    data.extend(names.iter().flat_map(|c| c.to_le_bytes()));
+    std::fs::create_dir(link)?;
+    let done = (|| {
+        let dir = Win::custom_flags(OpenOptions::new().write(true), BACKUP | OPEN_LINK).open(link)?;
+        let mut n = 0;
+        // SAFETY: an open folder, a local buffer and its length.
+        let ok = unsafe {
+            DeviceIoControl(nt::handle(dir.as_raw_fd()), FSCTL_SET_REPARSE_POINT, data.as_ptr().cast(), data.len() as u32, std::ptr::null_mut(), 0, &mut n, std::ptr::null_mut())
+        };
+        if ok == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
+    })();
+    if done.is_err() {
+        let _ = std::fs::remove_dir(link);
+    }
+    done
+}
+
+/// Times only: owner and identity come from [`Meta`].
+pub trait MetadataExt {
+    fn mtime(&self) -> i64;
+    fn mtime_nsec(&self) -> i64;
+}
+impl MetadataExt for Metadata {
+    fn mtime(&self) -> i64 {
+        (self.last_write_time() as i64 - 116_444_736_000_000_000).div_euclid(10_000_000)
+    }
+    fn mtime_nsec(&self) -> i64 {
+        (self.last_write_time() as i64 - 116_444_736_000_000_000).rem_euclid(10_000_000) * 100
+    }
+}
+
+/// `mode` is accepted and has no effect: a new file takes the access list of its folder, and the
+/// Console's folders are closed with [`set_mode`].
+pub trait OpenOptionsExt {
+    fn mode(&mut self, mode: u32) -> &mut Self;
+    fn custom_flags(&mut self, flags: i32) -> &mut Self;
+}
+impl OpenOptionsExt for OpenOptions {
+    fn mode(&mut self, _: u32) -> &mut Self {
+        self
+    }
+    fn custom_flags(&mut self, flags: i32) -> &mut Self {
+        Win::custom_flags(self, flags as u32)
+    }
+}
+pub trait DirBuilderExt {
+    fn mode(&mut self, mode: u32) -> &mut Self;
+}
+impl DirBuilderExt for DirBuilder {
+    fn mode(&mut self, _: u32) -> &mut Self {
+        self
+    }
+}
+
+pub trait FileExt {
+    fn read_at(&self, buffer: &mut [u8], offset: u64) -> io::Result<usize>;
+}
+impl FileExt for File {
+    fn read_at(&self, buffer: &mut [u8], offset: u64) -> io::Result<usize> {
+        match self.seek_read(buffer, offset) {
+            // ERROR_HANDLE_EOF: past the end is zero bytes, not a failure.
+            Err(error) if error.raw_os_error() == Some(38) => Ok(0),
+            read => read,
+        }
+    }
+}

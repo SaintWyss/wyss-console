@@ -1,5 +1,6 @@
 use nix::unistd::geteuid;
-use std::{fs::{self, DirBuilder}, os::unix::fs::{DirBuilderExt, MetadataExt}, path::{Path, PathBuf}};
+use nix::port::fs::{DirBuilderExt, MetadataExt};
+use std::{fs::{self, DirBuilder}, path::{Path, PathBuf}};
 use super::store::StoreError;
 
 /// No symlink component and no ancestor writable by another UID, except root-owned

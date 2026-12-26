@@ -11,7 +11,7 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::{Read, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use nix::port::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -1013,11 +1013,11 @@ fn before_process(command: &str, folder: &Path) -> Command {
         }
     }
     // Its own process group, so that a timeout stops what it started too.
-    std::os::unix::process::CommandExt::process_group(&mut process, 0);
+    nix::port::process::CommandExt::process_group(&mut process, 0);
     // And it ends with who waits for it: a phone that is removed stops the launch it asked for.
     // SAFETY: only an async-signal-safe call (prctl) between fork and exec.
     unsafe {
-        std::os::unix::process::CommandExt::pre_exec(&mut process, || {
+        nix::port::process::CommandExt::pre_exec(&mut process, || {
             nix::libc::prctl(nix::libc::PR_SET_PDEATHSIG, nix::libc::SIGKILL, 0, 0, 0);
             Ok(())
         });

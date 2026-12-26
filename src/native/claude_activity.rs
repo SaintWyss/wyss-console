@@ -7,14 +7,14 @@ use nix::{
 };
 use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
+use nix::port::{
+        fs::{MetadataExt, OpenOptionsExt},
+        process::CommandExt,
+    };
 use std::{
     ffi::{OsStr, OsString},
     fs::{self, OpenOptions},
     io::{self, BufReader, Read},
-    os::unix::{
-        fs::{MetadataExt, OpenOptionsExt},
-        process::CommandExt,
-    },
     path::{Path, PathBuf},
     process::Command,
 };
@@ -421,7 +421,7 @@ mod tests {
 
     #[test]
     fn a_host_whose_program_was_replaced_uses_the_installed_one() {
-        use std::os::unix::fs::PermissionsExt;
+        use nix::port::fs::PermissionsExt;
         let root = Path::new("/dev/shm").join(format!("wyss-replaced-{}", Uuid::new_v4().simple()));
         std::fs::create_dir(&root).unwrap();
         std::fs::set_permissions(&root, PermissionsExt::from_mode(0o700)).unwrap();
@@ -459,7 +459,7 @@ mod tests {
         for folder in [&config, &project.join(".claude"), &dir] {
             std::fs::create_dir_all(folder).unwrap();
         }
-        std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+        std::fs::set_permissions(&dir, nix::port::fs::PermissionsExt::from_mode(0o700)).unwrap();
         std::fs::write(config.join("settings.json"), user).unwrap();
         if let Some(text) = project_settings {
             std::fs::write(project.join(".claude/settings.json"), text).unwrap();
@@ -467,7 +467,7 @@ mod tests {
         // The stand-in for the helper keeps what it was given on stdin.
         let exe = root.join("it's \\ helper");
         std::fs::write(&exe, "#!/bin/sh\ncat > \"$0.got\"\n").unwrap();
-        std::fs::set_permissions(&exe, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+        std::fs::set_permissions(&exe, nix::port::fs::PermissionsExt::from_mode(0o700)).unwrap();
         prepare(&dir, &exe, &config, &project, &[]).unwrap();
         let bytes = std::fs::read(dir.join("activity-settings.json")).unwrap();
         (serde_json::from_slice(&bytes).unwrap(), root)
@@ -589,7 +589,7 @@ mod tests {
         let launched = Uuid::new_v4();
         let dir = root.join(launched.simple().to_string());
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+        std::fs::set_permissions(&dir, nix::port::fs::PermissionsExt::from_mode(0o700)).unwrap();
         let send = |channel: &str, data: Value| {
             receive(&[dir.clone().into(), channel.into()], data.to_string().as_bytes())
         };

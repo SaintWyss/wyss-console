@@ -4,9 +4,9 @@ use nix::fcntl::{FcntlArg, OFlag, fcntl};
 use std::collections::BTreeMap;
 use std::fs::{self, File, Metadata};
 use std::io::{ErrorKind, Read, Seek, Write};
-use std::os::fd::AsRawFd;
-use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, symlink};
+use nix::port::fd::AsRawFd;
+use nix::port::ffi::OsStrExt;
+use nix::port::fs::{DirBuilderExt, MetadataExt, symlink};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -154,7 +154,7 @@ fn admin_text(dir: &File, name: &str) -> Result<String, Error> {
 }
 
 fn open_absolute_file(path: &Path) -> std::io::Result<File> {
-    use std::os::unix::fs::OpenOptionsExt;
+    use nix::port::fs::OpenOptionsExt;
     let file = fs::OpenOptions::new()
         .read(true)
         .custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK)
@@ -322,7 +322,7 @@ impl Shadow {
     fn link(&mut self, source: &File, name: &Path, directory: bool) -> Result<(), Error> {
         let path = descriptor_path(source).join(name);
         let file = if directory {
-            use std::os::unix::fs::OpenOptionsExt;
+            use nix::port::fs::OpenOptionsExt;
             fs::OpenOptions::new()
                 .read(true)
                 .custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_DIRECTORY)

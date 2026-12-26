@@ -6,9 +6,9 @@ use super::{
     registry::State,
     service::{NativeService, StartRequest},
 };
+use nix::port::fs::PermissionsExt;
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -222,7 +222,7 @@ fn a_new_folder_in_the_home_can_start_and_one_outside_it_cannot() {
     fs::create_dir_all(&inside).unwrap();
     fs::create_dir_all(&outside).unwrap();
     let link = w.home.join("salida");
-    std::os::unix::fs::symlink(&outside, &link).unwrap();
+    nix::port::fs::symlink(&outside, &link).unwrap();
     fs::write(w.home.join("archivo"), "x").unwrap();
     assert_eq!(w.service.project_allowed(inside.to_str().unwrap()).unwrap(), inside);
     for refused in [

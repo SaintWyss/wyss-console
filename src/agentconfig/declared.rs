@@ -9,10 +9,11 @@ use nix::unistd::User;
 #[cfg(test)]
 use nix::unistd::geteuid;
 #[cfg(test)]
+use nix::port::fs::{MetadataExt, OpenOptionsExt};
+#[cfg(test)]
 use std::{
     fs,
     io::Read,
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::Path,
 };
 

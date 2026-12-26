@@ -19,12 +19,12 @@
 //! Not covered: the same user replacing the file. That user already owns the host's memory and
 //! every PTY master.
 
+use nix::port::{
+        fs::{MetadataExt, OpenOptionsExt},
+        fd::AsRawFd,
+    };
 use std::{
     fs::File,
-    os::unix::{
-        fs::{MetadataExt, OpenOptionsExt},
-        io::AsRawFd,
-    },
     path::{Path, PathBuf},
 };
 
@@ -148,7 +148,7 @@ pub fn group_is_private(gid: u32, me: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::{PermissionsExt, symlink};
+    use nix::port::fs::{PermissionsExt, symlink};
 
     fn me() -> u32 {
         nix::unistd::getuid().as_raw()

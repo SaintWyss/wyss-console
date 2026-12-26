@@ -7,12 +7,10 @@ use nix::{
     unistd::Pid,
 };
 use portable_pty::{Child, CommandBuilder, MasterPty, native_pty_system};
+use nix::port::fd::{AsFd, BorrowedFd, OwnedFd};
+use nix::port::net::UnixStream;
 use std::{
     io::{Read, Write},
-    os::{
-        fd::{AsFd, BorrowedFd, OwnedFd},
-        unix::net::UnixStream,
-    },
     path::PathBuf,
     sync::{
         Arc,

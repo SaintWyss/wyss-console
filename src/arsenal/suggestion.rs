@@ -1,8 +1,8 @@
 //! Explicit, tool-free suggestions. Project text is passed as data on stdin.
+use nix::port::process::CommandExt;
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::{self, Read, Write},
-    os::unix::process::CommandExt,
     path::PathBuf,
     process::{Command, Stdio},
     sync::{

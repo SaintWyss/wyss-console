@@ -1,9 +1,10 @@
 //! The preference store and service against private temporary directories. Nothing here
 //! touches the account running the tests: every path is under a directory of its own.
 use super::*;
+use nix::port::fs::{DirBuilderExt, MetadataExt, PermissionsExt, symlink};
 use std::{
-    fs, io,
-    os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt, symlink},
+    fs,
+    io,
     path::PathBuf,
     sync::{Arc, Barrier},
     thread,

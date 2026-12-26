@@ -12,8 +12,8 @@ use super::inventory::Environment;
 use super::place::{Reached, Want, names, reach};
 use super::roots::ApprovedRoots;
 use nix::{sys::stat::fstat, unistd::geteuid};
+use nix::port::fd::AsRawFd;
 use std::{
-    os::fd::AsRawFd,
     path::{Path, PathBuf},
 };
 
@@ -94,9 +94,9 @@ pub fn validate(env: &Environment, project: &Path) -> Result<PathBuf, ProjectRef
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nix::port::{fs::PermissionsExt, fs::symlink};
     use std::{
         fs,
-        os::unix::{fs::PermissionsExt, fs::symlink},
     };
 
     /// A home of this test's own, with a `work` folder that only this account can write.

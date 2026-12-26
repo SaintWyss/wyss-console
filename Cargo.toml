@@ -1,3 +1,6 @@
+[workspace]
+members = ["compat/os"]
+
 [package]
 license-file = "LICENSE"
 name = "wyss-console"
@@ -53,6 +56,7 @@ rusqlite = { version = "=0.43.0", default-features = false, features = ["bundled
 uuid = { version = "=1.27.0", features = ["v4"] }
 
 portable-pty = { version = "=0.9.0", default-features = false }
-nix = { version = "=0.28.0", default-features = false, features = ["dir", "fs", "inotify", "poll", "signal", "process", "user", "socket"] }
+# `nix` on Unix; the same names over Win32 on Windows.
+nix = { package = "wyss-os", path = "compat/os" }
 
 gtk = { package = "gtk4", version = "=0.11.5", features = ["v4_14"], optional = true }

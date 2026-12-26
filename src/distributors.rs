@@ -9,7 +9,7 @@
 use crate::launch::{command_ok, display, id_ok, read_one, text_ok, toml_string, write_private};
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::os::unix::fs::DirBuilderExt;
+use nix::port::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 
 pub const MAX_FILES: usize = 32;
@@ -100,7 +100,7 @@ fn found(executable: &str, places: &Places) -> Option<String> {
         p.metadata()
             .ok()
             .filter(|m| {
-                use std::os::unix::fs::PermissionsExt;
+                use nix::port::fs::PermissionsExt;
                 m.is_file() && m.permissions().mode() & 0o111 != 0
             })
             .map(|_| p.to_path_buf())
@@ -136,7 +136,7 @@ fn private_folder(folder: &Path) -> Result<(), String> {
 /// when the name exists, so a file that appeared meanwhile is never replaced.
 fn write_new(folder: &Path, target: &Path, text: &str) -> Result<(), String> {
     use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
+    use nix::port::fs::OpenOptionsExt;
     let name = target.file_name().unwrap_or_default().to_string_lossy();
     let temporary = folder.join(format!(".{name}.{}.new", uuid::Uuid::new_v4().simple()));
     let result = (|| -> std::io::Result<()> {

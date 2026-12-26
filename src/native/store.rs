@@ -1,9 +1,9 @@
 //! The Console's own small files for native sessions: private directory, atomic writes,
 //! bounded reads that do not follow a link.
+use nix::port::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::{
     fs,
     io::{self, Read, Write},
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
     path::Path,
 };
 
@@ -80,7 +80,7 @@ fn write_atomic_staged_with(
 /// The file's bytes, or `None` when it is absent, a link, not a regular file, owned by
 /// someone else, or longer than `most`.
 pub fn read_bounded(path: &Path, most: u64) -> Option<Vec<u8>> {
-    use std::os::unix::fs::MetadataExt;
+    use nix::port::fs::MetadataExt;
     let file = fs::OpenOptions::new()
         .read(true)
         .custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_CLOEXEC | nix::libc::O_NONBLOCK)

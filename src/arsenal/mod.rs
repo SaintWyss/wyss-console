@@ -23,7 +23,7 @@ pub mod tree;
 pub mod used;
 
 use std::fs::{self, OpenOptions};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use nix::port::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::PathBuf;
 
 use rusqlite::Connection;

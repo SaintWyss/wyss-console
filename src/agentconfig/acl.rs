@@ -2,7 +2,8 @@
 //! The caller in `place.rs` decides whether those writers are acceptable, accounting for the
 //! owner's private group and the accounts named in `trusted-writers`.
 use nix::libc;
-use std::{fs, os::fd::AsRawFd};
+use nix::port::fd::AsRawFd;
+use std::fs;
 
 const TAG_USER_OBJ: u16 = 0x01;
 const TAG_USER: u16 = 0x02;
@@ -256,7 +257,7 @@ pub(crate) fn inherited(fd: &impl AsRawFd, gid: u32, me: u32) -> Writers {
 /// Writes an ACL for a test: the entries as `(tag, permissions, id)`.
 #[cfg(test)]
 pub(crate) fn set_acl_for_test(path: &std::path::Path, entries: &[(u16, u16, u32)]) -> bool {
-    use std::os::unix::ffi::OsStrExt;
+    use nix::port::ffi::OsStrExt;
     let mut bytes = 2_u32.to_le_bytes().to_vec();
     for (tag, permissions, id) in entries {
         bytes.extend_from_slice(&tag.to_le_bytes());

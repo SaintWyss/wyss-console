@@ -5,9 +5,9 @@
 use std::ffi::CStr;
 use std::fs::{File, OpenOptions};
 use std::io;
-use std::os::fd::{AsRawFd, FromRawFd};
+use nix::port::fd::{AsRawFd, FromRawFd};
 use std::os::raw::{c_char, c_int, c_ulong};
-use std::os::unix::process::CommandExt;
+use nix::port::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;

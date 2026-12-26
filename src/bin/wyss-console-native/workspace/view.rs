@@ -3329,7 +3329,8 @@ fn project_help(mode: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf, process::Command};
+    use nix::port::fs::PermissionsExt;
+    use std::{fs, path::PathBuf, process::Command};
 
     fn saved_launch() -> Launch {
         Launch {
@@ -3500,7 +3501,7 @@ mod tests {
                     let details = Details::load(places, entries);
                     assert!(details.agents["fixture"].is_ok());
                     let claude = places.home.join(".claude");
-                    std::os::unix::fs::symlink("/", &claude).unwrap();
+                    nix::port::fs::symlink("/", &claude).unwrap();
                     assert!(
                         Catalog::load(places).prepare(places, None).is_err(),
                         "an unreadable catalog must block draft preparation"
@@ -3509,7 +3510,7 @@ mod tests {
                     fs::create_dir(&claude).unwrap();
                     let outside = places.home.join("outside");
                     fs::create_dir(&outside).unwrap();
-                    std::os::unix::fs::symlink(&outside, claude.join("skills")).unwrap();
+                    nix::port::fs::symlink(&outside, claude.join("skills")).unwrap();
                     assert!(
                         Catalog::load(places).prepare(places, None).is_err(),
                         "an incomplete catalog must block draft preparation"

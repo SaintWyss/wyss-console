@@ -1226,7 +1226,7 @@ fn empty(dir: &Path) -> bool {
 
 #[test]
 fn a_link_planted_in_the_shared_folder_redirects_no_write_and_no_read() {
-    use std::os::unix::fs::symlink;
+    use nix::port::fs::symlink;
     let dir = shared();
     let outside = dir.with_extension("outside");
     fs::create_dir_all(&outside).unwrap();
@@ -1537,7 +1537,7 @@ fn review_independent_conflict_merges_do_not_resurrect_a_later_deletion() {
 
 #[test]
 fn review_directory_limit_counts_non_utf8_names() {
-    use std::os::unix::ffi::OsStringExt;
+    use nix::port::ffi::OsStringExt;
     let dir = shared();
     let mut acer = machine(&dir, "fixture-node-a");
     acer.sync();
@@ -2426,7 +2426,7 @@ fn review_a_poisoned_blob_is_quarantined_and_the_good_one_is_applied_later() {
 
 #[test]
 fn review_a_shared_folder_others_can_write_to_is_refused() {
-    use std::os::unix::fs::PermissionsExt;
+    use nix::port::fs::PermissionsExt;
     let dir = shared();
     let mut acer = machine(&dir, "fixture-node-a");
     acer.sync();
@@ -2485,7 +2485,7 @@ fn review_unchanged_records_are_parsed_once_per_run() {
 
 #[test]
 fn review_the_bookkeeping_file_is_never_written_through_a_link() {
-    use std::os::unix::fs::symlink;
+    use nix::port::fs::symlink;
     let dir = shared();
     let mut acer = machine(&dir, "fixture-node-a");
     acer.sync();

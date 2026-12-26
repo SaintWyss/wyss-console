@@ -10,7 +10,7 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::io;
-use std::os::unix::fs::symlink;
+use nix::port::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -698,7 +698,7 @@ fn mirror_skills(source: &Path, target: &Path, off: &[&Path]) -> io::Result<()> 
 /// then renamed into place.
 fn write_copy(skills: &Path, skill: &ReadySkill) -> Result<(), &'static str> {
     use std::io::Write;
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+    use nix::port::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
     if !super::arsenal::materialize_name_ok(&skill.name)
         || !skill
             .files
@@ -1541,7 +1541,7 @@ mod tests {
         let state: Value =
             serde_json::from_slice(&fs::read(home.join(".claude.json")).unwrap()).unwrap();
         assert_eq!(state["hasCompletedOnboarding"], true);
-        use std::os::unix::fs::PermissionsExt;
+        use nix::port::fs::PermissionsExt;
         assert_eq!(
             fs::metadata(&home).unwrap().permissions().mode() & 0o777,
             0o700
