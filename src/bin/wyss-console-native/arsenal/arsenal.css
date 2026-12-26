@@ -1,7 +1,7 @@
 .arsenal { background: @bg; color: @text; }
 .arsenal .sync { background: @surface; border: 1px solid @line; border-radius: 6px; padding: 12px; }
 .arsenal .hint { color: @muted; }
-.arsenal .source { font-family: monospace; }
+.arsenal .source { font-family: 'IBM Plex Mono', 'Cascadia Mono', 'Consolas', monospace; }
 .arsenal .library-bar { margin-right: 6px; }
 .arsenal .compact-action { padding: 1px 6px; min-height: 22px; }
 .arsenal .page-header, .workspace .page-header { margin: 8px 8px 8px 32px; min-height: 36px; }

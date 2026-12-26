@@ -25,6 +25,7 @@ pub fn alert(title: &str, text: &str) {
     unsafe extern "system" {
         fn MessageBoxW(owner: *mut std::ffi::c_void, text: *const u16, title: *const u16, kind: u32) -> i32;
     }
+    eprintln!("{title}: {text}");
     const ERROR: u32 = 0x10;
     let (text, title) = (crate::win::wide(text), crate::win::wide(title));
     // SAFETY: two texts ended in zero.

@@ -2271,13 +2271,15 @@ pub fn build(
 }
 
 /// Test aid for screenshots: `WYSS_CONSOLE_DEMO` is a comma-separated list of `launch-menu` (opens the Launch
-/// menu), `open:<launch id>` (opens that launch as its menu entry does), and `search:<text>` (opens the search bar of the focused pane with that text).
+/// menu), `open:<launch id>` (opens that launch as its menu entry does), `search:<text>` (opens the search bar of the focused pane with that text), `type:<text>`
+/// (writes it in the focused pane and presses Enter), `click:<name>` (presses the button or opens the
+/// section with that label or tooltip) and `shot:<path>` (the window as a PNG). One step every 1.5 s.
 fn run_demo(ui: &Rc<Ui>) {
     let Ok(demo) = std::env::var(DEMO_VAR) else { return };
-    for step in demo.split(',') {
+    for (i, step) in demo.split(',').enumerate() {
         let ui = ui.clone();
         let step = step.to_owned();
-        glib::timeout_add_local_once(std::time::Duration::from_millis(900), move || {
+        glib::timeout_add_local_once(std::time::Duration::from_millis(900 + 1500 * i as u64), move || {
             let focus = ui.tabs.borrow().get(ui.active.get()).map(|t| t.focus.clone());
             if step == "launch-menu" {
                 ui.toggle_launches();
@@ -2288,9 +2290,39 @@ fn run_demo(ui: &Rc<Ui>) {
                 }
             } else if let Some(id) = step.strip_prefix("open:") {
                 ui.open_launch(id);
+            } else if let (Some(text), Some(p)) = (step.strip_prefix("type:"), focus.as_ref().and_then(|k| ui.pane(k))) {
+                p.term.type_text(text);
+                p.term.enter();
+            } else if let Some(path) = step.strip_prefix("shot:") {
+                crate::shot(&ui.win, path);
+            } else if let Some(name) = step.strip_prefix("click:")
+                && !press(ui.win.upcast_ref(), name)
+            {
+                eprintln!("demo: nothing is called {name}");
             }
         });
     }
+}
+
+/// Activates the first visible widget below `at` with that label or tooltip.
+fn press(at: &gtk::Widget, name: &str) -> bool {
+    if !at.is_visible() {
+        return false;
+    }
+    let called = at.tooltip_text().is_some_and(|t| t == name)
+        || at.downcast_ref::<gtk::Button>().and_then(|b| b.label()).is_some_and(|t| t == name)
+        || at.downcast_ref::<gtk::Label>().is_some_and(|l| l.text() == name);
+    if called {
+        // The label of a composed button or row stands for what holds it.
+        let mut widget = Some(at.clone());
+        while let Some(w) = widget {
+            if w.activate() {
+                return true;
+            }
+            widget = w.parent();
+        }
+    }
+    std::iter::successors(at.first_child(), |w| w.next_sibling()).any(|w| press(&w, name))
 }
 
 /// Minimize, maximize and close with the icons of the system's icon theme. There is no system

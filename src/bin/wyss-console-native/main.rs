@@ -117,6 +117,11 @@ fn main() -> glib::ExitCode {
                 }
             }
         }
+        // Who installs it there has no launches of another computer to bring: the ones that ship.
+        #[cfg(windows)]
+        if let Some(places) = wyss_console::launch::Places::from_env() {
+            let _ = wyss_console::launch::list_for_editor(&places);
+        }
         #[cfg(windows)]
         single::listen(|call| {
             asked(&call.args, call.cwd.as_deref()).is_ok_and(|request| console::handle(&request, call.cwd.clone()))
@@ -153,22 +158,24 @@ fn build(app: &gtk::Application, cfg: console::Config, service: SettingsService,
     if let Ok(path) = std::env::var("WYSS_CONSOLE_SHOT") {
         let win = win.clone();
         let after = std::env::var("WYSS_CONSOLE_SHOT_AFTER").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(2);
-        glib::timeout_add_seconds_local_once(after, move || {
-            let paint = gtk::WidgetPaintable::new(Some(&win));
-            let (w, h) = (win.width() as f32, win.height() as f32);
-            let snap = gtk::Snapshot::new();
-            paint.snapshot(&snap, w as f64, h as f64);
-            let (node, renderer) = (snap.to_node(), win.native().and_then(|n| n.renderer()));
-            if let (Some(node), Some(renderer)) = (&node, &renderer) {
-                let saved = renderer.render_texture(node, None).save_to_png(&path);
-                eprintln!("shot: {path} renderer={} {saved:?}", renderer.type_().name());
-            } else {
-                eprintln!("shot: nothing to draw: {w}x{h} mapped={} node={} renderer={}", win.is_mapped(), node.is_some(), renderer.is_some());
-            }
-        });
+        glib::timeout_add_seconds_local_once(after, move || shot(&win, &path));
     }
 }
 
+/// The window as it is drawn, as a PNG (visual check).
+fn shot(win: &gtk::ApplicationWindow, path: &str) {
+    let paint = gtk::WidgetPaintable::new(Some(win));
+    let (w, h) = (win.width() as f32, win.height() as f32);
+    let snap = gtk::Snapshot::new();
+    paint.snapshot(&snap, w as f64, h as f64);
+    let (node, renderer) = (snap.to_node(), win.native().and_then(|n| n.renderer()));
+    if let (Some(node), Some(renderer)) = (&node, &renderer) {
+        let saved = renderer.render_texture(node, None).save_to_png(path);
+        eprintln!("shot: {path} renderer={} {saved:?}", renderer.type_().name());
+    } else {
+        eprintln!("shot: nothing to draw: {w}x{h} mapped={} node={} renderer={}", win.is_mapped(), node.is_some(), renderer.is_some());
+    }
+}
 
 #[cfg(test)]
 fn personalization_scratch() -> std::path::PathBuf {

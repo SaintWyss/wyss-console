@@ -62,7 +62,7 @@ fn failure(error: CredentialError) -> &'static str {
         CredentialError::Unknown => t!("That key is not kept any more."),
         CredentialError::TooMany => t!("There are too many keys (100)."),
         CredentialError::KeyStoreUnavailable => t!(
-            "No key store (the Secret Service) is available, so nothing was kept. A key is never kept unsealed."
+            "The system's key store is not available, so nothing was kept. A key is never kept unsealed."
         ),
         CredentialError::KeyLost => {
             t!("The key that sealed this record is gone from the key store. Replace the key.")
@@ -358,7 +358,7 @@ pub fn build() -> gtk::Box {
     root.update_property(&[gtk::accessible::Property::Label(&tr("API credentials"))]);
     root.append(&crate::settings::heading(t!("Credentials"), None));
     root.append(&label(&tr(
-        "API keys for the AI services, kept sealed on this computer (the key that seals them is in your Secret Service). A key is typed in a window of its own and is never shown again, never sent to this page and never written unsealed. Only a name, the service and a short checksum are listed. Nothing here starts an agent with a key.",
+        "API keys for the AI services, kept sealed on this computer (the key that seals them is in the system's key store). A key is typed in a window of its own and is never shown again, never sent to this page and never written unsealed. Only a name, the service and a short checksum are listed. Nothing here starts an agent with a key.",
     ), "credential-hint"));
     let status = label("", "");
     status.set_visible(false);

@@ -831,7 +831,7 @@ pub(super) fn build(
     });
 
     let facts_widths = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
-    let platform = format!("{} ({})", tr("Linux"), std::env::consts::ARCH);
+    let platform = format!("{} ({})", if cfg!(windows) { tr("Windows") } else { tr("Linux") }, std::env::consts::ARCH);
     for (name, value) in [
         (
             "Wyss Console",

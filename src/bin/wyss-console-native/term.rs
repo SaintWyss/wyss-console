@@ -919,6 +919,11 @@ impl Terminal {
         }
     }
 
+    /// Presses Enter (the demo of `console.rs`).
+    pub fn enter(&self) {
+        self.state.write(b"\r");
+    }
+
     pub fn apply_preferences(&self, preferences: wyss_console::settings::Terminal, theme_changed: bool) {
         let state = &self.state;
         let previous = state.preferences.replace(preferences);
