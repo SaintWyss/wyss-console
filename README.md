@@ -1,6 +1,6 @@
 # Wyss Console
 
-Aplicación GTK4 para Linux. Consola abre terminales en pestañas y paneles. Workspace organiza proyectos y lanzamientos. Personalización reúne Distribuidores, Arsenal y Credenciales. Ajustes guarda las preferencias de la aplicación.
+Aplicación GTK4 para Linux y [Windows](docs/WINDOWS.md). Consola abre terminales en pestañas y paneles. Workspace organiza proyectos y lanzamientos. Personalización reúne Distribuidores, Arsenal y Credenciales. Ajustes guarda las preferencias de la aplicación.
 
 ## Pantallas
 

@@ -80,7 +80,7 @@ fn write_atomic_staged_with(
         let _ = fs::remove_file(&tmp);
         return Err(AtomicWriteError::BeforeRename(error));
     }
-    if let Err(error) = fs::rename(&tmp, path) {
+    if let Err(error) = nix::port::fs::replace(&tmp, path) {
         let _ = fs::remove_file(&tmp);
         return Err(AtomicWriteError::BeforeRename(error));
     }

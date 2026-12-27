@@ -27,11 +27,13 @@ pub(crate) struct Writers {
 const ACCESS_ACL: &[u8] = b"system.posix_acl_access\0";
 #[cfg(test)]
 const DEFAULT_ACL: &[u8] = b"system.posix_acl_default\0";
+#[cfg(any(unix, test))]
 const MOST_ACL_BYTES: usize = 4096;
 
 /// What asking for one ACL attribute found. Not being able to ask is not the same as there being
 /// nothing to find: only the kernel saying so (no attribute, or a file system that keeps none)
 /// is an absence.
+#[cfg_attr(windows, allow(dead_code))]
 enum Attribute {
     Absent,
     Found(Vec<u8>),

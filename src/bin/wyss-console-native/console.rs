@@ -1123,11 +1123,14 @@ impl Ui {
     /// A notification has done its job once its tab is in front.
     fn withdraw_seen(&self) {
         let i = self.active.get();
-        if let Some(app) = self.win.application().filter(|_| self.watching(i)) {
-            for (_, session) in self.tab_agents(i) {
-                #[cfg(windows)]
-                nix::port::notice::withdraw(Some(&session));
-                #[cfg(unix)]
+        if !self.watching(i) {
+            return;
+        }
+        for (_, session) in self.tab_agents(i) {
+            #[cfg(windows)]
+            nix::port::notice::withdraw(Some(&session));
+            #[cfg(unix)]
+            if let Some(app) = self.win.application() {
                 app.withdraw_notification(&session);
             }
         }
@@ -2103,6 +2106,8 @@ pub fn build(
             page.upcast()
         }
     });
+    // The program that serves phones is not built for Windows.
+    #[cfg(unix)]
     settings_sections.add(crate::icons::Icon::Phone, t!("Phones"), crate::phones::build);
     if cfg.host.is_some() && std::env::var_os("WYSS_CONSOLE_HOST").is_none() { crate::phones::start(); }
     settings_sections.add(crate::icons::Icon::Key, t!("Credentials"), || crate::credentials::build().upcast());

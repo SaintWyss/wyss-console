@@ -1204,7 +1204,7 @@ fn write_then_publish(
     file.write_all(text.as_bytes())?;
     file.sync_all()?;
     if replace {
-        fs::rename(temporary, target)
+        nix::port::fs::replace(temporary, target)
     } else {
         fs::hard_link(temporary, target)?;
         let _ = fs::remove_file(temporary);

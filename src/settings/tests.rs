@@ -774,11 +774,11 @@ fn a_stale_temporary_file_never_blocks_a_save() {
     fs::write(
         account
             .dir()
-            .join(format!(".preferences.{}.0.tmp", std::process::id())),
+            .join(format!(".preferences.{}.{}.tmp", std::process::id(), super::store::next_temp())),
         b"stale",
     )
     .unwrap();
-    // The counter is process wide, so the stale name may or may not be the next one.
+    // The counter is process wide: this name is the next one unless another test takes it first.
     for _ in 0..3 {
         account.store().save(&changed()).unwrap();
     }

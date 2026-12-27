@@ -537,6 +537,7 @@ fn paste_bytes(text: &str, bracketed: bool) -> Vec<u8> {
 }
 
 impl Terminal {
+    #[cfg_attr(windows, allow(unreachable_code))]
     pub fn new(id: u64, source: Source, preferences: wyss_console::settings::Terminal, on_exit: impl Fn() + 'static) -> Terminal {
         let (mut cols, mut lines) = (80usize, 24usize);
         let quiet = Arc::new(AtomicBool::new(false));

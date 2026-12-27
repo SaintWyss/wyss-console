@@ -137,6 +137,12 @@ pub fn symlink<P: AsRef<Path>, Q: AsRef<Path>>(original: P, link: Q) -> io::Resu
     std::os::windows::fs::symlink_dir(original, link).or_else(|_| junction(&real, link))
 }
 
+/// Puts `from` in the place of `to`, which opens at every moment: as the old file or as the new.
+/// `std::fs::rename` refuses readers for an instant while it replaces.
+pub fn replace(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<()> {
+    Ok(crate::win::fcntl::renameat(None, from.as_ref(), None, to.as_ref())?)
+}
+
 /// Removes the link itself, never what it points at: one to a folder is a folder entry here.
 pub fn remove_link(path: impl AsRef<Path>) -> io::Result<()> {
     let path = path.as_ref();
@@ -223,5 +229,51 @@ impl FileExt for File {
             Err(error) if error.raw_os_error() == Some(38) => Ok(0),
             read => read,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{fs, path::Path, sync::atomic::{AtomicBool, Ordering}, time::{Duration, Instant}};
+
+    /// (times a file replaced over and over did not open, times it could not be replaced).
+    fn refusals(replace: impl Fn(&Path, &Path) -> std::io::Result<()> + Sync) -> (usize, usize) {
+        let dir = std::env::temp_dir().join(format!("wyss-replace-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("file");
+        fs::write(&file, b"whole").unwrap();
+        let stop = AtomicBool::new(false);
+        let out = std::thread::scope(|s| {
+            let readers: Vec<_> = (0..3)
+                .map(|_| {
+                    s.spawn(|| {
+                        let mut refused = 0;
+                        while !stop.load(Ordering::Relaxed) {
+                            match fs::read(&file) {
+                                Ok(bytes) => assert_eq!(bytes, b"whole"),
+                                Err(_) => refused += 1,
+                            }
+                        }
+                        refused
+                    })
+                })
+                .collect();
+            let (start, mut failed) = (Instant::now(), 0);
+            while start.elapsed() < Duration::from_secs(1) {
+                let new = dir.join("new");
+                fs::write(&new, b"whole").unwrap();
+                failed += usize::from(replace(&new, &file).is_err());
+            }
+            stop.store(true, Ordering::Relaxed);
+            (readers.into_iter().map(|r| r.join().unwrap()).sum(), failed)
+        });
+        fs::remove_dir_all(dir).unwrap();
+        out
+    }
+
+    #[test]
+    fn a_file_opens_at_every_moment_of_its_replacement() {
+        // With `std::fs::rename` here, some runs count thousands.
+        assert_eq!(refusals(|a, b| super::replace(a, b)), (0, 0));
     }
 }

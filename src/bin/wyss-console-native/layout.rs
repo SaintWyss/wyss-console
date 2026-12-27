@@ -348,7 +348,7 @@ pub fn save(path: &std::path::Path, l: &SavedLayout) -> std::io::Result<()> {
         f.write_all(to_json(l).to_string().as_bytes())?;
         f.sync_all()?;
     }
-    std::fs::rename(&tmp, path)
+    nix::port::fs::replace(&tmp, path)
 }
 
 /// The place of the tab at `from` when it is dragged to `x`: it passes a neighbour once the pointer

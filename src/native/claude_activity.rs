@@ -152,7 +152,7 @@ enum Owner {
     /// No status line anywhere: ours is the only one.
     None,
     /// Their own, from their user settings: run after ours.
-    Line(Value),
+    Line(#[cfg_attr(windows, allow(dead_code))] Value),
     /// One we must not take the place of or copy.
     Keep,
 }

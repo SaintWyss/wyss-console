@@ -320,6 +320,11 @@ static COUNTER: AtomicU64 = AtomicU64::new(0);
 const TEMP_PREFIX: &str = ".preferences.";
 const TEMP_SUFFIX: &str = ".tmp";
 
+#[cfg(test)]
+pub(super) fn next_temp() -> u64 {
+    COUNTER.load(Ordering::Relaxed)
+}
+
 fn temp_name() -> String {
     format!(
         "{TEMP_PREFIX}{}.{}{TEMP_SUFFIX}",
@@ -334,18 +339,25 @@ fn write_atomic(
     bytes: &[u8],
     before_rename: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<()> {
-    let temp = dir.join(temp_name());
-    let written = (|| {
-        let mut file = OpenOptions::new()
+    // A process with the number of an old one may find a name that one left: it takes the next.
+    let (temp, mut file) = loop {
+        let temp = dir.join(temp_name());
+        let made = OpenOptions::new()
             .write(true)
             .create_new(true)
             .mode(0o600)
             .custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_CLOEXEC)
-            .open(&temp)?;
+            .open(&temp);
+        match made {
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            made => break (temp, made?),
+        }
+    };
+    let written = (|| {
         file.write_all(bytes)?;
         file.sync_all()?;
         before_rename()?;
-        fs::rename(&temp, dir.join(name))
+        nix::port::fs::replace(&temp, dir.join(name))
     })();
     if written.is_err() {
         let _ = fs::remove_file(&temp);

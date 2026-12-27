@@ -45,7 +45,7 @@ pub mod fs {
     pub fn canonicalize(path: impl AsRef<Path>) -> io::Result<PathBuf> {
         std::fs::canonicalize(path)
     }
-    pub use std::fs::remove_file as remove_link;
+    pub use std::fs::{remove_file as remove_link, rename as replace};
     /// Makes a rename inside `dir` durable.
     pub fn sync_dir(dir: &File) -> io::Result<()> {
         dir.sync_all()

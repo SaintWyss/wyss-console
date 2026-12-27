@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds Wyss Console for Windows from Linux and leaves the folder that runs there in "$1".
-# The environment (linker, GTK of MSYS2 clang64, ghostty-vt.dll) comes from docs/WINDOWS.md.
+# The environment (linker, GTK of MSYS2 clang64, ghostty-vt.dll) comes from tools/windows/env.sh; see docs/WINDOWS.md.
 set -euo pipefail
 export LC_ALL=C
 out=${1:?usage: package.sh <new folder>}
@@ -41,3 +41,27 @@ glib-compile-schemas "$out/share/glib-2.0/schemas"
 if objdump -p "$out/bin/wyss-screen.exe" | grep -qiE 'DLL Name: (user32|gdi32)'; then
     echo "package.sh: wyss-screen.exe imports the window library" >&2; exit 1
 fi
+# What the licences of everything inside ask to hand over with it.
+mkdir -- "$out/licenses"
+cp -- LICENSE THIRD-PARTY.md "$out/licenses/"
+cp -r -- "$WYSS_WIN_SYSROOT/clang64/share/licenses" "$out/licenses/libraries"
+cargo metadata --offline --locked --format-version 1 --filter-platform "$target" | python3 -I -c '
+import json, pathlib, shutil, sys
+out = pathlib.Path(sys.argv[1])
+for p in json.load(sys.stdin)["packages"]:
+    if not p["source"]:
+        continue
+    home = pathlib.Path(p["manifest_path"]).parent
+    to = out / (p["name"] + "-" + p["version"])
+    to.mkdir(parents=True)
+    (to / "origin.txt").write_text("{}\n{}\n".format(p["license"], p["repository"] or p["source"]))
+    for f in home.iterdir():
+        if f.is_file() and f.name.upper().startswith(("LICEN", "COPYING", "NOTICE", "UNLICENSE")):
+            shutil.copy(f, to)
+' "$out/licenses/rust"
+# The installer, with the folder inside.
+tar --sort=name --owner=0 --group=0 --mtime=@0 -C "$out" -cf - bin share licenses | gzip -9n > "$work/payload.tar.gz"
+print=$(sha256sum "$work/payload.tar.gz")
+WYSS_PAYLOAD="$work/payload.tar.gz" WYSS_VERSION="$version" WYSS_BUILD="$version-${print:0:8}" \
+    cargo build --release --offline --locked --target "$target" --manifest-path tools/windows/setup/Cargo.toml
+cp -- "${CARGO_TARGET_DIR:-tools/windows/setup/target}/$target/release/wyss-setup.exe" "$out/WyssConsole-$version-setup.exe"

@@ -1,5 +1,7 @@
 //! What `std::os::unix` gives the Console, on Windows, and the few services of the system it needs
 //! there: private folders, local sockets, contained child processes and the credential store.
+use std::path::{Path, PathBuf};
+
 pub mod credentials;
 pub mod fd;
 pub mod ffi;
@@ -18,6 +20,26 @@ pub fn init() {
         // SAFETY: called first thing in `main`, before any other thread exists.
         unsafe { std::env::set_var("HOME", home) };
     }
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    for (base, usual) in [
+        ("XDG_CONFIG_HOME", Some(".config")),
+        ("XDG_DATA_HOME", Some(".local/share")),
+        ("XDG_STATE_HOME", Some(".local/state")),
+        ("LOCALAPPDATA", None),
+    ] {
+        let set = std::env::var_os(base).map(PathBuf::from).filter(|p| p.is_absolute());
+        if let Some(base) = set.or_else(|| Some(home.as_ref()?.join(usual?))) {
+            // Not fatal here: whoever reads a folder that stayed open refuses it and says so.
+            let _ = keep_private(&base.join("wyss-console"));
+        }
+    }
+}
+
+/// Leaves `dir` and all it holds to this user, whatever the folders above pass down. Other programs
+/// open the whole profile to accounts of theirs: the sandbox of Codex does, for one.
+fn keep_private(dir: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    if fs::lmeta(dir)?.is_dir() { fs::set_mode(dir, 0o700) } else { Ok(()) }
 }
 
 /// Says why the program cannot go on, for one that has no console to write in.
@@ -35,4 +57,26 @@ pub fn alert(title: &str, text: &str) {
 
 pub fn hostname() -> String {
     std::env::var("COMPUTERNAME").unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fs::lmeta;
+
+    #[test]
+    fn a_profile_opened_to_other_accounts_does_not_open_our_folder() {
+        let profile = std::env::temp_dir().join(format!("wyss-private-{}", std::process::id()));
+        let ours = profile.join("wyss-console");
+        std::fs::create_dir_all(ours.join("inner")).unwrap();
+        std::fs::write(ours.join("inner/old"), b"x").unwrap();
+        // Users of this computer may read it all, from now on and from before.
+        let grant = std::process::Command::new("icacls").arg(&profile).args(["/grant", "*S-1-5-32-545:(OI)(CI)RX"]).output().unwrap();
+        assert!(grant.status.success(), "{grant:?}");
+        let mode = |name: &str| lmeta(ours.join(name)).unwrap().mode() & 0o777;
+        assert_eq!((mode(""), mode("inner/old")), (0o750, 0o640));
+        super::keep_private(&ours).unwrap();
+        std::fs::write(ours.join("inner/new"), b"x").unwrap();
+        assert_eq!((mode(""), mode("inner"), mode("inner/old"), mode("inner/new")), (0o700, 0o700, 0o600, 0o600));
+        std::fs::remove_dir_all(profile).unwrap();
+    }
 }

@@ -21,6 +21,7 @@ pub struct Usage {
     pub processes: u32,
 }
 
+#[cfg_attr(windows, allow(dead_code))]
 struct Row {
     parent: i32,
     ticks: u64,

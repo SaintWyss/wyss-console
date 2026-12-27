@@ -15,6 +15,8 @@ La UI se conecta a `$XDG_RUNTIME_DIR/wyss-console/host.sock`. Si el socket está
 - `agentconfig`, `arsenal`, `distributors`, `credentials` y `settings` implementan inventario, edición, almacenamiento y preferencias. `arsenal::data` arma ítems, paquetes y bandas temáticas sin GTK; `arsenal::order` valida y persiste el orden local, y ejecuta la clasificación con una interfaz de corredor cancelable y sin herramientas. `arsenal::sheet` lee las fichas técnicas y `arsenal::cases` los casos de uso, las elecciones del dueño y el texto que el servicio nativo agrega a cada lanzamiento (plantilla fija, solo títulos cortos que el dueño vio al elegir). La vista nativa tiene una lista lateral por grupo con la ficha al lado, un filtro de modelo y la vista Arsenal de casos; las pruebas del módulo de orden usan un corredor falso y no ejecutan el CLI.
 - `src/bin/wyss-console-native` contiene la interfaz, las traducciones generadas y el enlace al motor de terminal.
 
+Lo que Windows hace distinto está en [WINDOWS.md](WINDOWS.md).
+
 El instalador mantiene un directorio y una entrada de menú propios.
 
 «Preset» es el nombre interno de la configuración que Workspace guarda para un lanzamiento (`preset =` en su archivo); la interfaz no lo muestra como algo aparte. Los presets de Claude Code activan mediante `skillOverrides` las skills elegidas que la
