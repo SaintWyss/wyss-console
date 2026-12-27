@@ -14,7 +14,45 @@
 <img src="docs/portada/terminales-vivas.gif" width="100%" alt="Una terminal cuenta segundos, la ventana se cierra en el 6 y al reabrirla la cuenta va por el 13.">
 </div>
 
-Dividí la pantalla, buscá en el historial y abrí Claude Code o Codex con un clic. Con Linux, además, seguís la misma terminal desde el celular.
+## Todo a la vista
+
+Dividí la pantalla con **Ctrl+Shift+D** o **Ctrl+Shift+E** y corré una cosa en cada panel.
+
+<div align="center">
+<img src="docs/portada/dividir.gif" width="100%" alt="La ventana se divide en tres paneles: historial de cambios, código y pruebas.">
+</div>
+
+## Encontralo al toque
+
+**Ctrl+Shift+F** busca en todo lo que pasó por la terminal.
+
+<div align="center">
+<img src="docs/portada/buscar.gif" width="100%" alt="Se busca una palabra en el historial y se salta de un resultado al anterior.">
+</div>
+
+## Claude Code y Codex, a un clic
+
+Guardá cómo arranca cada agente, en qué carpeta y con qué permisos. Después lo abrís desde **Lanzar**. Cada agente se instala aparte.
+
+<div align="center">
+<img src="docs/portada/agentes.png" width="100%" alt="El menú Lanzar abierto, con Claude Code y Codex.">
+</div>
+
+## Seguilo desde el celular
+
+La misma terminal en tu Android: ves qué agente terminó, cuál trabaja y cuál te espera, y le contestás desde ahí. Por ahora, con una PC con Linux.
+
+<div align="center">
+<img src="docs/portada/celular.png" width="100%" alt="Una terminal en la PC y la misma en el celular, con el menú que muestra el estado de cada agente.">
+</div>
+
+## Con tus colores
+
+Once temas para elegir en Ajustes.
+
+<div align="center">
+<img src="docs/portada/temas.png" width="100%" alt="Una misma ventana cortada en franjas, cada una con un tema distinto.">
+</div>
 
 ## Instalar
 
