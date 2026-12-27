@@ -140,9 +140,13 @@ pub fn symlink<P: AsRef<Path>, Q: AsRef<Path>>(original: P, link: Q) -> io::Resu
 /// Write bits that make a folder on the way, or a file the owner edits, not to be believed.
 ///
 /// An account named one by one does not count here: the sandbox of Codex gives its own the whole
-/// profile, and refusing all of it would leave its users without the Console. They cannot pass
-/// for this user, because what they make belongs to them and the owner is always looked at. What
-/// holds our programs and our data is judged by every bit, and closes itself.
+/// profile, and refusing all of it would leave its users without the Console. What holds our
+/// programs and our data is judged by every bit, and closes itself.
+///
+/// The limit: such an account can still edit in place a file of the owner that it was given, and
+/// the owner does not change; and it can rename a folder on the way and put another there, with
+/// another program inside. Nothing here notices either. Whoever gave the permission opened that
+/// for every program installed below.
 pub const STRANGERS_WRITE: u32 = 0o002;
 
 /// Puts `from` in the place of `to`, which opens at every moment: as the old file or as the new.
