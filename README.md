@@ -1,22 +1,24 @@
 <div align="center">
 
-# Wyss Console
+<h1><img src="docs/portada/portada.png" alt="Wyss Console. Tus terminales siguen vivas aunque cierres la ventana."></h1>
 
-Terminales y agentes de código en un solo lugar.<br>
-Las terminales siguen vivas al cerrar la ventana.
-
-| Linux | Windows | Android |
-| :---: | :---: | :---: |
-| [**Descargar**](https://github.com/SaintWyss/wyss-console/releases/latest/download/wyss-console-linux-x86_64.tar.gz) | [**Descargar**](https://github.com/SaintWyss/wyss-console/releases/latest/download/WyssConsole-setup.exe) | [**Descargar**](https://github.com/SaintWyss/wyss-console/releases/latest/download/wyss-console-android.apk) |
-| Ubuntu 24.04, Debian 13,<br>Fedora 40 o posteriores | Windows 10 u 11,<br>64 bits | Android 8 o posterior,<br>64 bits (ARM) |
-
-[Todas las versiones](https://github.com/SaintWyss/wyss-console/releases)
+<a href="https://github.com/SaintWyss/wyss-console/releases/latest/download/wyss-console-linux-x86_64.tar.gz"><img src="docs/portada/linux.png" width="32%" alt="Descargar para Linux"></a>
+<a href="https://github.com/SaintWyss/wyss-console/releases/latest/download/WyssConsole-setup.exe"><img src="docs/portada/windows.png" width="32%" alt="Descargar para Windows"></a>
+<a href="https://github.com/SaintWyss/wyss-console/releases/latest/download/wyss-console-android.apk"><img src="docs/portada/android.png" width="32%" alt="Descargar para Android"></a>
 
 </div>
 
+## Cerrás la ventana, el trabajo sigue
+
+<div align="center">
+<img src="docs/portada/terminales-vivas.gif" width="100%" alt="Una terminal cuenta segundos, la ventana se cierra en el 6 y al reabrirla la cuenta va por el 13.">
+</div>
+
+Dividí la pantalla, buscá en el historial y abrí Claude Code o Codex con un clic. Con Linux, además, seguís la misma terminal desde el celular.
+
 ## Instalar
 
-**Linux.** Hace falta GTK 4.14 o posterior (`sudo apt install libgtk-4-1` en Ubuntu y Debian). Se instala solo para tu usuario:
+**Linux.** Ubuntu 24.04, Debian 13, Fedora 40 o posteriores, de 64 bits. Hace falta GTK 4.14 o posterior (`sudo apt install libgtk-4-1` en Ubuntu y Debian). Se instala solo para tu usuario:
 
 ```sh
 tar xzf wyss-console-linux-x86_64.tar.gz
@@ -28,9 +30,9 @@ Queda en el menú como **Wyss Console**. `./install.sh uninstall` la quita.
 
 **Windows.** Abrí `WyssConsole-setup.exe`. No pide administrador. El programa no tiene firma digital, así que Windows avisa «editor desconocido»: **Más información → Ejecutar de todas formas**. Queda en Inicio y se quita desde Aplicaciones. [Qué cambia en Windows](docs/WINDOWS.md).
 
-**Android.** Abrí el archivo en el celular y permití instalar aplicaciones de ese origen. La app maneja las terminales de una PC **con Linux**: se vincula desde Ajustes → Celulares. Todavía no se conecta a una PC con Windows.
+**Android.** Android 8 o posterior, de 64 bits (ARM). Abrí el archivo en el celular y permití instalar aplicaciones de ese origen. La app maneja las terminales de una PC **con Linux**: se vincula desde Ajustes → Celulares. Todavía no se conecta a una PC con Windows.
 
-`SHA256SUMS`, en la misma página de versiones, sirve para comprobar las descargas.
+`SHA256SUMS`, en la [página de versiones](https://github.com/SaintWyss/wyss-console/releases), sirve para comprobar las descargas.
 
 ## Qué es
 
