@@ -14,6 +14,14 @@
 <img src="docs/portada/terminales-vivas.gif" width="100%" alt="Una terminal cuenta segundos, la ventana se cierra en el 6 y al reabrirla la cuenta va por el 13.">
 </div>
 
+## Te avisa cuando termina
+
+Cada pestaña muestra en qué anda su agente: gira mientras trabaja, **!** verde cuando terminó y **!** amarillo cuando te necesita. Si estás en otra cosa, te llega un aviso del sistema. **Ctrl+Shift+A** te lleva a la que espera.
+
+<div align="center">
+<img src="docs/portada/senales.gif" width="100%" alt="Tres pestañas con agentes trabajando. Una termina y muestra un signo verde, otra pregunta algo y muestra uno amarillo; cada una manda su aviso.">
+</div>
+
 ## Todo a la vista
 
 Dividí la pantalla con **Ctrl+Shift+D** o **Ctrl+Shift+E** y corré una cosa en cada panel.
