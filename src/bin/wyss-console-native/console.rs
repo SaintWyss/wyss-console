@@ -2222,6 +2222,8 @@ pub fn build(
     {
         let ui = ui.clone();
         win.connect_close_request(move |_| {
+            #[cfg(windows)]
+            nix::port::notice::withdraw(None);
             // Only disconnects: the terminals stay alive in the host.
             ui.save_now();
             glib::Propagation::Proceed

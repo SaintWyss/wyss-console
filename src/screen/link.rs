@@ -79,7 +79,7 @@ impl Spawner for ProcessSpawner {
     fn spawn(&self) -> std::io::Result<Spawned> {
         let require = self.require.to_string();
         let memory = super::sandbox::ADDRESS_SPACE as usize;
-        let boxed = nix::port::process::spawn_boxed(&self.exe.exec_path(), &["--require", &require], memory)?;
+        let boxed = nix::port::process::spawn_boxed(&self.exe.exec_path(), &["ghostty-vt.dll"], &["--require", &require], memory)?;
         let (input, output, handle) = boxed.split();
         Ok(Spawned { input: Box::new(input), output: Box::new(output), handle: Box::new(handle) })
     }
@@ -815,3 +815,34 @@ const PUMP_QUANTUM: usize = 1024 * 1024;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(all(test, windows))]
+mod box_tests {
+    use std::io::Read;
+
+    /// The real program, in the box the host gives it, asked to do what a parser must not.
+    #[test]
+    fn the_helper_starts_in_its_box_and_every_wall_holds() {
+        let exe = std::env::current_exe().unwrap().with_file_name("wyss-screen.exe");
+        let ask = |action: &str| {
+            let boxed = nix::port::process::spawn_boxed(
+                &exe,
+                &["ghostty-vt.dll"],
+                &["--sandbox-probe", "255", action],
+                super::super::sandbox::ADDRESS_SPACE as usize,
+            )
+            .unwrap();
+            let (_input, mut output, mut handle) = boxed.split();
+            let mut text = String::new();
+            output.read_to_string(&mut text).unwrap();
+            handle.wait();
+            text.trim().to_owned()
+        };
+        let all = super::super::ipc::layer::ALL;
+        assert_eq!(ask("applied"), format!("layers={all} abi=0"));
+        for action in ["read_profile", "create_file", "tcp_connect", "spawn", "allocate_gib"] {
+            let answer = ask(action);
+            assert!(answer.starts_with("errno="), "{action}: {answer}");
+        }
+    }
+}

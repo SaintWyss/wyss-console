@@ -243,6 +243,48 @@ pub(super) fn of(h: HANDLE) -> Result<FileStat> {
     })
 }
 
+/// Lets the account `sid` read and run the file, on top of what its list says. Nothing changes when
+/// the list already names that account.
+pub(super) fn let_read(h: HANDLE, sid: PSID) -> Result<()> {
+    use windows_sys::Win32::Security::Authorization::{
+        EXPLICIT_ACCESS_W, GRANT_ACCESS, SetEntriesInAclW, TRUSTEE_IS_SID, TRUSTEE_IS_UNKNOWN, TRUSTEE_W,
+    };
+    use windows_sys::Win32::Security::GetAce;
+    let wanted = sid_text(sid).ok_or(Errno::EINVAL)?;
+    let (mut old, mut new, mut descriptor): (*mut ACL, *mut ACL, PSECURITY_DESCRIPTOR) = (null_mut(), null_mut(), null_mut());
+    // SAFETY: out pointers to locals; `old` lives inside `descriptor`, `new` is freed here.
+    unsafe {
+        let code = GetSecurityInfo(h, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, null_mut(), null_mut(), &mut old, null_mut(), &mut descriptor);
+        if code != 0 {
+            return Err(Errno::from_win32(code));
+        }
+        let _keep = Descriptor(descriptor);
+        for i in 0..if old.is_null() { 0 } else { u32::from((*old).AceCount) } {
+            let mut ace: *mut c_void = null_mut();
+            if GetAce(old, i, &mut ace) != 0
+                && (*ace.cast::<ACE_HEADER>()).AceType == 0
+                && sid_text((&raw mut (*ace.cast::<ACCESS_ALLOWED_ACE>()).SidStart).cast()).as_ref() == Some(&wanted)
+            {
+                return Ok(());
+            }
+        }
+        const READ_AND_RUN: u32 = 0x0012_00A9;
+        let entry = EXPLICIT_ACCESS_W {
+            grfAccessPermissions: READ_AND_RUN,
+            grfAccessMode: GRANT_ACCESS,
+            grfInheritance: 0,
+            Trustee: TRUSTEE_W { TrusteeForm: TRUSTEE_IS_SID, TrusteeType: TRUSTEE_IS_UNKNOWN, ptstrName: sid.cast(), ..Default::default() },
+        };
+        match SetEntriesInAclW(1, &entry, old, &mut new) {
+            0 => {}
+            code => return Err(Errno::from_win32(code)),
+        }
+        let code = SetSecurityInfo(h, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, null_mut(), null_mut(), new, null_mut());
+        LocalFree(new.cast());
+        if code == 0 { Ok(()) } else { Err(Errno::from_win32(code)) }
+    }
+}
+
 /// Leaves the file to this user, SYSTEM and the administrators when `mode` gives nothing to group
 /// and others and it is open to them now. A wider mode changes nothing: Windows inherits it.
 pub(super) fn restrict(h: HANDLE, mode: u32) -> Result<()> {

@@ -1,5 +1,5 @@
-//! Notices of the system: GLib has none on Windows. One icon beside the clock while a notice is
-//! up, with the text in a balloon that Windows 10 and 11 show and keep as a notification.
+//! Notices of the system: GLib has none on Windows. One icon beside the clock until the notice
+//! is seen, with the text in a balloon that Windows 10 and 11 show and keep as a notification.
 //!
 //! Everything runs on the thread of the window, whose loop also brings the clicks.
 use crate::win::wide;
@@ -8,7 +8,7 @@ use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, WPARAM},
     System::LibraryLoader::GetModuleHandleW,
     UI::{
-        Shell::{NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_RESPECT_QUIET_TIME, NIIF_USER, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW},
+        Shell::{NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_LARGE_ICON, NIIF_RESPECT_QUIET_TIME, NIIF_USER, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW},
         WindowsAndMessaging::{
             CreateWindowExW, DefWindowProcW, HWND_MESSAGE, IDI_APPLICATION, LoadIconW, RegisterClassW, WM_APP, WM_LBUTTONUP, WNDCLASSW,
         },
@@ -16,9 +16,7 @@ use windows_sys::Win32::{
 };
 
 const CALL: u32 = WM_APP + 1;
-/// NIN_BALLOONHIDE, NIN_BALLOONTIMEOUT and NIN_BALLOONUSERCLICK.
-const GONE: u32 = 0x403;
-const TIMEOUT: u32 = 0x404;
+/// NIN_BALLOONUSERCLICK.
 const CLICKED: u32 = 0x405;
 
 struct State {
@@ -52,14 +50,12 @@ unsafe extern "system" fn receive(window: HWND, message: u32, w: WPARAM, l: LPAR
         // SAFETY: the arguments as they came.
         return unsafe { DefWindowProcW(window, message, w, l) };
     }
-    match l as u32 {
-        CLICKED | WM_LBUTTONUP => {
-            if let Some(click) = take(|_| true) {
-                click();
-            }
-        }
-        GONE | TIMEOUT => drop(take(|_| true)),
-        _ => {}
+    // The icon stays when the balloon goes, until its tab is seen: with the notifications of
+    // Windows turned off it is the only sign.
+    if matches!(l as u32, CLICKED | WM_LBUTTONUP)
+        && let Some(click) = take(|_| true)
+    {
+        click();
     }
     0
 }
@@ -100,7 +96,7 @@ pub fn show(about: &str, title: &str, text: &str, click: impl FnOnce() + 'static
     let mut data = data(window);
     data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_INFO;
     data.uCallbackMessage = CALL;
-    data.dwInfoFlags = NIIF_USER | NIIF_RESPECT_QUIET_TIME;
+    data.dwInfoFlags = NIIF_USER | NIIF_LARGE_ICON | NIIF_RESPECT_QUIET_TIME;
     put(&mut data.szTip, "Wyss Console");
     put(&mut data.szInfoTitle, title);
     // An empty text would take the balloon down instead of showing it.
@@ -147,7 +143,7 @@ mod tests {
         assert!(super::show("one", "Wyss Console", "Prueba de avisos, podés ignorarla", || ()));
         let up = || super::STATE.with_borrow(|s| s.as_ref().is_some_and(|s| s.up.is_some()));
         let start = std::time::Instant::now();
-        while up() && start.elapsed().as_secs() < 12 {
+        while up() && start.elapsed().as_secs() < 5 {
             let mut message = MSG::default();
             // SAFETY: a local message of this thread.
             unsafe {
@@ -157,8 +153,8 @@ mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
-        eprintln!("the system took it down: {} after {:?}", !up(), start.elapsed());
         super::withdraw(Some("another"));
+        assert!(up());
         super::withdraw(Some("one"));
         assert!(!up());
     }

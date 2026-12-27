@@ -15,7 +15,7 @@ use std::{
 use windows_sys::Win32::{
     Foundation::{CloseHandle, HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, SetHandleInformation, WAIT_OBJECT_0},
     Security::{
-        FreeSid, GetTokenInformation, Isolation::DeriveAppContainerSidFromAppContainerName, PSID, SECURITY_ATTRIBUTES, SECURITY_CAPABILITIES,
+        FreeSid, GetTokenInformation, Isolation::{CreateAppContainerProfile, DeriveAppContainerSidFromAppContainerName}, PSID, SECURITY_ATTRIBUTES, SECURITY_CAPABILITIES,
         TOKEN_QUERY, TokenIsAppContainer,
     },
     System::{
@@ -189,7 +189,8 @@ impl BoxedHandle {
     }
 }
 
-/// The container the box runs in. Its identity comes from the name alone: nothing is registered.
+/// The container the box runs in. Windows runs nothing in one
+/// that this user has not registered (it answers "file not found"); registering twice is harmless.
 const CONTAINER: &str = "WyssConsole.Screen";
 
 struct Sid(PSID);
@@ -201,8 +202,13 @@ impl Drop for Sid {
 }
 fn container() -> io::Result<Sid> {
     let mut sid: PSID = null_mut();
+    let (name, shown) = (wide(CONTAINER), wide("Wyss Console"));
+    // SAFETY: NUL-terminated names in, no capabilities, a SID this frees out.
+    if unsafe { CreateAppContainerProfile(name.as_ptr(), shown.as_ptr(), shown.as_ptr(), null(), 0, &mut sid) } >= 0 {
+        return Ok(Sid(sid));
+    }
     // SAFETY: a NUL-terminated name in, a SID this frees out.
-    let code = unsafe { DeriveAppContainerSidFromAppContainerName(wide(CONTAINER).as_ptr(), &mut sid) };
+    let code = unsafe { DeriveAppContainerSidFromAppContainerName(name.as_ptr(), &mut sid) };
     if code < 0 { Err(io::Error::other(format!("app container: {code:#x}"))) } else { Ok(Sid(sid)) }
 }
 
@@ -246,8 +252,16 @@ fn pipe(child_reads: bool) -> io::Result<(File, File)> {
 static WIN32K_DISABLED: u64 = 1 << 28;
 static CHILD_PROCESS_RESTRICTED: u32 = 1;
 
-pub fn spawn_boxed(exe: &Path, arguments: &[&str], memory: usize) -> io::Result<Boxed> {
+/// Runs `exe` in the box. `libraries` are the files beside it that it loads: in an app container a
+/// program reads nothing of the user's, its own files included, until they say so.
+pub fn spawn_boxed(exe: &Path, libraries: &[&str], arguments: &[&str], memory: usize) -> io::Result<Boxed> {
     let sid = container()?;
+    for file in std::iter::once(exe.to_path_buf()).chain(libraries.iter().map(|name| exe.with_file_name(name))) {
+        use std::os::windows::fs::OpenOptionsExt;
+        const WRITE_DAC: u32 = 0x0004_0000;
+        let open = std::fs::OpenOptions::new().access_mode(nt::READ_FACTS | WRITE_DAC).open(file)?;
+        crate::win::facts::let_read(nt::handle(open.as_raw_fd()), sid.0)?;
+    }
     let job = job(memory)?;
     let (child_in, input) = pipe(true)?;
     let (output, child_out) = pipe(false)?;
@@ -259,8 +273,10 @@ pub fn spawn_boxed(exe: &Path, arguments: &[&str], memory: usize) -> io::Result<
     }
     let mut line = wide(format!("wyss-screen {}", arguments.join(" ")));
     let system = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
-    // Nothing of the user's environment; the system folder is what the loader itself needs.
-    let environment: Vec<u16> = format!("SystemRoot={system}\0\0").encode_utf16().collect();
+    // Of the user's environment, only what Windows itself asks for: it points `LOCALAPPDATA` at the
+    // container's own folder, and starts nothing without it.
+    let local = std::env::var("LOCALAPPDATA").map_err(io::Error::other)?;
+    let environment: Vec<u16> = format!("LOCALAPPDATA={local}\0SystemRoot={system}\0\0").encode_utf16().collect();
 
     let mut size = 0;
     // SAFETY: the first call only reports the size; the list is then built in a buffer of that
