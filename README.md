@@ -90,7 +90,7 @@ cd wyss-console-*-linux-x86_64
 
 Queda en el menú como **Wyss Console**. `./install.sh uninstall` la quita.
 
-**Windows.** Abrí `WyssConsole-setup.exe`. No pide administrador. El programa no tiene firma digital, así que Windows avisa «editor desconocido»: **Más información → Ejecutar de todas formas**. Queda en Inicio y se quita desde Aplicaciones. [Qué cambia en Windows](docs/WINDOWS.md).
+**Windows (de prueba).** Es la primera versión para Windows y todavía no pasó una revisión de seguridad. Abrí `WyssConsole-setup.exe`. No pide administrador. El programa no tiene firma digital, así que Windows avisa «editor desconocido»: **Más información → Ejecutar de todas formas**. Queda en Inicio y se quita desde Aplicaciones. [Qué cambia en Windows](docs/WINDOWS.md).
 
 **Android.** Android 8 o posterior, de 64 bits (ARM). Abrí el archivo en el celular y permití instalar aplicaciones de ese origen. La app maneja las terminales de una PC **con Linux**: se vincula desde Ajustes → Celulares. Todavía no se conecta a una PC con Windows.
 
@@ -180,3 +180,7 @@ La instalación es por usuario. El comando del menú se llama **Wyss Console** y
 `tools/package-linux.sh CARPETA` arma el paquete de Linux que se publica, `tools/windows/package.sh` el de Windows ([cómo](docs/WINDOWS.md)) y `mobile/build.sh` la app de Android.
 
 Consultá [Pruebas](docs/TESTING.md) para correr la suite con un entorno aislado.
+
+## Licencia
+
+Podés descargar, instalar y usar Wyss Console gratis, también para trabajar. No se puede vender, modificar ni redistribuir: para compartirla, pasá el enlace a este repositorio. El texto completo está en [LICENSE](LICENSE).
