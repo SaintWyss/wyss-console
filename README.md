@@ -24,7 +24,7 @@ Dividí la pantalla con **Ctrl+Shift+D** o **Ctrl+Shift+E** y corré una cosa en
 
 ## Encontralo al toque
 
-**Ctrl+Shift+F** busca en todo lo que pasó por la terminal.
+**Ctrl+Shift+F** busca en el historial de la terminal y salta de un resultado a otro.
 
 <div align="center">
 <img src="docs/portada/buscar.gif" width="100%" alt="Se busca una palabra en el historial y se salta de un resultado al anterior.">
