@@ -16,6 +16,9 @@ cp -- tools/windows/wyss-console.{ico,manifest} "$work/"
 sed -e "s/WYSS_NUMBERS/${version//./,},0/" -e "s/WYSS_TEXT/\"$version\"/" tools/windows/wyss-console.rc > "$work/app.rc"
 (cd -- "$work" && $WYSS_WIN_RC app.rc app.res)
 export WYSS_WIN_RESOURCES="$work/app.res"
+# No path of the computer that builds.
+flags="CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_RUSTFLAGS"
+export "$flags=${!flags:-} --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=$PWD=/wyss"
 cargo build --release --offline --locked --bins --target "$target"
 [[ ! -e $out ]] || { echo "package.sh: $out already exists" >&2; exit 1; }
 mkdir -p -- "$out/bin" "$out/share/glib-2.0"

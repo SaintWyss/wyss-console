@@ -11,6 +11,7 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
 # No path of the computer that builds, and no instruction only its processor has.
 export RUSTFLAGS="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=$PWD=/wyss -C target-cpu=x86-64"
+export WYSS_PACKAGE=1
 cargo build --release --offline --locked --bins
 cargo build --release --offline --locked --manifest-path remote/Cargo.toml
 version=$(sed -nE '0,/^version = "(.*)"/s//\1/p' Cargo.toml)

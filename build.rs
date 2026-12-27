@@ -25,5 +25,9 @@ fn main() {
     assert!(lib.join("libghostty-vt.so").exists(), "missing {}/libghostty-vt.so, see README.md", lib.display());
     println!("cargo:rustc-link-search=native={}", lib.display());
     println!("cargo:rustc-link-arg-bin=wyss-console=-Wl,-rpath,$ORIGIN/../lib");
-    println!("cargo:rustc-link-arg-bin=wyss-console=-Wl,-rpath,{}", lib.display());
+    // Not in what tools/package-linux.sh gives to others.
+    println!("cargo:rerun-if-env-changed=WYSS_PACKAGE");
+    if env::var_os("WYSS_PACKAGE").is_none() {
+        println!("cargo:rustc-link-arg-bin=wyss-console=-Wl,-rpath,{}", lib.display());
+    }
 }
