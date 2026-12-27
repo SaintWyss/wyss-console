@@ -68,7 +68,7 @@ mod tests {
     #[test]
     fn rss_of_this_process_matches_status() {
         let own = vm_rss(me()).expect("VmRSS");
-        let v: Vec<u8> = vec![7; 32 << 20];
+        let v: Vec<u8> = std::hint::black_box(vec![7; 32 << 20]);
         let after = vm_rss(me()).unwrap();
         assert!(after >= own, "{after} < {own}");
         assert_eq!(v[1 << 20], 7);

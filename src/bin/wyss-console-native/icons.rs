@@ -17,6 +17,7 @@ pub enum Icon {
     Sidebar,
     Windows,
     Package,
+    #[cfg_attr(windows, allow(dead_code))]
     Phone,
     Key,
     Sync,
