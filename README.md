@@ -22,6 +22,22 @@ Cada pestaña muestra en qué anda su agente: gira mientras trabaja, **!** verde
 <img src="docs/portada/senales.gif" width="100%" alt="Tres pestañas con agentes trabajando. Una termina y muestra un signo verde, otra pregunta algo y muestra uno amarillo; cada una manda su aviso.">
 </div>
 
+## Arsenal: todas tus skills, ordenadas
+
+Cada skill con su grupo y su ficha: qué hace, dónde está instalada y cómo se pide. En **Por tarea** ves qué herramienta sirve para cada cosa y, si hay varias, elegís cuál usa el agente. Cuando instalás una skill propia, Claude Code escribe su ficha.
+
+<div align="center">
+<img src="docs/portada/arsenal.gif" width="100%" alt="Se abre un grupo de skills, la ficha de una y la tabla por tarea, donde se elige qué herramienta usar.">
+</div>
+
+## Un preset para cada trabajo
+
+Uno para diseñar, otro para escribir, otro para revisar seguridad. Cada uno arranca con sus skills, sus MCP, sus hooks y sus permisos, y muestra cuánto contexto ocupa antes de empezar. Lo armás una vez en **Workspace** y lo abrís desde **Lanzar**.
+
+<div align="center">
+<img src="docs/portada/presets.gif" width="100%" alt="En el preset Diseñar pantallas se apagan los grupos que no hacen falta: pasa de 22 skills a 14.">
+</div>
+
 ## Todo a la vista
 
 Dividí la pantalla con **Ctrl+Shift+D** o **Ctrl+Shift+E** y corré una cosa en cada panel.
