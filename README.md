@@ -1,6 +1,40 @@
+<div align="center">
+
 # Wyss Console
 
-Aplicación GTK4 para Linux y [Windows](docs/WINDOWS.md). Consola abre terminales en pestañas y paneles. Workspace organiza proyectos y lanzamientos. Personalización reúne Distribuidores, Arsenal y Credenciales. Ajustes guarda las preferencias de la aplicación.
+Terminales y agentes de código en un solo lugar.<br>
+Las terminales siguen vivas al cerrar la ventana.
+
+| Linux | Windows | Android |
+| :---: | :---: | :---: |
+| [**Descargar**](https://github.com/SaintWyss/wyss-console/releases/latest/download/wyss-console-linux-x86_64.tar.gz) | [**Descargar**](https://github.com/SaintWyss/wyss-console/releases/latest/download/WyssConsole-setup.exe) | [**Descargar**](https://github.com/SaintWyss/wyss-console/releases/latest/download/wyss-console-android.apk) |
+| Ubuntu 24.04, Debian 13,<br>Fedora 40 o posteriores | Windows 10 u 11,<br>64 bits | Android 8 o posterior,<br>64 bits (ARM) |
+
+[Todas las versiones](https://github.com/SaintWyss/wyss-console/releases)
+
+</div>
+
+## Instalar
+
+**Linux.** Hace falta GTK 4.14 o posterior (`sudo apt install libgtk-4-1` en Ubuntu y Debian). Se instala solo para tu usuario:
+
+```sh
+tar xzf wyss-console-linux-x86_64.tar.gz
+cd wyss-console-*-linux-x86_64
+./install.sh install
+```
+
+Queda en el menú como **Wyss Console**. `./install.sh uninstall` la quita.
+
+**Windows.** Abrí `WyssConsole-setup.exe`. No pide administrador. El programa no tiene firma digital, así que Windows avisa «editor desconocido»: **Más información → Ejecutar de todas formas**. Queda en Inicio y se quita desde Aplicaciones. [Qué cambia en Windows](docs/WINDOWS.md).
+
+**Android.** Abrí el archivo en el celular y permití instalar aplicaciones de ese origen. La app maneja las terminales de una PC **con Linux**: se vincula desde Ajustes → Celulares. Todavía no se conecta a una PC con Windows.
+
+`SHA256SUMS`, en la misma página de versiones, sirve para comprobar las descargas.
+
+## Qué es
+
+Consola abre terminales en pestañas y paneles. Workspace organiza proyectos y lanzamientos. Personalización reúne Distribuidores, Arsenal y Credenciales. Ajustes guarda las preferencias de la aplicación.
 
 ## Pantallas
 
@@ -53,14 +87,14 @@ Hay una sola ventana. Si ya está abierta, `wyss-console …` abre una pestaña 
 | `--no-terminal` | Abre la ventana en Workspace sin crear una pestaña si no hay nada que restaurar. Al entrar a Consola se crea la primera. |
 | `N` (número) | Pestañas a abrir cuando no hay nada que restaurar. |
 
-## Requisitos
+## Requisitos para compilar
 
 - Rust 1.92 o posterior, Cargo, compilador C y `pkg-config`.
 - GTK4 4.14 o posterior y headers de desarrollo.
 - `libghostty-vt` de Ghostty 1.4.0 en `third_party/ghostty/` (fuera de git): `lib/libghostty-vt.so.0`, el enlace `lib/libghostty-vt.so` y los headers en `include/ghostty/`. Los genera `tools/build-ghostty-vt.sh ZIG CARPETA_DE_GHOSTTY` con Zig 0.17.0 y el tag `v1.4.0` de Ghostty.
 - Python 3 para el generador de traducciones. Credenciales requiere `secret-tool` y un servicio Secret Service disponible en la sesión.
 
-## Compilar y ejecutar
+## Compilar desde el código
 
 ```sh
 cargo build --release --offline --locked
@@ -70,7 +104,7 @@ target/release/wyss-console
 
 La compilación offline requiere que las dependencias del lockfile estén en la caché de Cargo. Si usás `CARGO_TARGET_DIR`, buscá los binarios en su subdirectorio `release/`. La UI usa el socket del host del usuario y puede iniciar el ejecutable que la acompaña.
 
-## Instalar y probar
+## Instalar lo compilado y probar
 
 ```sh
 ./install.sh install
@@ -78,5 +112,7 @@ La compilación offline requiere que las dependencias del lockfile estén en la 
 ```
 
 La instalación es por usuario. El comando del menú se llama **Wyss Console** y el lanzador de terminal es `~/.local/bin/wyss-console-native`. El instalador copia los tres ejecutables y `libghostty-vt`, y comprueba que la app cargue esa copia. `rollback` intercambia las dos versiones instaladas. `uninstall` retira los archivos administrados y deja el host activo hasta que termine su ciclo normal.
+
+`tools/package-linux.sh CARPETA` arma el paquete de Linux que se publica, `tools/windows/package.sh` el de Windows ([cómo](docs/WINDOWS.md)) y `mobile/build.sh` la app de Android.
 
 Consultá [Pruebas](docs/TESTING.md) para correr la suite con un entorno aislado.

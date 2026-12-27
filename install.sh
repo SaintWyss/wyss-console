@@ -14,6 +14,11 @@ bins=(wyss-console wyss-host wyss-screen wyss-remote)
 remote="${CARGO_TARGET_DIR:-$repo/remote/target}/release/wyss-remote"
 app="$repo/mobile/build/arm64-v8a"
 ghostty="$repo/third_party/ghostty/lib/libghostty-vt.so.0"
+# The package of tools/package-linux.sh carries everything built beside this script.
+if [[ -f "$repo/.wyss-package" ]]; then
+    build="$repo/bin"; remote="$repo/bin/wyss-remote"
+    ghostty="$repo/lib/libghostty-vt.so.0"; app="$repo/app"
+fi
 
 die() { printf 'install.sh: %s\n' "$*" >&2; exit 1; }
 owned() { [[ ! -L "$1" && -f "$1/.wyss-native-install" ]]; }

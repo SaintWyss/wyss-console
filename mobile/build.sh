@@ -17,7 +17,7 @@ esac
 code="${VERSION_CODE:-$(($(git log -1 --format=%ct -- . ../remote) / 60))}"
 target="$arch-linux-android" clang="$llvm/$arch-linux-android26-clang"
 export "CC_${arch}_linux_android=$clang" "AR_${arch}_linux_android=$llvm/llvm-ar"
-export "CARGO_TARGET_${arch^^}_LINUX_ANDROID_LINKER=$clang" "CARGO_TARGET_${arch^^}_LINUX_ANDROID_RUSTFLAGS=-C link-arg=-Wl,-z,max-page-size=16384"
+export "CARGO_TARGET_${arch^^}_LINUX_ANDROID_LINKER=$clang" "CARGO_TARGET_${arch^^}_LINUX_ANDROID_RUSTFLAGS=-C link-arg=-Wl,-z,max-page-size=16384 --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/../remote/target}"
 (cd ../remote && cargo build --release --locked --lib --no-default-features --target "$target")
 [[ -d node_modules ]] || pnpm install --frozen-lockfile

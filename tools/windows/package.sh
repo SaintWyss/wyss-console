@@ -47,20 +47,7 @@ mkdir -- "$out/licenses"
 cp -- LICENSE THIRD-PARTY.md "$out/licenses/"
 cp -- "$WYSS_GHOSTTY_LICENSE" "$out/licenses/ghostty.txt"
 cp -r -- "$WYSS_WIN_SYSROOT/clang64/share/licenses" "$out/licenses/libraries"
-cargo metadata --offline --locked --format-version 1 --filter-platform "$target" | python3 -I -c '
-import json, pathlib, shutil, sys
-out = pathlib.Path(sys.argv[1])
-for p in json.load(sys.stdin)["packages"]:
-    if not p["source"]:
-        continue
-    home = pathlib.Path(p["manifest_path"]).parent
-    to = out / (p["name"] + "-" + p["version"])
-    to.mkdir(parents=True)
-    (to / "origin.txt").write_text("{}\n{}\n".format(p["license"], p["repository"] or p["source"]))
-    for f in home.iterdir():
-        if f.is_file() and f.name.upper().startswith(("LICEN", "COPYING", "NOTICE", "UNLICENSE")):
-            shutil.copy(f, to)
-' "$out/licenses/rust"
+cargo metadata --offline --locked --format-version 1 --filter-platform "$target" | python3 -I tools/crate-licenses.py "$out/licenses/rust"
 # The installer, with the folder inside.
 tar --sort=name --owner=0 --group=0 --mtime=@0 -C "$out" -cf - bin share licenses | gzip -9n > "$work/payload.tar.gz"
 print=$(sha256sum "$work/payload.tar.gz")
