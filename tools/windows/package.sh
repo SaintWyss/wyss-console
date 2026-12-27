@@ -6,6 +6,7 @@ export LC_ALL=C
 out=${1:?usage: package.sh <new folder>}
 : "${WYSS_WIN_RC:?command that compiles resources, such as zig rc}"
 : "${WYSS_WIN_SYSROOT:?folder of MSYS2 that holds clang64}" "${WYSS_WIN_GHOSTTY:?ghostty-vt.dll}"
+: "${WYSS_GHOSTTY_LICENSE:?LICENSE of the checkout of Ghostty}"
 target=x86_64-pc-windows-gnullvm
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.."
 # Icon, version and manifest of the window.
@@ -44,6 +45,7 @@ fi
 # What the licences of everything inside ask to hand over with it.
 mkdir -- "$out/licenses"
 cp -- LICENSE THIRD-PARTY.md "$out/licenses/"
+cp -- "$WYSS_GHOSTTY_LICENSE" "$out/licenses/ghostty.txt"
 cp -r -- "$WYSS_WIN_SYSROOT/clang64/share/licenses" "$out/licenses/libraries"
 cargo metadata --offline --locked --format-version 1 --filter-platform "$target" | python3 -I -c '
 import json, pathlib, shutil, sys

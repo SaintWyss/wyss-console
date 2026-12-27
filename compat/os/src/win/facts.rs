@@ -2,9 +2,9 @@
 //! permission-bit terms the rest of the Console judges places with.
 //!
 //! Owner: this user is `ME`; SYSTEM, the administrators and the installer service are 0; anybody
-//! else is `OTHER`. Bits: the owner's are always set; the group's stand for "a set of accounts of
-//! this computer" (Users, Authenticated Users, a named account) and the others' for Everyone or no
-//! list at all. Denials are ignored, which can only make a place look less private than it is.
+//! else is `OTHER`. Bits: the owner's are always set; the group's stand for accounts somebody named
+//! one by one (the sandbox of an agent, another person) and the others' for whoever comes: Everyone,
+//! Users, no list at all. Denials are ignored, which can only make a place look less private than it is.
 use super::{Errno, Result, nt, sys::stat::FileStat, wide};
 use std::{ffi::c_void, ptr::null_mut, sync::OnceLock};
 use windows_sys::Win32::{
@@ -32,8 +32,11 @@ const ADMINISTRATORS: &str = "S-1-5-32-544";
 const INSTALLER: &str = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464";
 /// CREATOR OWNER and OWNER RIGHTS: whoever owns the file, judged by the owner itself.
 const OWNER_WORDS: [&str; 2] = ["S-1-3-0", "S-1-3-4"];
-/// Everyone, anonymous and guests.
-const ANYBODY: [&str; 3] = ["S-1-1-0", "S-1-5-7", "S-1-5-32-546"];
+const EVERYONE: &str = "S-1-1-0";
+/// An account or a group of this computer or its domain, except the group of every account.
+fn is_named(sid: &str) -> bool {
+    sid.starts_with("S-1-5-21-") && !sid.ends_with("-513") && !sid.ends_with("-514")
+}
 
 const GENERIC_ALL: u32 = 0x1000_0000;
 const GENERIC_WRITE: u32 = 0x4000_0000;
@@ -180,12 +183,12 @@ fn access(h: HANDLE, directory: bool) -> Result<(u32, u32)> {
             // Not an entry this understands: assume the worst.
             _ => (GENERIC_ALL, None),
         };
-        let who = sid.as_deref().unwrap_or(ANYBODY[0]);
+        let who = sid.as_deref().unwrap_or(EVERYONE);
         if who == me.sid || [SYSTEM, ADMINISTRATORS, INSTALLER].contains(&who) || OWNER_WORDS.contains(&who) {
             continue;
         }
         let triple = u32::from(mask & read != 0) * 4 + u32::from(mask & write != 0) * 2 + u32::from(directory && mask & read != 0);
-        bits |= if ANYBODY.contains(&who) { triple | triple << 3 } else { triple << 3 };
+        bits |= if is_named(who) { triple << 3 } else { triple | triple << 3 };
     }
     Ok((uid, bits))
 }

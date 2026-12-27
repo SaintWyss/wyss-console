@@ -2971,7 +2971,7 @@ impl Dir {
         if meta.uid() != nix::unistd::geteuid().as_raw() {
             return Err(format!("folder: {name} belongs to another user"));
         }
-        if meta.mode() & 0o022 != 0 {
+        if meta.mode() & nix::port::fs::STRANGERS_WRITE != 0 {
             return Err(format!(
                 "folder: {name} can be written by other users (mode {:o}); make it 0700",
                 meta.mode() & 0o777

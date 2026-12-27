@@ -893,6 +893,11 @@ fn a_reader_of_the_file_only_ever_sees_a_whole_set() {
         thread::spawn(move || {
             for step in 0..200 {
                 store.save(if step % 2 == 0 { &b } else { &a }).unwrap();
+                // An antivirus holds each opening of a new file for some 20 ms. Written without a
+                // pause, every file is gone by the time the reader gets it.
+                if cfg!(windows) && step % 4 == 3 {
+                    thread::sleep(std::time::Duration::from_millis(50));
+                }
             }
         })
     };

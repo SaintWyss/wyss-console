@@ -21,16 +21,18 @@ pub fn init() {
         unsafe { std::env::set_var("HOME", home) };
     }
     let home = std::env::var_os("HOME").map(PathBuf::from);
-    for (base, usual) in [
-        ("XDG_CONFIG_HOME", Some(".config")),
-        ("XDG_DATA_HOME", Some(".local/share")),
-        ("XDG_STATE_HOME", Some(".local/state")),
-        ("LOCALAPPDATA", None),
+    for (base, usual, ours) in [
+        ("XDG_CONFIG_HOME", Some(".config"), &["wyss-console"][..]),
+        ("XDG_DATA_HOME", Some(".local/share"), &["wyss-console", "wyss-console-sync"]),
+        ("XDG_STATE_HOME", Some(".local/state"), &["wyss-console", "gtk-term"]),
+        ("LOCALAPPDATA", None, &["wyss-console"]),
     ] {
         let set = std::env::var_os(base).map(PathBuf::from).filter(|p| p.is_absolute());
         if let Some(base) = set.or_else(|| Some(home.as_ref()?.join(usual?))) {
             // Not fatal here: whoever reads a folder that stayed open refuses it and says so.
-            let _ = keep_private(&base.join("wyss-console"));
+            for name in ours {
+                let _ = keep_private(&base.join(name));
+            }
         }
     }
 }
@@ -73,7 +75,8 @@ mod tests {
         let grant = std::process::Command::new("icacls").arg(&profile).args(["/grant", "*S-1-5-32-545:(OI)(CI)RX"]).output().unwrap();
         assert!(grant.status.success(), "{grant:?}");
         let mode = |name: &str| lmeta(ours.join(name)).unwrap().mode() & 0o777;
-        assert_eq!((mode(""), mode("inner/old")), (0o750, 0o640));
+        // The temporary folder may already be open to some account: only the bits of anybody.
+        assert_eq!((mode("") & 7, mode("inner/old") & 7), (5, 4));
         super::keep_private(&ours).unwrap();
         std::fs::write(ours.join("inner/new"), b"x").unwrap();
         assert_eq!((mode(""), mode("inner"), mode("inner/old"), mode("inner/new")), (0o700, 0o700, 0o600, 0o600));

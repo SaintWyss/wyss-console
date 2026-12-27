@@ -101,7 +101,8 @@ fn a_file_is_judged_by_owner_writers_and_names() {
     );
     assert_eq!(
         judge_file(facts(ME, 0o100664, 1), ME),
-        Ok(PathTrust::ReadOnly(ReadOnlyReason::GroupWritable))
+        // On Windows the group bits are accounts the owner named (`STRANGERS_WRITE`).
+        Ok(if cfg!(windows) { PathTrust::Trusted } else { PathTrust::ReadOnly(ReadOnlyReason::GroupWritable) })
     );
     assert_eq!(
         judge_file(facts(ME, 0o100600, 2), ME),

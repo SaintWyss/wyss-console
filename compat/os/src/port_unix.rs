@@ -45,6 +45,8 @@ pub mod fs {
     pub fn canonicalize(path: impl AsRef<Path>) -> io::Result<PathBuf> {
         std::fs::canonicalize(path)
     }
+    /// Write bits that make a folder on the way, or a file the owner edits, not to be believed.
+    pub const STRANGERS_WRITE: u32 = 0o022;
     pub use std::fs::{remove_file as remove_link, rename as replace};
     /// Makes a rename inside `dir` durable.
     pub fn sync_dir(dir: &File) -> io::Result<()> {

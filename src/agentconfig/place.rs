@@ -69,7 +69,7 @@ pub(crate) fn judge_file(facts: Facts, me: u32) -> Result<PathTrust, UntrustedRe
     if facts.mode & 0o002 != 0 {
         return Err(UntrustedReason::WritableByOthers);
     }
-    if facts.mode & 0o020 != 0 {
+    if facts.mode & nix::port::fs::STRANGERS_WRITE & 0o020 != 0 {
         return Ok(PathTrust::ReadOnly(ReadOnlyReason::GroupWritable));
     }
     if facts.nlink > 1 {

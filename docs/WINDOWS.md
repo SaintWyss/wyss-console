@@ -13,7 +13,8 @@ El código de Linux y el de Windows es el mismo. Lo que el sistema da distinto e
 | Sockets | AF_UNIX en `%LOCALAPPDATA%\wyss-console\run`, carpeta solo del usuario. Cada extremo comprueba el usuario del otro. |
 | `wyss-screen` | Contenedor de aplicación sin permisos, un solo proceso, tope de memoria y sin llamadas de ventana. Windows exige registrar el contenedor (`WyssConsole.Screen`); lo hace el primer arranque y lo borra el desinstalador. El host le da al contenedor lectura sobre `wyss-screen.exe` y `ghostty-vt.dll`. |
 | Permisos de archivos | Dueño y lista de acceso reales, traducidos a los bits que el resto del código compara. |
-| Carpetas propias | Al arrancar, `wyss-console` en `.config`, `.local/share`, `.local/state` y `%LOCALAPPDATA%` se cierra a otras cuentas. Hace falta: el aislamiento de Codex le da lectura del perfil entero a sus cuentas. |
+| Carpetas propias | Al arrancar, sus carpetas en `.config`, `.local/share`, `.local/state` y `%LOCALAPPDATA%` se cierran a otras cuentas. Hace falta: el aislamiento de Codex le da lectura del perfil entero a sus cuentas. |
+| Cuentas ajenas | Usar Codex parado en la carpeta del usuario deja todo el perfil con escritura para sus cuentas. Las carpetas de paso se aceptan si solo escriben cuentas nombradas una por una; las del programa y las de datos tienen que ser solo del usuario, y se cierran al instalar y al arrancar. |
 | Credenciales | Misma bóveda; la llave de sellado va al Administrador de credenciales de Windows. |
 | Avisos | Ícono junto al reloj con globo (`Shell_NotifyIcon`). Un clic lleva a la terminal. Con las notificaciones de Windows apagadas queda el ícono solo. |
 | Una sola ventana | Socket `window.sock`; `wyss-console …` abre una pestaña en la que ya está. |
@@ -44,6 +45,7 @@ Las funciones de Git piden Git instalado.
 
    ```sh
    export WYSS_ZIG=… WYSS_WIN_SYSROOT=… WYSS_WIN_GHOSTTY=CARPETA/bin/ghostty-vt.dll
+   export WYSS_GHOSTTY_LICENSE=…/LICENSE   # del checkout de Ghostty
    source tools/windows/env.sh
    tools/windows/package.sh SALIDA
    ```

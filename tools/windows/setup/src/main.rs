@@ -138,6 +138,8 @@ mod setup {
         }
         let base = base()?;
         at(&base, fs::create_dir_all(&base))?;
+        // Only this user changes what is in here, whoever may write in the folders above.
+        at(&base, nix::port::fs::set_mode(&base, 0o700))?;
         let program = place(&base)?;
         let own = std::env::current_exe().map_err(|e| e.to_string())?;
         let uninstaller = base.join("uninstall.exe");
@@ -173,7 +175,7 @@ mod setup {
     fn place(base: &Path) -> Result<PathBuf> {
         let home = base.join(BUILD);
         let program = home.join("bin").join("wyss-console.exe");
-        if home.exists() && discard(&home).is_err() {
+        if home.exists() && discard(&home).is_err() && program.exists() {
             // This same build is running, so its files are the right ones.
             return Ok(program);
         }
@@ -266,14 +268,21 @@ mod setup {
             return Ok(());
         }
         let base = base()?;
-        for (id, _) in running(&base) {
-            // SAFETY: a process of this program; the handle is closed.
-            unsafe {
-                let process = OpenProcess(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, 0, id);
-                if !process.is_null() {
-                    TerminateProcess(process, 0);
-                    WaitForSingleObject(process, 5000);
-                    CloseHandle(process);
+        // More than one look: a window whose host ends starts another.
+        for _ in 0..10 {
+            let all = running(&base);
+            if all.is_empty() {
+                break;
+            }
+            for (id, _) in all {
+                // SAFETY: a process of this program; the handle is closed.
+                unsafe {
+                    let process = OpenProcess(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, 0, id);
+                    if !process.is_null() {
+                        TerminateProcess(process, 0);
+                        WaitForSingleObject(process, 5000);
+                        CloseHandle(process);
+                    }
                 }
             }
         }

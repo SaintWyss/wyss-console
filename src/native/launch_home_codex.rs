@@ -473,7 +473,7 @@ fn owner_lock(path: &Path) -> io::Result<bool> {
         Ok(meta)
             if meta.is_file()
                 && meta.uid() == nix::unistd::geteuid().as_raw()
-                && meta.mode() & 0o022 == 0 =>
+                && meta.mode() & nix::port::fs::STRANGERS_WRITE == 0 =>
         {
             Ok(true)
         }

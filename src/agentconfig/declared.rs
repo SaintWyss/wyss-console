@@ -42,7 +42,7 @@ pub fn load(state: &Path) -> Vec<String> {
     let Ok(dir) = nix::port::fs::lmeta(&folder) else {
         return Vec::new();
     };
-    if !dir.is_dir() || dir.uid() != me || dir.mode() & 0o022 != 0 {
+    if !dir.is_dir() || dir.uid() != me || dir.mode() & nix::port::fs::STRANGERS_WRITE != 0 {
         return Vec::new();
     }
     let Ok(file) = fs::OpenOptions::new()
@@ -55,7 +55,7 @@ pub fn load(state: &Path) -> Vec<String> {
     let Ok(meta) = nix::port::fs::fmeta(&file) else {
         return Vec::new();
     };
-    if !meta.is_file() || meta.uid() != me || meta.mode() & 0o022 != 0 || meta.len() > MOST_BYTES {
+    if !meta.is_file() || meta.uid() != me || meta.mode() & nix::port::fs::STRANGERS_WRITE != 0 || meta.len() > MOST_BYTES {
         return Vec::new();
     }
     let mut text = String::new();

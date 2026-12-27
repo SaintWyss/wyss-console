@@ -137,6 +137,14 @@ pub fn symlink<P: AsRef<Path>, Q: AsRef<Path>>(original: P, link: Q) -> io::Resu
     std::os::windows::fs::symlink_dir(original, link).or_else(|_| junction(&real, link))
 }
 
+/// Write bits that make a folder on the way, or a file the owner edits, not to be believed.
+///
+/// An account named one by one does not count here: the sandbox of Codex gives its own the whole
+/// profile, and refusing all of it would leave its users without the Console. They cannot pass
+/// for this user, because what they make belongs to them and the owner is always looked at. What
+/// holds our programs and our data is judged by every bit, and closes itself.
+pub const STRANGERS_WRITE: u32 = 0o002;
+
 /// Puts `from` in the place of `to`, which opens at every moment: as the old file or as the new.
 /// `std::fs::rename` refuses readers for an instant while it replaces.
 pub fn replace(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<()> {

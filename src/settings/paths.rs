@@ -21,7 +21,7 @@ pub(crate) fn ancestors(path: &Path) -> Result<(), StoreError> {
         {
             return Err(StoreError::Unsafe);
         }
-        if m.mode() & 0o022 != 0 && !(m.uid() == 0 && m.mode() & 0o1000 != 0) {
+        if m.mode() & nix::port::fs::STRANGERS_WRITE != 0 && !(m.uid() == 0 && m.mode() & 0o1000 != 0) {
             return Err(StoreError::Unsafe);
         }
     }

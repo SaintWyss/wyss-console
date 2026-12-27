@@ -2356,6 +2356,10 @@ fn press(at: &gtk::Widget, name: &str) -> bool {
         || at.downcast_ref::<gtk::Button>().and_then(|b| b.label()).is_some_and(|t| same(&t))
         || at.downcast_ref::<gtk::Label>().is_some_and(|l| same(&l.text()));
     if called {
+        // The caption of a setting knows its control.
+        if at.downcast_ref::<gtk::Label>().and_then(|l| l.mnemonic_widget()).is_some_and(|control| control.activate()) {
+            return true;
+        }
         // The label of a composed button or row stands for what holds it.
         let mut widget = Some(at.clone());
         while let Some(w) = widget {

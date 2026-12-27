@@ -111,7 +111,9 @@ fn ancestors_are_ours(real: &Path, me: u32) -> Result<(), Why> {
             return Err("foreign_directory");
         }
         let group_only = meta.mode() & 0o022 == 0o020 && group_is_private(meta.gid(), me);
-        if meta.mode() & 0o022 != 0 && !group_only {
+        // The folder of the program itself, which also holds its libraries, by every bit.
+        let refused = if i + 1 == chain.len() { 0o022 } else { nix::port::fs::STRANGERS_WRITE };
+        if meta.mode() & refused != 0 && !group_only {
             let sticky = meta.mode() & 0o1000 != 0;
             let below = chain.get(i + 1).map_or(real, PathBuf::as_path);
             let below = nix::port::fs::lmeta(below).map_err(|_| "missing")?;
@@ -246,6 +248,35 @@ mod tests {
         assert_eq!(verify(&path, me()).unwrap_err(), "writable_directory");
         nix::port::fs::set_mode(&open, 0o700).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// What the sandbox of an agent leaves when it runs in the profile folder.
+    #[cfg(windows)]
+    #[test]
+    fn an_account_named_by_the_owner_may_write_on_the_way_and_not_beside_the_program() {
+        let run = |program: &str, args: &[&std::ffi::OsStr]| {
+            let out = std::process::Command::new(program).args(args).output().unwrap();
+            assert!(out.status.success(), "{out:?}");
+            String::from_utf8_lossy(&out.stdout).into_owned()
+        };
+        // The guest account of this computer: same authority as this user, number 501.
+        let user = run("whoami", &["/user".as_ref(), "/fo".as_ref(), "csv".as_ref(), "/nh".as_ref()]);
+        let sid = user.rsplit('"').nth(1).unwrap();
+        let grant = format!("*{}-501:(OI)(CI)M", sid.rsplit_once('-').unwrap().0);
+        let allow = |place: &Path| drop(run("icacls", &[place.as_os_str(), "/grant".as_ref(), grant.as_ref()]));
+
+        let dir = std::env::temp_dir().join(format!("wyss-named-{}", std::process::id()));
+        let bin = dir.join("way/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        nix::port::fs::set_mode(&dir, 0o700).unwrap();
+        allow(&dir.join("way"));
+        nix::port::fs::set_mode(&bin, 0o700).unwrap();
+        let path = bin.join("helper.exe");
+        std::fs::write(&path, b"MZ").unwrap();
+        assert_eq!(verify(&path, me()).err(), None);
+        allow(&bin);
+        assert_eq!(verify(&path, me()).unwrap_err(), "writable_directory");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

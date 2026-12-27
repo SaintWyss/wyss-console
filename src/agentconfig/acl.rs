@@ -153,7 +153,8 @@ fn accounts_are_local() -> bool {
 /// service can reach anything but local files it cannot be proved, and the answer is no.
 #[cfg(windows)]
 pub(crate) fn group_is_private(_: u32, _: u32) -> bool {
-    false
+    // The group bits of Windows are accounts named one by one: see `STRANGERS_WRITE`.
+    true
 }
 #[cfg(unix)]
 pub(crate) fn group_is_private(gid: u32, me: u32) -> bool {
