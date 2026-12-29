@@ -575,7 +575,7 @@ fn save(dir: &Path, project: &Project, name: &str, input: &mut impl Read) -> io:
 }
 
 /// The chapters that can be drawn, in reading order. Each file is replaced whole, so no lock is needed.
-/// A quoted file may have changed since: compare it with `Chapter::files`.
+/// A quoted file may have changed since: see `changed`.
 pub fn chapters(project: &Project, dir: &Path) -> Vec<Chapter> {
     let Ok(dir) = open_cache(dir, PRIVATE, false) else {
         return Vec::new();
@@ -589,6 +589,48 @@ pub fn chapters(project: &Project, dir: &Path) -> Vec<Chapter> {
         (check.errors.is_empty() && chapter.name == **name && chapter.root == project.root).then_some(chapter)
     };
     CHAPTERS.iter().filter_map(read).collect()
+}
+
+/// The files a chapter quotes that are not as they were when it was written.
+pub fn changed(project: &Project, chapter: &Chapter) -> Vec<String> {
+    let mut files = Files::new(&project.root);
+    let mut differs = |file: &str, digest: &str| files.read(Path::new(file)).is_none_or(|(data, _)| hash(&data) != digest);
+    chapter.files.iter().filter(|(file, digest)| differs(file, digest)).map(|(file, _)| file.clone()).collect()
+}
+
+/// Moves when a quoted file may have changed, without reading any.
+pub fn marks(project: &Project, chapters: &[Chapter]) -> Vec<Option<(SystemTime, u64)>> {
+    let files: BTreeSet<_> = chapters.iter().flat_map(|c| c.files.keys()).collect();
+    files.into_iter().map(|file| {
+        let meta = project.root.join(file).symlink_metadata().ok()?;
+        Some((meta.modified().ok()?, meta.len()))
+    }).collect()
+}
+
+/// What an agent needs to update only what changed.
+fn status(project: &Project, dir: &Path, out: &mut impl Write) -> io::Result<()> {
+    let kept = chapters(project, dir);
+    for name in CHAPTERS {
+        let Some(chapter) = kept.iter().find(|c| c.name == *name) else {
+            writeln!(out, "{name}: not written")?;
+            continue;
+        };
+        let changed = changed(project, chapter);
+        let at = chapter.head.as_deref().map(|head| format!(", written at commit {head}")).unwrap_or_default();
+        if changed.is_empty() {
+            writeln!(out, "{name}: up to date{at}")?;
+        } else {
+            writeln!(out, "{name}: review{at}, changed files: {}", changed.join(", "))?;
+        }
+    }
+    Ok(())
+}
+
+/// A chapter as `set` takes it.
+fn show(project: &Project, dir: &Path, name: &str, out: &mut impl Write) -> io::Result<()> {
+    let kept = chapters(project, dir).into_iter().find(|c| c.name == name);
+    let chapter = kept.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("{name} is not written")))?;
+    writeln!(out, "{}", serde_json::json!({ "blocks": chapter.blocks }))
 }
 
 fn clear(dir: &Path, name: &str) -> io::Result<()> {
@@ -607,17 +649,21 @@ fn clear(dir: &Path, name: &str) -> io::Result<()> {
 pub(super) fn command(project: &Project, args: &[&str], input: &mut impl Read, out: &mut impl Write) -> io::Result<()> {
     let (action, name) = match args {
         ["guide"] => return out.write_all(GUIDE.as_bytes()),
-        [action @ ("set" | "clear"), name] if CHAPTERS.contains(name) => (*action, *name),
+        ["status"] => ("status", ""),
+        [action @ ("set" | "clear" | "show"), name] if CHAPTERS.contains(name) => (*action, *name),
         _ => {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                format!("usage: wyss-panel report guide | report set <chapter> < chapter.json | report clear <chapter> (chapter: {})", CHAPTERS.join(", ")),
+                format!("usage: wyss-panel report guide | report status | report show <chapter> | report set <chapter> < chapter.json | report clear <chapter> (chapter: {})", CHAPTERS.join(", ")),
             ));
         }
     };
     let dir = path(project).ok_or_else(|| invalid("no XDG state directory"))?;
-    if action == "clear" {
-        return clear(&dir, name);
+    match action {
+        "clear" => return clear(&dir, name),
+        "status" => return status(project, &dir, out),
+        "show" => return show(project, &dir, name, out),
+        _ => {}
     }
     let (cited, uncited) = save(&dir, project, name, input)?;
     writeln!(out, "{name} saved: {cited} quotations checked, {uncited} statements without one")

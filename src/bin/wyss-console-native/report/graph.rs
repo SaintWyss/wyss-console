@@ -10,7 +10,7 @@ const LINE: f64 = 16.0;
 /// Below this the text would be too small: the frame scrolls instead.
 const SMALLEST: f64 = 0.68;
 /// The room of a diagram in a window of 1280 × 768, the one to fit in.
-const ROOM: (f64, f64) = (890.0, 560.0);
+pub const ROOM: (f64, f64) = (890.0, 560.0);
 
 #[derive(Clone, Copy, PartialEq)]
 enum Ink {
@@ -155,14 +155,35 @@ fn frame(snap: &gtk::Snapshot, r: &Rect, radius: f32, color: &gdk::RGBA) {
     snap.append_border(&round, &[1.0; 4], &[alpha(color, 0.45); 4]);
 }
 
-/// A widget of `width` × `height` units scaled to the room it gets, and centered.
-fn canvas(width: f64, height: f64, name: &str, draw: impl Fn(&TermView, &gtk::Snapshot) + 'static) -> TermView {
+type Paint = Box<dyn Fn(&pango::Context, &gtk::Snapshot, &gdk::RGBA)>;
+
+/// A drawing of `width` × `height` units, for the screen and for paper.
+pub struct Sketch {
+    pub width: f64,
+    pub height: f64,
+    name: String,
+    pub paint: Paint,
+}
+
+impl Sketch {
+    pub fn scale(&self, width: f64, height: f64) -> f64 {
+        (width / self.width).min(height / self.height)
+    }
+
+    /// A widget that scales it to the room it gets, and centers it.
+    pub fn view(self) -> TermView {
+        let Self { width, height, name, paint } = self;
+        canvas(width, height, &name, paint)
+    }
+}
+
+fn canvas(width: f64, height: f64, name: &str, paint: Paint) -> TermView {
     let view = TermView::plain(move |me, snap, w, h| {
         let scale = (f64::from(w) / width).min(f64::from(h) / height).min(1.25);
         snap.save();
         snap.translate(&point(((f64::from(w) - width * scale) / 2.0, (f64::from(h) - height * scale) / 2.0)));
         snap.scale(scale as f32, scale as f32);
-        draw(me, snap);
+        paint(&me.pango_context(), snap, &me.color());
         snap.restore();
     });
     view.set_size_request((width * SMALLEST) as i32, (height * SMALLEST) as i32);
@@ -172,21 +193,9 @@ fn canvas(width: f64, height: f64, name: &str, draw: impl Fn(&TermView, &gtk::Sn
     view
 }
 
-pub struct Picture {
-    pub view: TermView,
-    width: f64,
-    height: f64,
-}
-
-impl Picture {
-    pub fn scale(&self, width: f64, height: f64) -> f64 {
-        (width / self.width).min(height / self.height)
-    }
-}
-
 /// `states`: rounded boxes, without their kind.
-pub fn graph(owner: &impl IsA<gtk::Widget>, data: &Graph, states: bool) -> Picture {
-    let pen = Pen { context: owner.pango_context() };
+pub fn graph(context: &pango::Context, data: &Graph, states: bool, room: (f64, f64)) -> Sketch {
+    let pen = Pen { context: context.clone() };
     let cards: Vec<Card> = data.nodes.iter().map(|n| card(n, states, &pen)).collect();
     let place = |id: &str| data.nodes.iter().position(|n| n.id == id).unwrap_or(0);
     let shapes: Vec<Shape> = cards.iter().zip(&data.nodes).map(|(c, n)| Shape { w: c.width, h: c.height, initial: n.initial }).collect();
@@ -195,15 +204,15 @@ pub fn graph(owner: &impl IsA<gtk::Widget>, data: &Graph, states: bool) -> Pictu
         to: place(&e.to),
         text: if e.text.is_empty() { 0.0 } else { pen.width(&e.text, Ink::Text) },
     }).collect();
-    let drawing = diagram::draw(&shapes, &links, ROOM.0, ROOM.1);
+    let drawing = diagram::draw(&shapes, &links, room.0, room.1);
     let edges: Vec<(EdgeKind, String)> = data.edges.iter().map(|e| (e.kind, e.text.clone())).collect();
     let names: Vec<_> = data.nodes.iter().map(|n| n.name.as_str()).collect();
     let name = format!("{}: {}", data.title, names.join(", "));
     let (width, height) = (drawing.width, drawing.height);
-    let view = canvas(width, height, &name, move |me, snap| {
-        paint(&Pen { context: me.pango_context() }, snap, &drawing, &cards, &edges, &me.color());
+    let paint = Box::new(move |context: &pango::Context, snap: &gtk::Snapshot, color: &gdk::RGBA| {
+        paint(&Pen { context: context.clone() }, snap, &drawing, &cards, &edges, color);
     });
-    Picture { view, width, height }
+    Sketch { width, height, name, paint }
 }
 
 fn paint(pen: &Pen, snap: &gtk::Snapshot, d: &Drawing, cards: &[Card], edges: &[(EdgeKind, String)], color: &gdk::RGBA) {
@@ -240,14 +249,14 @@ fn paint(pen: &Pen, snap: &gtk::Snapshot, d: &Drawing, cards: &[Card], edges: &[
     }
 }
 
-pub fn sequence(owner: &impl IsA<gtk::Widget>, data: &Sequence) -> TermView {
+pub fn sequence(context: &pango::Context, data: &Sequence) -> Sketch {
     const EDGE: f64 = 100.0;
     const ROW: f64 = 32.0;
     enum Row {
         Section(String),
         Message { from: f64, to: f64, text: String, reply: bool },
     }
-    let pen = Pen { context: owner.pango_context() };
+    let pen = Pen { context: context.clone() };
     let place = |name: &str| data.participants.iter().position(|p| p == name).unwrap_or(0);
     // As narrow as the texts between two participants allow.
     let apart = data.steps.iter().filter_map(|step| {
@@ -265,14 +274,14 @@ pub fn sequence(owner: &impl IsA<gtk::Widget>, data: &Sequence) -> TermView {
     let height = 78.0 + ROW * rows.len() as f64;
     let heads: Vec<(f64, String)> = data.participants.iter().map(|p| (column(p), p.clone())).collect();
     let name = format!("{}: {}", data.title, data.participants.join(", "));
-    canvas(wide, height, &name, move |me, snap| {
-        let (pen, color) = (Pen { context: me.pango_context() }, me.color());
-        let (soft, faint) = (alpha(&color, 0.7), alpha(&color, 0.25));
+    let paint = Box::new(move |context: &pango::Context, snap: &gtk::Snapshot, color: &gdk::RGBA| {
+        let pen = Pen { context: context.clone() };
+        let (soft, faint) = (alpha(color, 0.7), alpha(color, 0.25));
         for (x, text) in &heads {
             stroke(snap, &[(*x, 40.0), (*x, height - 8.0)], true, &faint);
-            frame(snap, &Rect { x: x - 88.0, y: 6.0, w: 176.0, h: 34.0 }, 4.0, &color);
+            frame(snap, &Rect { x: x - 88.0, y: 6.0, w: 176.0, h: 34.0 }, 4.0, color);
             let layout = pen.layout(text, Ink::Name);
-            write(snap, &layout, x - f64::from(layout.pixel_size().0) / 2.0, 14.0, &color);
+            write(snap, &layout, x - f64::from(layout.pixel_size().0) / 2.0, 14.0, color);
         }
         for (i, row) in rows.iter().enumerate() {
             let y = 78.0 + ROW * i as f64;
@@ -289,14 +298,15 @@ pub fn sequence(owner: &impl IsA<gtk::Widget>, data: &Sequence) -> TermView {
                         let way = if from + 42.0 + long > wide { -1.0 } else { 1.0 };
                         stroke(snap, &[(*from, y - 7.0), (from + way * 34.0, y - 7.0), (from + way * 34.0, y + 6.0), (*from, y + 6.0)], false, &soft);
                         tip(snap, (from + way * 34.0, y + 6.0), (*from, y + 6.0), Tip::Full, &soft);
-                        write(snap, &layout, if way > 0.0 { from + 42.0 } else { from - 42.0 - long }, y - 9.0, &color);
+                        write(snap, &layout, if way > 0.0 { from + 42.0 } else { from - 42.0 - long }, y - 9.0, color);
                     } else {
                         stroke(snap, &[(*from, y), (*to, y)], *reply, &soft);
                         tip(snap, (*from, y), (*to, y), if *reply { Tip::Open } else { Tip::Full }, &soft);
-                        write(snap, &layout, (from + to - long) / 2.0, y - 18.0, &color);
+                        write(snap, &layout, (from + to - long) / 2.0, y - 18.0, color);
                     }
                 }
             }
         }
-    })
+    });
+    Sketch { width: wide, height, name, paint }
 }

@@ -1,6 +1,7 @@
 //! The technical report of the project of the terminal in use: what `wyss-panel report` kept.
 mod diagram;
 mod graph;
+mod pdf;
 
 use crate::i18n::{tr, trf};
 use crate::personalization::{clear, horizontal, label, scroll, single_line, vertical};
@@ -9,6 +10,7 @@ use gtk::{gio, glib, prelude::*};
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 use wyss_console::project::report::{self, Api, Block, Chapter, Cite, Colors, Operation, Table, Text};
 use wyss_console::project::{self, Project};
@@ -16,6 +18,9 @@ use wyss_console::project::{self, Project};
 pub const CSS: &str = include_str!("report.css");
 pub const REQUEST: &str = t!(
     "Write the technical report of this project in English: run wyss-panel report guide and follow what it says"
+);
+const REQUEST_SOME: &str = t!(
+    "Update these chapters of the technical report of this project in English: {names}. Run wyss-panel report guide and follow what it says"
 );
 const REFRESH: Duration = Duration::from_secs(1);
 
@@ -53,6 +58,13 @@ pub struct Context {
 struct Seen {
     project: Option<Project>,
     stamp: Option<SystemTime>,
+    marks: Vec<Option<(SystemTime, u64)>>,
+}
+
+/// What tells that a chapter needs a review, next to its name.
+struct Review {
+    files: gtk::Label,
+    update: gtk::Button,
 }
 
 struct Page {
@@ -60,20 +72,26 @@ struct Page {
     commit: gtk::Label,
     written: gtk::Label,
     update: gtk::Button,
+    export: gtk::Button,
+    /// How the last export went.
+    note: gtk::Label,
     hint: gtk::Label,
     body: gtk::Box,
-    rows: RefCell<Vec<(&'static str, gtk::Button)>>,
+    rows: RefCell<Vec<(&'static str, gtk::Button, gtk::Label)>>,
+    review: RefCell<Option<Review>>,
     main: RefCell<Option<gtk::Box>>,
-    chapters: RefCell<Vec<Chapter>>,
+    chapters: RefCell<Arc<Vec<Chapter>>>,
+    /// The quoted files that changed, for each chapter.
+    changed: RefCell<Vec<Vec<String>>>,
     seen: RefCell<Option<Seen>>,
     reading: Cell<bool>,
     agent: Cell<Option<bool>>,
     chosen: RefCell<String>,
     context: Box<dyn Fn() -> Context>,
-    ask: Rc<dyn Fn()>,
+    ask: Rc<dyn Fn(String)>,
 }
 
-pub fn build(context: impl Fn() -> Context + 'static, ask: impl Fn() + 'static) -> gtk::Box {
+pub fn build(context: impl Fn() -> Context + 'static, ask: impl Fn(String) + 'static) -> gtk::Box {
     let root = vertical(0);
     // Same list, rows and tables as Arsenal.
     root.add_css_class("arsenal");
@@ -86,7 +104,11 @@ pub fn build(context: impl Fn() -> Context + 'static, ask: impl Fn() + 'static) 
     let (written, hint) = (single_line("", "hint"), single_line("", "hint"));
     let update = crate::personalization::button(t!("Update report"), "action");
     update.set_valign(gtk::Align::Center);
-    for w in [name.upcast_ref::<gtk::Widget>(), commit.upcast_ref(), written.upcast_ref(), hint.upcast_ref(), update.upcast_ref()] {
+    let export = crate::personalization::button(t!("Export PDF"), "action");
+    export.set_valign(gtk::Align::Center);
+    let note = single_line("", "hint");
+    note.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+    for w in [name.upcast_ref::<gtk::Widget>(), commit.upcast_ref(), note.upcast_ref(), written.upcast_ref(), hint.upcast_ref(), export.upcast_ref(), update.upcast_ref()] {
         heading.append(w);
     }
     heading.append(&crate::console::window_buttons());
@@ -97,21 +119,27 @@ pub fn build(context: impl Fn() -> Context + 'static, ask: impl Fn() + 'static) 
     body.set_vexpand(true);
     root.append(&body);
 
-    let ask: Rc<dyn Fn()> = Rc::new(ask);
-    update.connect_clicked({
-        let ask = ask.clone();
-        move |_| ask()
-    });
+    let ask: Rc<dyn Fn(String)> = Rc::new(ask);
     let page = Rc::new(Page {
-        name, commit, written, update, hint, body, ask,
+        name, commit, written, update, export, note, hint, body, ask,
         rows: RefCell::default(),
         main: RefCell::default(),
+        review: RefCell::default(),
+        changed: RefCell::default(),
         chapters: RefCell::default(),
         seen: RefCell::default(),
         reading: Cell::new(false),
         agent: Cell::new(None),
         chosen: RefCell::new("overview".into()),
         context: Box::new(context),
+    });
+    page.update.connect_clicked({
+        let page = Rc::downgrade(&page);
+        move |_| if let Some(page) = page.upgrade() { page.ask_update() }
+    });
+    page.export.connect_clicked({
+        let page = Rc::downgrade(&page);
+        move |_| if let Some(page) = page.upgrade() { page.export() }
     });
     let timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::default();
     root.connect_map({
@@ -146,23 +174,30 @@ impl Page {
         if self.reading.replace(true) {
             return;
         }
-        let (page, before) = (self.clone(), self.seen.borrow().clone());
+        let (page, before, held) = (self.clone(), self.seen.borrow().clone(), self.chapters.borrow().clone());
         glib::spawn_future_local(async move {
             let found = gio::spawn_blocking(move || {
                 let project = context.cwd.as_deref().and_then(project::detect);
                 let dir = project.as_ref().and_then(report::path);
-                let seen = Seen { stamp: dir.as_deref().and_then(report::stamp), project };
-                if before.as_ref() == Some(&seen) {
+                let stamp = dir.as_deref().and_then(report::stamp);
+                let same = before.as_ref().is_some_and(|b| b.project == project && b.stamp == stamp);
+                let chapters = if same { held } else {
+                    Arc::new(project.as_ref().zip(dir).map(|(p, dir)| report::chapters(p, &dir)).unwrap_or_default())
+                };
+                let marks = project.as_ref().map(|p| report::marks(p, &chapters)).unwrap_or_default();
+                if same && before.is_some_and(|b| b.marks == marks) {
                     return None;
                 }
-                let chapters = seen.project.as_ref().zip(dir).map(|(p, dir)| report::chapters(p, &dir)).unwrap_or_default();
-                Some((seen, chapters))
+                let changed: Vec<_> = project.iter().flat_map(|p| chapters.iter().map(|c| report::changed(p, c))).collect();
+                Some((Seen { project, stamp, marks }, chapters, changed, same))
             }).await;
             page.reading.set(false);
-            if let Ok(Some((seen, chapters))) = found {
+            if let Ok(Some((seen, chapters, changed, same))) = found {
                 *page.seen.borrow_mut() = Some(seen);
                 *page.chapters.borrow_mut() = chapters;
-                page.show();
+                *page.changed.borrow_mut() = changed;
+                // Work on the project moves the marks, not what is being read.
+                if same { page.show_actions() } else { page.show() }
             }
         });
     }
@@ -170,6 +205,9 @@ impl Page {
     fn show_actions(&self) {
         let (written, agent) = (!self.chapters.borrow().is_empty(), self.agent.get() == Some(true));
         self.update.set_visible(written && agent);
+        self.update.set_label(&tr(if self.to_review().is_empty() { t!("Update report") } else { t!("Update what changed") }));
+        self.export.set_visible(written);
+        self.show_marks();
         self.hint.set_visible(written && !agent);
         self.hint.set_label(&tr("Open an agent in this folder to update it"));
         if !written && self.seen.borrow().is_some() {
@@ -177,10 +215,60 @@ impl Page {
         }
     }
 
+    /// The chapters that quote something that changed.
+    fn to_review(&self) -> Vec<String> {
+        let (chapters, changed) = (self.chapters.borrow(), self.changed.borrow());
+        chapters.iter().zip(changed.iter()).filter(|(_, files)| !files.is_empty()).map(|(c, _)| c.name.clone()).collect()
+    }
+
+    fn show_marks(&self) {
+        let review = self.to_review();
+        for (key, _, mark) in self.rows.borrow().iter() {
+            mark.set_visible(review.iter().any(|name| name == key));
+        }
+        if let Some(shown) = self.review.borrow().as_ref() {
+            let (chapters, changed, chosen) = (self.chapters.borrow(), self.changed.borrow(), self.chosen.borrow());
+            let files = chapters.iter().zip(changed.iter()).find(|(c, _)| c.name == *chosen).map(|(_, f)| f.as_slice()).unwrap_or_default();
+            shown.files.set_visible(!files.is_empty());
+            shown.files.set_label(&changed_files(files.len()));
+            shown.files.set_tooltip_text(Some(&files.join("\n")));
+            shown.update.set_visible(!files.is_empty() && self.agent.get() == Some(true));
+        }
+    }
+
+    /// Asks only for what needs a review; for everything when nothing does.
+    fn ask_update(&self) {
+        let review = self.to_review();
+        (self.ask)(if review.is_empty() { tr(REQUEST) } else { request_some(&review) });
+    }
+
+    fn export(self: &Rc<Self>) {
+        let window = self.export.root().and_downcast::<gtk::Window>();
+        let name = self.name.label();
+        let dialog = gtk::FileDialog::builder()
+            .title(tr("Export PDF"))
+            .modal(true)
+            .initial_name(trf("report-{name}.pdf", &[("name", &name)]))
+            .build();
+        let page = self.clone();
+        dialog.save(window.clone().as_ref(), gio::Cancellable::NONE, move |result| {
+            let Some(path) = result.ok().and_then(|file| file.path()) else { return };
+            let subtitle = [page.commit.label(), page.written.label()].iter().filter(|t| !t.is_empty()).map(|t| t.as_str()).collect::<Vec<_>>().join("   ");
+            let done = pdf::export(&page.body, window.as_ref(), &page.name.label(), &subtitle, &page.chapters.borrow(), &page.changed.borrow(), &path);
+            let file = path.file_name().unwrap_or_default().to_string_lossy();
+            page.note.set_label(&match done {
+                Ok(()) => trf("Saved as {file}", &[("file", &file)]),
+                Err(error) => trf("Could not save the PDF: {error}", &[("error", error.message())]),
+            });
+            page.note.set_tooltip_text(Some(&path.to_string_lossy()));
+        });
+    }
+
     fn show_empty(&self) {
         clear(&self.body);
         self.rows.borrow_mut().clear();
         *self.main.borrow_mut() = None;
+        *self.review.borrow_mut() = None;
         let project = self.seen.borrow().as_ref().is_some_and(|s| s.project.is_some());
         let empty = vertical(14);
         empty.set_hexpand(true);
@@ -202,7 +290,7 @@ impl Page {
                 let button = crate::personalization::button(t!("Generate report"), "action");
                 button.set_halign(gtk::Align::Center);
                 let ask = self.ask.clone();
-                button.connect_clicked(move |_| ask());
+                button.connect_clicked(move |_| ask(tr(REQUEST)));
                 empty.append(&button);
             } else {
                 say(t!("Open an agent in this folder to generate it"), "hint");
@@ -221,6 +309,7 @@ impl Page {
         let date = last.and_then(|c| glib::DateTime::from_unix_local(c.written_at as i64).ok())
             .and_then(|d| d.format(&tr("%Y-%m-%d")).ok());
         self.written.set_label(&date.map(|d| trf("Written on {date}", &[("date", &d)])).unwrap_or_default());
+        self.note.set_label("");
         let empty = chapters.is_empty();
         drop(chapters);
         self.show_actions();
@@ -243,7 +332,14 @@ impl Page {
             inside.add_css_class("fold-content");
             for &&(key, name, about) in &kept {
                 let text = vertical(0);
-                text.append(&single_line(&tr(name), "row-name"));
+                let first = horizontal(8);
+                let title = single_line(&tr(name), "row-name");
+                title.set_hexpand(true);
+                let mark = single_line(&tr("Review"), "report-review");
+                mark.set_visible(false);
+                first.append(&title);
+                first.append(&mark);
+                text.append(&first);
                 text.append(&single_line(&tr(about), "row-line"));
                 let row = gtk::Button::builder().child(&text).build();
                 row.add_css_class("arsenal-row");
@@ -252,20 +348,22 @@ impl Page {
                     if let Some(page) = page.upgrade() { page.choose(key); }
                 });
                 inside.append(&row);
-                rows.push((key, row));
+                rows.push((key, row, mark));
             }
             list.append(&fold(&tr(group), kept.len(), &inside, true));
         }
         let panel = scroll(&list);
         panel.add_css_class("report-list");
         panel.set_size_request(290, -1);
+        // Its rows want all the width there is; the list does not.
+        panel.set_hexpand(false);
         self.body.append(&panel);
         let main = vertical(10);
         main.add_css_class("report-main");
         main.set_hexpand(true);
         self.body.append(&main);
         let chosen = self.chosen.borrow().clone();
-        let key = rows.iter().find(|(key, _)| *key == chosen).or(rows.first()).map(|(key, _)| *key);
+        let key = rows.iter().find(|(key, ..)| *key == chosen).or(rows.first()).map(|(key, ..)| *key);
         *self.rows.borrow_mut() = rows;
         *self.main.borrow_mut() = Some(main);
         drop(chapters);
@@ -276,16 +374,42 @@ impl Page {
 
     fn choose(&self, key: &'static str) {
         *self.chosen.borrow_mut() = key.into();
-        for (name, row) in self.rows.borrow().iter() {
+        for (name, row, _) in self.rows.borrow().iter() {
             if *name == key { row.add_css_class("current"); } else { row.remove_css_class("current"); }
         }
         let (chapters, main) = (self.chapters.borrow(), self.main.borrow());
         let (Some(chapter), Some(main)) = (chapters.iter().find(|c| c.name == key), main.as_ref()) else { return };
         clear(main);
-        let name = GROUPS.iter().flat_map(|g| g.1).find(|e| e.0 == key).map_or(key, |e| e.1);
-        main.append(&single_line(&tr(name), "report-name"));
+        let heading = horizontal(14);
+        let name = single_line(&chapter_name(key), "report-name");
+        name.set_hexpand(true);
+        let files = single_line("", "report-review");
+        let update = crate::personalization::button(t!("Update this chapter"), "action");
+        update.set_valign(gtk::Align::Center);
+        update.connect_clicked({
+            let ask = self.ask.clone();
+            move |_| ask(request_some(&[key.to_string()]))
+        });
+        for w in [name.upcast_ref::<gtk::Widget>(), files.upcast_ref(), update.upcast_ref()] {
+            heading.append(w);
+        }
+        main.append(&heading);
+        *self.review.borrow_mut() = Some(Review { files, update });
+        self.show_marks();
         show_blocks(main, &chapter.blocks, key == "states");
     }
+}
+
+fn chapter_name(key: &str) -> String {
+    GROUPS.iter().flat_map(|g| g.1).find(|e| e.0 == key).map_or_else(|| key.into(), |e| tr(e.1))
+}
+
+fn request_some(chapters: &[String]) -> String {
+    trf(REQUEST_SOME, &[("names", &chapters.join(", "))])
+}
+
+fn changed_files(count: usize) -> String {
+    if count == 1 { tr("1 quoted file changed") } else { trf("{count} quoted files changed", &[("count", &count.to_string())]) }
 }
 
 fn fold(name: &str, count: usize, inside: &gtk::Box, open: bool) -> gtk::Expander {
@@ -350,11 +474,11 @@ fn show_blocks(main: &gtk::Box, blocks: &[Block], states: bool) {
         Block::Text(b) => text(b).upcast(),
         Block::Table(b) => table(b).upcast(),
         Block::Graph(b) => {
-            let picture = graph::graph(main, b, states);
-            fits = Some(picture.scale(900.0, 380.0));
-            framed(&picture.view).upcast()
+            let sketch = graph::graph(&main.pango_context(), b, states, graph::ROOM);
+            fits = Some(sketch.scale(900.0, 380.0));
+            framed(&sketch.view()).upcast()
         }
-        Block::Sequence(b) => framed(&graph::sequence(main, b)).upcast(),
+        Block::Sequence(b) => framed(&graph::sequence(&main.pango_context(), b).view()).upcast(),
         Block::Api(b) => api(b).upcast(),
         Block::Colors(b) => colors(b).upcast(),
     }).collect();
@@ -448,6 +572,16 @@ fn place(cite: Option<&Cite>) -> String {
     format!("{}:{}", cite.file.rsplit('/').next().unwrap_or(&cite.file), cite.line)
 }
 
+/// Markup of a statement followed by where it comes from.
+fn with_source(text: &str, from: &str, quoted: bool) -> String {
+    format!(
+        "{} <span alpha=\"70%\" size=\"smaller\"{}>{}</span>",
+        glib::markup_escape_text(text),
+        if quoted { " font_family=\"IBM Plex Mono, Cascadia Mono, Consolas, monospace\"" } else { " style=\"italic\"" },
+        glib::markup_escape_text(from),
+    )
+}
+
 fn whole(cite: &Cite) -> String {
     format!("{}:{}\n{}", cite.file, cite.line, cite.text.trim())
 }
@@ -464,13 +598,7 @@ fn text(data: &Text) -> gtk::Box {
         line.append(&mark);
         let said = label("", "detail-text");
         said.set_hexpand(true);
-        let from = place(point.cite.as_ref());
-        said.set_markup(&format!(
-            "{} <span alpha=\"70%\" size=\"smaller\"{}>{}</span>",
-            glib::markup_escape_text(&point.text),
-            if point.cite.is_some() { " font_family=\"IBM Plex Mono, Cascadia Mono, Consolas, monospace\"" } else { " style=\"italic\"" },
-            glib::markup_escape_text(&from),
-        ));
+        said.set_markup(&with_source(&point.text, &place(point.cite.as_ref()), point.cite.is_some()));
         said.set_tooltip_text(point.cite.as_ref().map(whole).as_deref());
         line.append(&said);
         part.append(&line);

@@ -11,6 +11,13 @@ Write it in the language of the request, with short sentences and the real names
 - Write each chapter to a temporary file outside the project and run `wyss-panel report set <chapter> < file.json`. If it is refused, correct what it says and try again, up to 3 times per chapter.
 - Change nothing in the project. If a chapter no longer applies, run `wyss-panel report clear <chapter>`.
 
+## When asked to update some chapters
+
+- `wyss-panel report status` says which chapters need a review, the files that changed and the commit they were written at. `git diff <commit> -- <file>` shows how.
+- `wyss-panel report show <chapter>` prints what is saved, in the format of `set`.
+- Read only what changed, correct what no longer holds and `set` the chapter again, also when nothing had to be corrected: that removes its mark.
+- Leave the chapters you were not asked about as they are.
+
 ## Chapters
 
 Always: `overview`, `architecture`, `decisions`, `security`, `risks`.

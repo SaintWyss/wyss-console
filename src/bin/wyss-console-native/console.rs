@@ -963,7 +963,7 @@ impl Ui {
             return;
         }
         let Some(generation) = self.project.begin_ask() else { return };
-        self.type_to_agent(project_panel::REQUEST, move |ui| ui.project.finish_ask(generation));
+        self.type_to_agent(tr(project_panel::REQUEST), move |ui| ui.project.finish_ask(generation));
     }
 
     fn agent_in(&self, pane: &Pane) -> Option<(Host, String, native::Tag)> {
@@ -973,7 +973,7 @@ impl Ui {
     /// Types a request for the agent of the focused terminal, which its user sends with Enter. The
     /// agent has to be in the foreground: `text` must not end up in a shell. `wanted` answers, once
     /// that is known, whether it still makes sense.
-    fn type_to_agent(self: &Rc<Self>, text: &'static str, wanted: impl FnOnce(&Rc<Ui>) -> bool + Send + 'static) {
+    fn type_to_agent(self: &Rc<Self>, text: String, wanted: impl FnOnce(&Rc<Ui>) -> bool + Send + 'static) {
         let Some(pane) = self.focused() else { return };
         let Some((host, terminal, tag)) = self.agent_in(&pane) else {
             self.project_agent_unavailable(&pane);
@@ -996,7 +996,7 @@ impl Ui {
                     if can_send_panel_request(pane.life.get() == Some(native::Lifecycle::Running), || {
                         pid.is_some_and(procinfo::in_foreground)
                     }) {
-                        pane.term.type_text(&tr(text));
+                        pane.term.type_text(&text);
                     } else {
                         ui.project_agent_unavailable(&pane);
                     }
@@ -2079,11 +2079,11 @@ pub fn build(
                 };
                 let ask = {
                     let (ui, show_screen) = (Rc::downgrade(&ui), show_screen.clone());
-                    move || {
+                    move |request| {
                         if let Some(ui) = ui.upgrade() {
                             show_screen("console");
                             ui.focus_terminal();
-                            ui.type_to_agent(crate::report::REQUEST, |_| true);
+                            ui.type_to_agent(request, |_| true);
                         }
                     }
                 };

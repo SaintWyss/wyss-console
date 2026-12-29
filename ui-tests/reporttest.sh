@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Informe del proyecto: el botón escribe el pedido en la terminal del agente, sin Enter, y la
-# página muestra sola cada capítulo que llega.
+# página muestra sola cada capítulo que llega. Si cambia un archivo citado, lo marca y pide solo
+# ese capítulo. «Export PDF» guarda un PDF con su texto (usa pdftotext, de poppler).
 # Coordenadas de una ventana de 1200x800; si cambia el diseño de la página, ajustarlas.
 set -eu
 R=$1 B=$2 S=$(realpath -m -- "$3")
@@ -23,6 +24,7 @@ PY
 chmod 755 "$HOME/.local/bin/claude"
 printf 'name = "App"\ndirectory = "~/app"\n[session]\nagent = "claude_code"\npermission = "ask"\n' >"$XDG_CONFIG_HOME/wyss-console/launch/app.toml"
 start_host
+export GDK_DEBUG=no-portals       # el diálogo de guardar, dentro de la prueba
 WYSS_CONSOLE_DEMO=open:app run_window report.log "$B"; sleep 4
 timeout 3 xdotool windowsize "$W" 1200 800; sleep 1
 click() { timeout 3 xdotool mousemove --window "$W" "$1" "$2" click 1; sleep 1.5; }
@@ -43,4 +45,20 @@ sleep 2.5
 shot capitulo
 n=$(compare -metric AE "$S/informe-antes.png" "$S/informe-capitulo.png" null: 2>&1 || true); n=${n%% *}
 (( ${n%%.*} > 5000 )) || fail "el capítulo no apareció solo (ver $S/informe-capitulo.png)"
-echo "OK informe: el botón escribe el pedido sin enviarlo y el capítulo aparece solo"
+echo 'Otra regla.' >>"$HOME/app/LEEME.md"
+sleep 2.5
+shot revisar
+timeout 5 import -window root -crop 76x24+270+102 +repage "$S/informe-marca.png"
+amber=$(magick "$S/informe-marca.png" -fuzz 12% -fill black +opaque '#f5c044' -fill white -opaque '#f5c044' -format '%[fx:int(mean*w*h+.5)]' info:)
+(( amber > 5 )) || fail "sin marca en el capítulo que cita un archivo cambiado (ver $S/informe-revisar.png)"
+click 1100 80                     # Update this chapter
+grep -q 'Update these chapters.*: overview\.' "$fixture/escrito" || fail "no pidió solo el capítulo marcado (ver $S/informe-revisar.png)"
+click 25 56
+click 848 31                      # Export PDF
+timeout 3 xdotool key ctrl+a; timeout 10 xdotool type --delay 20 "$fixture/informe.pdf"; sleep 0.5
+timeout 3 xdotool key Return; sleep 2.5
+shot pdf
+pdftotext "$fixture/informe.pdf" - | grep -q 'La cuota es mensual' || fail "el PDF no tiene el texto del capítulo (ver $S/informe-pdf.png)"
+(cd "$HOME/app" && "$B" panel report show overview | "$B" panel report set overview) >/dev/null || fail "show no da lo que set recibe"
+(cd "$HOME/app" && "$B" panel report status) | grep -q '^overview: up to date' || fail "volver a guardar no quitó la marca"
+echo "OK informe: pide sin enviar, muestra solo lo que llega, marca lo que cambió y exporta el PDF"

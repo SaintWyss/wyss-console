@@ -266,3 +266,35 @@ fn report_guide_names_everything_and_its_example_is_accepted() {
     let case = case();
     assert_eq!(case.set("architecture", &serde_json::from_str(example).unwrap()).unwrap(), (2, 1));
 }
+
+#[test]
+fn report_says_which_chapters_quote_files_that_changed() {
+    let case = case();
+    let point = |file: &str, quote: &str| text(json!({"text": "Stated", "cite": {"file": file, "text": quote}}));
+    case.set("overview", &point("src/main.rs", "serve(8080)")).unwrap();
+    case.set("risks", &point("new.rs", "fn added()")).unwrap();
+    let stale = || chapters(&case.project, &case.dir).iter().map(|c| changed(&case.project, c)).collect::<Vec<_>>();
+    let kept = chapters(&case.project, &case.dir);
+    let before = marks(&case.project, &kept);
+    assert_eq!(stale(), [Vec::<String>::new(), vec![]]);
+
+    // Another line of the file is enough; the other chapter stays up to date.
+    fs::write(case.project.root.join("src/main.rs"), "fn main() {\n    serve(8080);\n    stop();\n}\n").unwrap();
+    assert_eq!(stale(), [vec!["src/main.rs".to_string()], vec![]]);
+    assert_ne!(marks(&case.project, &kept), before);
+    fs::remove_file(case.project.root.join("new.rs")).unwrap();
+    assert_eq!(stale()[1], ["new.rs"]);
+
+    let mut out = Vec::new();
+    status(&case.project, &case.dir, &mut out).unwrap();
+    let out = String::from_utf8(out).unwrap();
+    assert!(out.contains("overview: review, changed files: src/main.rs\n"), "{out}");
+    assert!(out.contains("api: not written\n"), "{out}");
+
+    // What `show` prints is what `set` takes, and saving it again removes the mark.
+    let mut shown = Vec::new();
+    show(&case.project, &case.dir, "overview", &mut shown).unwrap();
+    save(&case.dir, &case.project, "overview", &mut &shown[..]).unwrap();
+    assert_eq!(stale()[0], Vec::<String>::new());
+    assert!(show(&case.project, &case.dir, "api", &mut Vec::new()).is_err());
+}
