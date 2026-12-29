@@ -600,6 +600,14 @@ fn upstream_setting(key: &str) -> bool {
         .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'/'))
 }
 
+/// Those of `files` that git shows: committed, staged or new, never the ones the project ignores.
+/// Asking only for them keeps the answer small in a large repository.
+pub(super) fn visible(root: &Path, files: &[&str], scan: &Scan<'_>) -> Result<Vec<u8>, Error> {
+    let mut args = vec!["--literal-pathspecs", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--"];
+    args.extend(files);
+    Repo::open(root, scan)?.run(&args)
+}
+
 pub(super) fn tracked(root: &Path, scan: &Scan<'_>) -> Result<Vec<u8>, Error> {
     Repo::open(root, scan)?.run(&["ls-files", "-z", "--cached"])
 }

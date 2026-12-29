@@ -16,7 +16,7 @@ const SECTION_LIMIT: usize = 64 << 10;
 const META_LIMIT: usize = 64 << 10;
 const EXTRA_LIMIT: usize = 6;
 
-fn hash(bytes: &[u8]) -> String {
+pub(super) fn hash(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
@@ -100,7 +100,7 @@ fn owned_open(dir: &File, name: &std::ffi::OsStr, flags: OFlag, mode: Mode) -> i
     Ok(unsafe { File::from_raw_fd(fd) })
 }
 
-fn open_cache(path: &Path, private: usize, create: bool) -> io::Result<File> {
+pub(super) fn open_cache(path: &Path, private: usize, create: bool) -> io::Result<File> {
     let (root, relative) = nix::port::fs::split_root(path).ok_or_else(|| invalid("invalid panel cache path"))?;
     let mut parts = relative.components();
     let mut left = parts.clone().count();
@@ -136,7 +136,7 @@ fn open_cache(path: &Path, private: usize, create: bool) -> io::Result<File> {
     Ok(dir)
 }
 
-fn private_file(dir: &File, name: &str, flags: OFlag) -> io::Result<File> {
+pub(super) fn private_file(dir: &File, name: &str, flags: OFlag) -> io::Result<File> {
     let file = owned_open(dir, name.as_ref(), flags, Mode::S_IRUSR | Mode::S_IWUSR)?;
     let meta = nix::port::fs::fmeta(&file)?;
     if !meta.is_file()
@@ -210,7 +210,7 @@ pub fn sections(project: &Project, dir: &Path) -> Vec<AgentSection> {
         .collect()
 }
 
-fn atomic(dir: &File, name: &str, data: &[u8]) -> io::Result<()> {
+pub(super) fn atomic(dir: &File, name: &str, data: &[u8]) -> io::Result<()> {
     let temp = format!(".{}.new", uuid::Uuid::new_v4());
     let fd = Some(dir.as_raw_fd());
     let mut file = owned_open(
@@ -231,7 +231,7 @@ fn atomic(dir: &File, name: &str, data: &[u8]) -> io::Result<()> {
     result
 }
 
-fn invalid(message: &'static str) -> io::Error {
+pub(super) fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message)
 }
 
@@ -288,7 +288,7 @@ fn save(
     atomic(&dir, &filename, bytes)
 }
 
-fn lock(dir: &File) -> io::Result<File> {
+pub(super) fn lock(dir: &File) -> io::Result<File> {
     let lock = private_file(dir, ".lock", OFlag::O_RDWR | OFlag::O_CREAT)?;
     lock.lock()?;
     Ok(lock)
@@ -321,13 +321,17 @@ pub fn command(
     out: &mut impl Write,
 ) -> io::Result<()> {
     let args: Vec<_> = args.iter().map(String::as_str).collect();
+    if let ["report", rest @ ..] = args.as_slice() {
+        let project = detect(cwd).ok_or_else(|| invalid("no project found"))?;
+        return super::report::command(&project, rest, input, out);
+    }
     let (action, name, title) = match args.as_slice() {
         ["show"] => ("show", None, None),
         [action @ ("set" | "clear"), name] if valid(name) => (*action, Some(*name), None),
         ["set", name, "--title", title] if valid(name) => ("set", Some(*name), Some(*title)),
         _ => {
             return Err(invalid(
-                "usage: wyss-panel set <section> [--title <text>] | clear <section> | show (section: [a-z0-9-]{1,32})",
+                "usage: wyss-panel set <section> [--title <text>] | clear <section> | show | report set <chapter> | report clear <chapter> (section: [a-z0-9-]{1,32})",
             ));
         }
     };

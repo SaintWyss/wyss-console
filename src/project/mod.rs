@@ -3,6 +3,7 @@ mod git;
 mod manifests;
 mod markdown;
 mod markdown_blocks;
+pub mod report;
 mod store;
 
 pub use git::{Branch, Commit, Error as GitError, Git, clean_origin, git, head_ref};
