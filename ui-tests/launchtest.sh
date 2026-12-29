@@ -10,7 +10,7 @@ start_host
 run_window launch.log "$B"; sleep 2.5
 timeout 3 xdotool windowsize "$W" 1200 800; sleep 1; timeout 3 xdotool windowfocus "$W" 2>/dev/null || true
 click() { timeout 3 xdotool mousemove --window "$W" "$1" "$2" click 1; sleep 1.5; }
-click 25 56                       # Workspace: abre «Actualizar sistema»
+click 25 88                       # Workspace: abre «Actualizar sistema»
 [[ -f $f ]] || fail "control: el lanzamiento de ejemplo no está en disco antes de empezar"
 before=$(stat -c %Y -- "$f"); sleep 1.1
 click 1090 760                    # Save

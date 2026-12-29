@@ -9,6 +9,7 @@ use crate::view::TermView;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Icon {
     Terminal,
+    Report,
     Grid,
     Palette,
     Settings,
@@ -50,6 +51,11 @@ fn paths(icon: Icon, k: f32) -> (gsk::Path, Option<gsk::Path>) {
         Icon::Terminal => {
             line(&b, &[(5.0, 7.0), (10.5, 12.0), (5.0, 17.0)], k);
             line(&b, &[(13.0, 18.0), (19.0, 18.0)], k);
+        }
+        Icon::Report => {
+            line(&b, &[(3.0, 7.0), (3.0, 19.0), (21.0, 19.0), (21.0, 8.0), (11.5, 8.0), (9.5, 5.0), (3.0, 5.0), (3.0, 7.0)], k);
+            line(&b, &[(7.5, 12.0), (16.5, 12.0)], k);
+            line(&b, &[(7.5, 15.5), (13.0, 15.5)], k);
         }
         Icon::Grid => {
             for (x, y) in [(4.0, 4.0), (13.5, 4.0), (4.0, 13.5), (13.5, 13.5)] {

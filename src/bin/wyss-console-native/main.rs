@@ -25,6 +25,7 @@ mod prefs;
 mod procinfo;
 mod project_instructions;
 mod project_panel;
+mod report;
 #[cfg(unix)]
 mod pty;
 #[cfg(windows)]

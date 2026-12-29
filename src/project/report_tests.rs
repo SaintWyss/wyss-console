@@ -254,5 +254,15 @@ fn report_keeps_the_last_good_chapter_and_checks_the_command() {
 
     let args: Vec<String> = ["report", "set", "../escape"].map(String::from).into();
     let error = crate::project::command(&case.project.root, &args, &mut &b""[..], &mut Vec::new()).unwrap_err();
-    assert!(error.to_string().starts_with("usage: wyss-panel report set"), "{error}");
+    assert!(error.to_string().starts_with("usage: wyss-panel report guide"), "{error}");
+}
+
+#[test]
+fn report_guide_names_everything_and_its_example_is_accepted() {
+    for name in CHAPTERS {
+        assert!(GUIDE.contains(&format!("`{name}`")), "{name}");
+    }
+    let example = GUIDE.split("```json").nth(1).unwrap().split("```").next().unwrap();
+    let case = case();
+    assert_eq!(case.set("architecture", &serde_json::from_str(example).unwrap()).unwrap(), (2, 1));
 }

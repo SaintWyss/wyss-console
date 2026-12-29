@@ -12,7 +12,7 @@ go() { timeout 3 xdotool mousemove --window "$W" "$1" "$2" click 1; sleep 3; }
 loads() { grep -c '^ars:load' "$fixture/app.log" || true; }
 draws() { grep -c '^ars:draw' "$fixture/app.log" || true; }
 terminal() { go 24 24; }
-arsenal() { go 24 88; }
+arsenal() { go 24 120; }
 skill una
 start_host
 WYSS_WS_TIMING=1 run_window app.log "$B"

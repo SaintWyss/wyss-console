@@ -331,7 +331,7 @@ pub fn command(
         ["set", name, "--title", title] if valid(name) => ("set", Some(*name), Some(*title)),
         _ => {
             return Err(invalid(
-                "usage: wyss-panel set <section> [--title <text>] | clear <section> | show | report set <chapter> | report clear <chapter> (section: [a-z0-9-]{1,32})",
+                "usage: wyss-panel set <section> [--title <text>] | clear <section> | show | report guide | report set <chapter> | report clear <chapter> (section: [a-z0-9-]{1,32})",
             ));
         }
     };

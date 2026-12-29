@@ -12,6 +12,8 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// What an agent needs to know to write one.
+const GUIDE: &str = include_str!("report_guide.md");
 const LIMIT: usize = 64 << 10;
 /// What is kept also carries the digest of each quoted file.
 const STORED_LIMIT: usize = 256 << 10;
@@ -189,7 +191,7 @@ pub struct Fact {
     pub value: String,
 }
 
-#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Operation {
     pub group: String,
@@ -498,6 +500,11 @@ fn shape(chapter: &str, blocks: &[Block]) -> Option<&'static str> {
     }
 }
 
+/// Changes each time a chapter is saved or cleared.
+pub fn stamp(dir: &Path) -> Option<SystemTime> {
+    dir.metadata().and_then(|m| m.modified()).ok()
+}
+
 pub fn path(project: &Project) -> Option<PathBuf> {
     let base = std::env::var_os("XDG_STATE_HOME")
         .map(PathBuf::from)
@@ -599,11 +606,12 @@ fn clear(dir: &Path, name: &str) -> io::Result<()> {
 
 pub(super) fn command(project: &Project, args: &[&str], input: &mut impl Read, out: &mut impl Write) -> io::Result<()> {
     let (action, name) = match args {
+        ["guide"] => return out.write_all(GUIDE.as_bytes()),
         [action @ ("set" | "clear"), name] if CHAPTERS.contains(name) => (*action, *name),
         _ => {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                format!("usage: wyss-panel report set <chapter> < chapter.json | report clear <chapter> (chapter: {})", CHAPTERS.join(", ")),
+                format!("usage: wyss-panel report guide | report set <chapter> < chapter.json | report clear <chapter> (chapter: {})", CHAPTERS.join(", ")),
             ));
         }
     };

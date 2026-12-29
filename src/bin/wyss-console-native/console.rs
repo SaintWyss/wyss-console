@@ -958,20 +958,34 @@ impl Ui {
     // ---- status bar and /proc -------------------------------------------------------------
 
     fn ask_project_agent(self: &Rc<Self>) {
+        if self.focused().is_none_or(|pane| self.agent_in(&pane).is_none()) {
+            if let Some(pane) = self.focused() { self.project_agent_unavailable(&pane); }
+            return;
+        }
+        let Some(generation) = self.project.begin_ask() else { return };
+        self.type_to_agent(project_panel::REQUEST, move |ui| ui.project.finish_ask(generation));
+    }
+
+    fn agent_in(&self, pane: &Pane) -> Option<(Host, String, native::Tag)> {
+        Some((self.host.clone()?, pane.tid.clone()?, pane.native.borrow().clone()?))
+    }
+
+    /// Types a request for the agent of the focused terminal, which its user sends with Enter. The
+    /// agent has to be in the foreground: `text` must not end up in a shell. `wanted` answers, once
+    /// that is known, whether it still makes sense.
+    fn type_to_agent(self: &Rc<Self>, text: &'static str, wanted: impl FnOnce(&Rc<Ui>) -> bool + Send + 'static) {
         let Some(pane) = self.focused() else { return };
-        let tag = pane.native.borrow().clone();
-        let (Some(host), Some(terminal), Some(tag)) = (self.host.clone(), pane.tid.clone(), tag) else {
+        let Some((host, terminal, tag)) = self.agent_in(&pane) else {
             self.project_agent_unavailable(&pane);
             return;
         };
-        let Some(generation) = self.project.begin_ask() else { return };
         let key = pane.key.clone();
         std::thread::spawn(move || {
             let pid = native::running_panel_pid(&host, &tag.session_id, &terminal);
             glib::MainContext::default().invoke(move || {
                 UI.with(|u| {
                     let Some(ui) = u.borrow().clone() else { return };
-                    if !ui.project.finish_ask(generation) {
+                    if !wanted(&ui) {
                         return;
                     }
                     let Some(pane) = ui.focused().filter(|pane| {
@@ -982,13 +996,24 @@ impl Ui {
                     if can_send_panel_request(pane.life.get() == Some(native::Lifecycle::Running), || {
                         pid.is_some_and(procinfo::in_foreground)
                     }) {
-                        pane.term.type_text(&tr(project_panel::REQUEST));
+                        pane.term.type_text(&tr(text));
                     } else {
                         ui.project_agent_unavailable(&pane);
                     }
                 });
             });
         });
+    }
+
+    fn runs_agent(pane: &Pane) -> bool {
+        pane.life.get() == Some(native::Lifecycle::Running)
+            && pane.native.borrow().as_ref().is_some_and(|t| matches!(t.agent_name.as_str(), "Claude Code" | "Codex"))
+    }
+
+    fn report_context(&self) -> crate::report::Context {
+        let Some(pane) = self.focused() else { return Default::default() };
+        let cwd = pane.info.borrow().cwd.clone();
+        crate::report::Context { cwd, agent: Self::runs_agent(&pane) }
     }
 
     fn project_agent_unavailable(self: &Rc<Self>, pane: &Pane) {
@@ -1001,8 +1026,7 @@ impl Ui {
         let pane = self.focused();
         let info = pane.as_ref().map(|p| p.info.borrow().clone());
         let tag = pane.as_ref().and_then(|p| p.native.borrow().clone());
-        let agent = pane.as_ref().is_some_and(|p| p.life.get() == Some(native::Lifecycle::Running))
-            && tag.as_ref().is_some_and(|t| matches!(t.agent_name.as_str(), "Claude Code" | "Codex"));
+        let agent = pane.as_ref().is_some_and(|p| Self::runs_agent(p));
         self.project.follow(pane.map(|p| p.key.clone()), info.as_ref().and_then(|i| i.cwd.clone()), agent);
         match info {
             Some(Info { known: true, cwd: Some(cwd), git, .. }) => {
@@ -1692,7 +1716,7 @@ fn apply_theme(provider: &gtk::CssProvider, next: theme::Theme) {
     if let Some(settings) = gtk::Settings::default() {
         settings.set_gtk_application_prefer_dark_theme(theme::prefers_dark(next));
     }
-    provider.load_from_string(&format!("{}{THEME}{}{}{}{}{}{}", theme::defines(next), crate::workspace::CSS, crate::distributors::CSS, crate::arsenal::CSS, crate::credentials::CSS, settings::CSS, project_panel::CSS));
+    provider.load_from_string(&format!("{}{THEME}{}{}{}{}{}{}{}", theme::defines(next), crate::workspace::CSS, crate::distributors::CSS, crate::arsenal::CSS, crate::credentials::CSS, settings::CSS, project_panel::CSS, crate::report::CSS));
 }
 
 pub fn build(
@@ -1723,7 +1747,9 @@ pub fn build(
     rail.add_css_class("rail");
     let (console_row, console_button) = rail_button(Icon::Terminal, &tr("Console"), true);
     let (workspace_row, workspace_button) = rail_button(Icon::Grid, &tr("Workspace"), false);
+    let (report_row, report_button) = rail_button(Icon::Report, &tr("Project report"), false);
     rail.append(&console_row);
+    rail.append(&report_row);
     rail.append(&workspace_row);
     let (personal_row, personal_button) = rail_button(Icon::Palette, &tr("Personalization"), false);
     rail.append(&personal_row);
@@ -1979,6 +2005,7 @@ pub fn build(
     let show_screen = {
         let screens = screens.downgrade();
         let console_row = console_row.downgrade();
+        let report_row = report_row.downgrade();
         let workspace_row = workspace_row.downgrade();
         let personal_row = personal_row.downgrade();
         let settings_row = settings_row.downgrade();
@@ -1988,6 +2015,7 @@ pub fn build(
             }
             for (row, active) in [
                 (console_row.upgrade(), name == "console"),
+                (report_row.upgrade(), name == "report"),
                 (workspace_row.upgrade(), name == "workspace"),
                 (personal_row.upgrade(), name == "personalization"),
                 (settings_row.upgrade(), name == "settings"),
@@ -2036,6 +2064,32 @@ pub fn build(
                 ui.hide_launches();
                 show_screen("settings");
             }
+        }
+    });
+    report_button.connect_clicked({
+        let show_screen = show_screen.clone();
+        let (ui, screens) = (Rc::downgrade(&ui), screens.downgrade());
+        move |_| {
+            let (Some(ui), Some(screens)) = (ui.upgrade(), screens.upgrade()) else { return };
+            ui.hide_launches();
+            if screens.child_by_name("report").is_none() {
+                let context = {
+                    let ui = Rc::downgrade(&ui);
+                    move || ui.upgrade().map(|ui| ui.report_context()).unwrap_or_default()
+                };
+                let ask = {
+                    let (ui, show_screen) = (Rc::downgrade(&ui), show_screen.clone());
+                    move || {
+                        if let Some(ui) = ui.upgrade() {
+                            show_screen("console");
+                            ui.focus_terminal();
+                            ui.type_to_agent(crate::report::REQUEST, |_| true);
+                        }
+                    }
+                };
+                screens.add_named(&crate::report::build(context, ask), Some("report"));
+            }
+            show_screen("report");
         }
     });
     let open_workspace = {
