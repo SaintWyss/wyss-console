@@ -21,8 +21,12 @@ const FILE: &str = "preferences.json";
 /// Where a file that could not be understood is put, so that it can still be looked at.
 /// One place: a second such file replaces the first.
 const REJECTED: &str = "preferences.invalid.json";
-/// A preference file is a few hundred bytes. Nothing larger is read.
+/// Held while the file is read, changed and written, by whichever process does it.
+const LOCK: &str = ".preferences.lock";
+/// A preference file is a few hundred bytes. Nothing larger is used.
 pub const MAX_FILE: u64 = 4096;
+/// What is read to find out that a newer version wrote it. Nothing larger is read.
+const MAX_READ: u64 = 65536;
 
 /// What reading the preferences found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,6 +98,15 @@ impl Store {
     /// that cannot be understood out of the way, and removing the temporary files an
     /// interrupted write left.
     pub fn load(&self) -> Loaded {
+        self.look(true)
+    }
+
+    /// The same without changing anything: what cannot be understood stays where it is.
+    pub fn peek(&self) -> Loaded {
+        self.look(false)
+    }
+
+    fn look(&self, tidy: bool) -> Loaded {
         let dir = self.dir();
         match fs::symlink_metadata(&dir) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -111,12 +124,14 @@ impl Store {
         if owned_dir(&dir, true).is_err() {
             return Loaded::Unavailable;
         }
-        remove_leftovers(&dir);
+        if tidy {
+            remove_leftovers(&dir);
+        }
         // A write renames a new file over the old one. A read that opened the old file just
         // before sees a file with no name left, which is a file that was replaced and not
         // a file that is unsafe: it reads again, a few times at most.
         for _ in 0..READ_ATTEMPTS {
-            match self.read_once() {
+            match self.read_once(tidy) {
                 Attempt::Done(loaded) => return loaded,
                 Attempt::Replaced => std::thread::yield_now(),
             }
@@ -124,7 +139,8 @@ impl Store {
         Loaded::Unsafe
     }
 
-    fn read_once(&self) -> Attempt {
+    fn read_once(&self, tidy: bool) -> Attempt {
+        let reject = || if tidy { self.set_aside() } else { Loaded::Recovered };
         let path = self.file();
         let file = match OpenOptions::new()
             .read(true)
@@ -158,23 +174,21 @@ impl Store {
             Ok(named) if named.dev() == meta.dev() && named.ino() == meta.ino() => {}
             _ => return Attempt::Replaced,
         }
-        if meta.len() > MAX_FILE {
-            return Attempt::Done(self.set_aside());
+        if meta.len() > MAX_READ {
+            return Attempt::Done(reject());
         }
         let mut bytes = Vec::with_capacity(meta.len() as usize);
-        if File::take(file, MAX_FILE + 1)
+        if File::take(file, MAX_READ + 1)
             .read_to_end(&mut bytes)
             .is_err()
         {
             return Attempt::Done(Loaded::Unavailable);
         }
-        if bytes.len() as u64 > MAX_FILE {
-            return Attempt::Done(self.set_aside());
-        }
         Attempt::Done(match parse(&bytes) {
+            Parsed::Stored(_) if bytes.len() as u64 > MAX_FILE => reject(),
             Parsed::Stored(preferences) => Loaded::Stored(preferences),
             Parsed::Newer => Loaded::Newer,
-            Parsed::Rejected => self.set_aside(),
+            Parsed::Rejected => reject(),
         })
     }
 
@@ -187,6 +201,21 @@ impl Store {
             let _ = sync_dir(&dir);
         }
         Loaded::Recovered
+    }
+
+    /// Until it is dropped, no other process changes the preferences.
+    pub fn exclusive(&self) -> Result<File, StoreError> {
+        let dir = descend(&self.root, &[PRODUCT], true).map_err(|_| StoreError::Unsafe)?;
+        let lock = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_CLOEXEC | nix::libc::O_NONBLOCK)
+            .open(dir.join(LOCK))
+            .map_err(|_| StoreError::Io)?;
+        lock.lock().map_err(|_| StoreError::Io)?;
+        Ok(lock)
     }
 
     /// Saves `preferences`, replacing the file whole or not at all.
@@ -217,6 +246,7 @@ impl Store {
             Ok(_) => {}
         }
         owned_dir(&dir, true).map_err(|_| StoreError::Unsafe)?;
+        let _alone = self.exclusive()?;
         remove_leftovers(&dir);
         for name in [FILE, REJECTED] {
             // Removing a link removes the link, never what it points at.

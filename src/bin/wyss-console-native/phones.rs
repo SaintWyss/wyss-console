@@ -37,7 +37,7 @@ fn ctl(op: &str, arg: &str) -> Result<Value, String> {
 /// phone names a saved launch, and the project it expects it to open when it brings a request for it; what the owner has not approved here does not start.
 /// The rest are the pages it can read, see `phone_pages`, and a few preferences of the window.
 pub fn command(args: &[String]) -> Value {
-    let service = wyss_console::settings::SettingsService::from_environment();
+    let service = wyss_console::settings::SettingsService::glance();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     // The app is in Spanish, whatever this computer's window speaks.
     let own = matches!(args[..], ["launches" | "launch", ..]);

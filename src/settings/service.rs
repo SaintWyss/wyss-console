@@ -106,10 +106,21 @@ impl SettingsService {
     pub fn from_environment() -> Self {
         Self::open(Store::from_environment())
     }
+    /// The same for a process that only looks, or changes one thing at most: opening it
+    /// neither moves nor removes a file.
+    pub fn glance() -> Self {
+        let store = Store::from_environment();
+        let found = store.as_ref().map(Store::peek);
+        Self::holding(store, found)
+    }
     /// Reads what `store` holds. Without a store, or with one that cannot be used, the
     /// defaults apply and nothing is saved.
     pub fn open(store: Option<Store>) -> Self {
-        let (preferences, storage) = match store.as_ref().map(Store::load) {
+        let found = store.as_ref().map(Store::load);
+        Self::holding(store, found)
+    }
+    fn holding(store: Option<Store>, found: Option<Loaded>) -> Self {
+        let (preferences, storage) = match found {
             Some(Loaded::Stored(preferences)) => (preferences, Storage::Ready),
             Some(Loaded::Absent) => (Preferences::default(), Storage::Ready),
             Some(Loaded::Recovered) => (Preferences::default(), Storage::Recovered),
@@ -147,36 +158,61 @@ impl SettingsService {
         Self::view(&self.lock())
     }
 
-    /// Reads the file again: a linked phone changes it from another process.
+    /// Reads the file again: a linked phone changes it from another process. One that is
+    /// half written or cannot be understood stays there, and what was in force too.
     pub fn reload(&self) -> SettingsView {
         let mut state = self.lock();
-        let now = Self::open(self.store.clone());
-        *state = State { ..*now.lock() };
+        match self.store.as_ref().map(Store::peek) {
+            Some(Loaded::Stored(preferences)) => *state = State { preferences, storage: Storage::Ready },
+            Some(Loaded::Absent) => *state = State { preferences: Preferences::default(), storage: Storage::Ready },
+            Some(Loaded::Newer) => state.storage = Storage::Newer,
+            Some(Loaded::Unavailable) | None => state.storage = Storage::Unavailable,
+            Some(Loaded::Recovered | Loaded::Unsafe) => {}
+        }
         Self::view(&state)
     }
 
-    /// Replaces the preferences with `next`, saved first and in force after.
-    pub fn update(&self, next: Preferences) -> Result<SettingsView, SettingsError> {
-        next.validate()
-            .map_err(|_| SettingsError::new(SettingsFailure::Invalid))?;
+    /// Makes one change over what the file holds now, saved first and in force after. No
+    /// other process writes in between, so what it changed is kept.
+    pub fn change(&self, change: impl FnOnce(&mut Preferences)) -> Result<SettingsView, SettingsError> {
+        let not_saved = |_: StoreError| SettingsError::new(SettingsFailure::NotSaved);
         let mut state = self.lock();
-        if state.storage == Storage::Newer {
-            return Err(SettingsError::new(SettingsFailure::ReadOnly));
-        }
-        // A set already in force and already saved is not written again.
-        if state.storage == Storage::Ready && state.preferences == next {
-            return Ok(Self::view(&state));
-        }
         let store = self
             .store
             .as_ref()
             .ok_or(SettingsError::new(SettingsFailure::NotSaved))?;
-        store
-            .save(&next)
-            .map_err(|_: StoreError| SettingsError::new(SettingsFailure::NotSaved))?;
-        state.preferences = next;
-        state.storage = Storage::Ready;
+        let _alone = store.exclusive().map_err(not_saved)?;
+        let found = store.peek();
+        let mut next = match found {
+            Loaded::Stored(now) => now,
+            Loaded::Absent => Preferences::default(),
+            Loaded::Newer => {
+                state.storage = Storage::Newer;
+                return Err(SettingsError::new(SettingsFailure::ReadOnly));
+            }
+            Loaded::Unavailable => return Err(SettingsError::new(SettingsFailure::NotSaved)),
+            Loaded::Recovered | Loaded::Unsafe => state.preferences,
+        };
+        change(&mut next);
+        next.validate()
+            .map_err(|_| SettingsError::new(SettingsFailure::Invalid))?;
+        // A set already saved is not written again.
+        if found != Loaded::Stored(next) {
+            if found == Loaded::Recovered {
+                store.load(); // so that it can still be looked at
+            }
+            store.save(&next).map_err(not_saved)?;
+        }
+        *state = State { preferences: next, storage: Storage::Ready };
         Ok(Self::view(&state))
+    }
+
+    /// Replaces all the preferences with `next`.
+    #[cfg(test)]
+    pub fn update(&self, next: Preferences) -> Result<SettingsView, SettingsError> {
+        next.validate()
+            .map_err(|_| SettingsError::new(SettingsFailure::Invalid))?;
+        self.change(|now| *now = next)
     }
 
     /// Back to the defaults. Only the preference file (and the one set aside) is removed:

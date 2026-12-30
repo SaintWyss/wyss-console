@@ -152,7 +152,8 @@ test("the search of Arsenal takes every word without accents and puts names firs
   const all = [{ name: "taste", line: "Diseño como impeccable", group: "Frontend" }, { name: "impeccable", line: "Diseño de pantallas", group: "Frontend" }, { name: "pdf", line: null, group: "Documentos", area: "Conocimiento y contenido" }];
   assert.deepEqual(matching(all, "impeccable").map(e => e.name), ["impeccable", "taste"]);
   assert.deepEqual(matching(all, " diseno PANTALLAS").map(e => e.name), ["impeccable"]);
-  assert.deepEqual(matching(all, "nada"), []);
+  assert.deepEqual(matching(all, "conocimiento").map(e => e.name), ["pdf"]);
+  for (const none of ["nada", "undefined", "null"]) assert.deepEqual(matching(all, none), []);
 });
 
 test("a sheet's text comes in pieces and a lone mark stays as it is", () => {

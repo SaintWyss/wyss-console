@@ -593,14 +593,26 @@ pub fn chapters(project: &Project, dir: &Path) -> Vec<Chapter> {
 
 /// For each chapter, the files it quotes that are not as they were when it was written.
 pub fn changed(project: &Project, chapters: &[Chapter]) -> Vec<Vec<String>> {
+    changed_while(project, chapters, || true).unwrap_or_default()
+}
+
+/// The same for who cannot wait: nothing if `go_on` says so before all were read.
+pub fn changed_while(project: &Project, chapters: &[Chapter], go_on: impl Fn() -> bool) -> Option<Vec<Vec<String>>> {
     // A file that several chapters quote is read once.
     let mut now: BTreeMap<&str, Option<String>> = BTreeMap::new();
-    chapters.iter().map(|chapter| {
+    for file in chapters.iter().flat_map(|c| c.files.keys()) {
+        if !now.contains_key(file.as_str()) {
+            if !go_on() {
+                return None;
+            }
+            now.insert(file, Files::new(&project.root).read(Path::new(file)).map(|(data, _)| hash(&data)));
+        }
+    }
+    Some(chapters.iter().map(|chapter| {
         chapter.files.iter().filter(|(file, digest)| {
-            let found = now.entry(file).or_insert_with(|| Files::new(&project.root).read(Path::new(file)).map(|(data, _)| hash(&data)));
-            found.as_ref() != Some(digest)
+            now.get(file.as_str()).and_then(Option::as_ref) != Some(digest)
         }).map(|(file, _)| file.clone()).collect()
-    }).collect()
+    }).collect())
 }
 
 /// Moves when a quoted file may have changed, without reading any.

@@ -47,13 +47,18 @@ fn chapters(project: &Project) -> Vec<kept::Chapter> {
     kept::path(project).map(|dir| kept::chapters(project, &dir)).unwrap_or_default()
 }
 
+/// The phone waits fifteen seconds for the whole list: on a slow disk it goes without what changed.
+const COMPARING: std::time::Duration = std::time::Duration::from_secs(5);
+
 pub fn projects() -> Value {
+    let start = std::time::Instant::now();
     all().iter().map(|(l, p)| {
         let chapters = chapters(p);
         json!({
             "id": l.id, "name": l.name, "root": p.root, "written_at": written(&chapters),
             // How many chapters quote code that is not as it was, and whether there is a drawing of the project.
-            "changed": kept::changed(p, &chapters).iter().filter(|files| !files.is_empty()).count(),
+            "changed": kept::changed_while(p, &chapters, || start.elapsed() < COMPARING)
+                .map(|all| all.iter().filter(|files| !files.is_empty()).count()),
             "map": chapters.iter().any(|c| c.name == MAP && c.blocks.iter().any(|b| matches!(b, Block::Graph(_)))),
         })
     }).collect()
@@ -91,7 +96,7 @@ fn place(cite: Option<&Cite>) -> Option<String> {
 pub fn chapter(id: &str, name: &str) -> Result<Value, Value> {
     let (_, project) = find(id)?;
     let chapter = chapters(&project).into_iter().find(|c| c.name == name).ok_or_else(unknown)?;
-    Ok(json!({"name": report::chapter_name(name), "blocks": chapter.blocks.iter().map(|b| block(b, name == "states")).collect::<Vec<_>>()}))
+    Ok(json!({"name": report::chapter_name(name), "root": project.root, "blocks": chapter.blocks.iter().map(|b| block(b, name == "states")).collect::<Vec<_>>()}))
 }
 
 fn block(block: &Block, states: bool) -> Value {

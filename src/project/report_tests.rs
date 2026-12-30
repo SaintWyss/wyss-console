@@ -278,6 +278,8 @@ fn report_says_which_chapters_quote_files_that_changed() {
     let before = marks(&case.project, &kept);
     assert_eq!(stale(), [Vec::<String>::new(), vec![]]);
 
+    assert!(changed_while(&case.project, &kept, || false).is_none(), "not said to be up to date");
+
     // Another line of the file is enough; the other chapter stays up to date.
     fs::write(case.project.root.join("src/main.rs"), "fn main() {\n    serve(8080);\n    stop();\n}\n").unwrap();
     assert_eq!(stale(), [vec!["src/main.rs".to_string()], vec![]]);

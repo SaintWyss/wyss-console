@@ -64,6 +64,7 @@ impl Account {
                 entries
                     .flatten()
                     .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .filter(|name| name != ".preferences.lock") // empty, and it stays
                     .collect()
             })
             .unwrap_or_default();
@@ -515,6 +516,14 @@ fn a_much_newer_schema_number_is_still_just_newer() {
     let account = Account::new();
     account.plant(br#"{"schema_version":18446744073709551615}"#);
     assert_eq!(account.service().read().storage, Storage::Newer);
+    // Also one longer than ours can be, and one that came while this was open.
+    let service = Account::new();
+    let open = service.service();
+    let long = format!(r#"{{"schema_version":9,"more":"{}"}}"#, "x".repeat(MAX_FILE as usize));
+    service.plant(long.as_bytes());
+    assert_eq!(open.update(changed()).unwrap_err().code(), SettingsFailure::ReadOnly);
+    assert_eq!(service.service().read().storage, Storage::Newer);
+    assert_eq!(fs::read(service.file()).unwrap(), long.as_bytes());
 }
 
 // ---------------------------------------------------------------- unsafe storage

@@ -191,7 +191,7 @@ fn persist(
             if view.storage == Storage::Ready {
                 return Ok(view);
             }
-            service.update(current.shared).map_err(|error| {
+            service.change(|_| ()).map_err(|error| {
                 let _ = save_landing(current.landing);
                 error.code()
             })
@@ -204,7 +204,10 @@ fn persist(
                 error.code()
             })
         }
-        _ => service.update(next.shared).map_err(|error| error.code()),
+        // Over what is saved now: a phone may have changed another one meanwhile.
+        _ => service
+            .change(|now| *now = Values { shared: *now, landing: next.landing }.change(change).shared)
+            .map_err(|error| error.code()),
     }
 }
 
@@ -1313,7 +1316,19 @@ mod tests {
         assert_eq!((answer[1]["value"].as_str(), answer[2]["value"].as_str(), answer[3]["value"].as_str()), (Some("22"), Some("bar"), Some("es")));
         assert_eq!(service.read().preferences.interface.theme, AppearanceTheme::Light);
         current = current.change(Change::Theme(AppearanceTheme::Nord));
+        // Before it finds out, it changes another one: both stay.
+        change_from_phone(&other, "theme", "dracula").unwrap().unwrap();
+        let both = persist(&service, current, Change::Font(18)).unwrap().preferences;
+        assert_eq!((both.interface.theme, both.terminal.font_size), (AppearanceTheme::Dracula, 18));
+        current = Values { shared: both, ..current };
         assert_eq!(service.reload().preferences, current.shared);
+        // Half written, it is neither moved nor taken, and what is not a change touches nothing.
+        let whole = std::fs::read(&file).unwrap();
+        std::fs::write(&file, &whole[..20]).unwrap();
+        assert_eq!(service.reload().preferences, current.shared);
+        assert!(change_from_phone(&SettingsService::glance(), "font", "99").is_none());
+        assert_eq!(std::fs::read(&file).unwrap(), &whole[..20]);
+        std::fs::write(&file, &whole).unwrap();
         for (name, value) in [("theme", "nope"), ("font", "99"), ("font", "-1"), ("scrollback", "1"), ("reset", "")] {
             assert!(change_from_phone(&other, name, value).is_none(), "{name} {value}");
         }

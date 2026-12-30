@@ -315,7 +315,15 @@ impl Daemon {
             },
             "projects" | "arsenal" | "presets" | "settings" => self.launches(&[op]).await,
             "setting" => match (params["name"].as_str(), params["value"].as_str()) {
-                (Some(name), Some(value)) => self.launches(&[op, name, value]).await,
+                // Without access it is stopped, as a launch is.
+                (Some(name), Some(value)) => {
+                    let args = [op, name, value];
+                    tokio::select! {
+                        biased;
+                        () = self.unwelcome(c) => error("not_linked"),
+                        answer = self.launches(&args) => answer,
+                    }
+                }
                 _ => error("bad_request"),
             },
             "project" | "sheet" | "chapter" => match (params["id"].as_str(), params["name"].as_str()) {

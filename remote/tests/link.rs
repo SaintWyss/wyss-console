@@ -358,21 +358,23 @@ async fn a_second_key_cannot_be_linked_as_a_phone() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_launch_under_way_stops_when_its_phone_is_removed() {
+async fn a_launch_or_a_setting_under_way_stops_when_its_phone_is_removed() {
     use std::os::unix::fs::PermissionsExt;
-    let rig = rig().await;
-    let phone = rig.linked().await;
-    let console = rig.dir.join("bin/console");
-    std::fs::write(&console, "#!/bin/sh\ntouch \"${0%/*}/../began\"\nsleep 1\ntouch \"${0%/*}/../opened\"\n").unwrap();
-    std::fs::set_permissions(&console, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let id = rig.status().await["phones"][0]["id"].as_str().unwrap().to_owned();
-    let remove = async {
-        while !rig.dir.join("began").exists() { tokio::time::sleep(Duration::from_millis(10)).await; }
-        rig.daemon.command("remove", &id).await.unwrap();
-    };
-    tokio::join!(phone.call(rig.addr.clone(), "launch", json!({"id": "one"})), remove);
-    tokio::time::sleep(Duration::from_millis(1500)).await;
-    assert!(!rig.dir.join("opened").exists());
+    for (op, params) in [("launch", json!({"id": "one"})), ("setting", json!({"name": "theme", "value": "nord"}))] {
+        let rig = rig().await;
+        let phone = rig.linked().await;
+        let console = rig.dir.join("bin/console");
+        std::fs::write(&console, "#!/bin/sh\ntouch \"${0%/*}/../began\"\nsleep 1\ntouch \"${0%/*}/../opened\"\n").unwrap();
+        std::fs::set_permissions(&console, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let id = rig.status().await["phones"][0]["id"].as_str().unwrap().to_owned();
+        let remove = async {
+            while !rig.dir.join("began").exists() { tokio::time::sleep(Duration::from_millis(10)).await; }
+            rig.daemon.command("remove", &id).await.unwrap();
+        };
+        tokio::join!(phone.call(rig.addr.clone(), op, params), remove);
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert!(!rig.dir.join("opened").exists(), "{op}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

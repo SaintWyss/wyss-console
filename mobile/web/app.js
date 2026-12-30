@@ -261,7 +261,7 @@ function learn(c, op, params = {}) {
   const key = factKey(c, op, params);
   const mine = Symbol(), last = () => asking.get(key) === mine;
   asking.set(key, mine);
-  call(c.id, op, params).then(ok => { if (last()) facts.set(key, { ok }); }, e => {
+  return call(c.id, op, params).then(ok => { if (last()) facts.set(key, { ok }); }, e => {
     // Without a link what was read stays; what the computer no longer has does not.
     if (last() && e.code !== "locked" && !(facts.get(key)?.ok && PASSING.includes(e.code))) facts.set(key, { error: e.code === "bad_request" ? "Ya no está en la PC." : e.text || failure(e.code) });
   }).then(draw);
@@ -288,6 +288,8 @@ function visit(...page) {
   draw();
   $("where").focus({ preventScroll: true });
 }
+/** Another page in the place of this one: the way back is the same. */
+function swap(...page) { trail.pop(); trail.push({ page, at: 0 }); moves++; arrive(); draw(); $("where").focus({ preventScroll: true }); }
 function leave() { moves++; trail.pop(); arrive(); draw(); }
 function travel(page) { moves++; trail = [{ page, at: 0 }]; arrive(); }
 
@@ -305,6 +307,13 @@ function session(c, r, where = "") {
   const b = line(r.kind || "prompt", r.name, r.kind === "waiting" ? el("span", "", [r.text, where].filter(Boolean).join(" en ")) : where, r.kind === "waiting" ? "" : r.text, () => go(c, r), r.kind);
   b.oncontextmenu = event => { event.preventDefault(); close(c, r); };
   return same(trouble, c, r.id) ? [b, remark(trouble.text, true)] : [b];
+}
+/** Rows in one frame, under its name. */
+function frame(title, rows) {
+  const e = el("div", "frame");
+  if (title) e.append(el("h3", "", title));
+  e.append(...rows);
+  return rows.length ? e : "";
 }
 const part = text => el("h3", "part", text);
 const remark = (text, wrong) => el("p", wrong ? "note error" : "note", text);
@@ -338,21 +347,25 @@ function askReport(c, p) {
 }
 const TOPICS = { overview: "book", architecture: "agents", decisions: "fork", classes: "class", sequences: "sequence", states: "states", api: "code", data: "data", design: "palette", security: "shield", risks: "alert" };
 const MAP = "architecture";
-/** The project that goes first, with its drawing: the one with most going on. It stays while the page is open. */
-function lead(c, all) {
+/** The projects, first those with most going on: the order stays while the page is open, and their drawings are asked for once. */
+function ordered(c, all) {
   const step = place(), rank = p => { const open = ofProject(alive(c), p.root); return open.some(r => r.kind === "waiting") ? 2 : open.length ? 1 : 0; };
-  if (step.lead == null) {
-    step.lead = all.filter(p => p.map).toSorted((a, b) => rank(b) - rank(a))[0]?.id ?? "";
-    if (step.lead && !fact(c, "chapter", { id: step.lead, name: MAP })) learn(c, "chapter", { id: step.lead, name: MAP });
+  if (!step.order) {
+    const sorted = all.toSorted((a, b) => rank(b) - rank(a));
+    step.order = sorted.map(p => p.id);
+    // One at a time: each one is a process in the computer.
+    (async () => { for (const p of sorted) if (p.map && place() === step) await learn(c, "chapter", { id: p.id, name: MAP }); })();
   }
-  return step.lead;
+  const at = p => (step.order.indexOf(p.id) + 1) || Infinity;
+  return all.toSorted((a, b) => at(a) === at(b) ? 0 : at(a) - at(b));
 }
 /** The architecture of a project without its words, as it is too small to read them. */
-function map(c, id) {
-  const drawn = fact(c, "chapter", { id, name: MAP })?.ok?.blocks.find(b => b.type === "drawing");
+function map(c, id, root, small) {
+  // The launch may open another project since it was drawn; an earlier version does not say which one it is.
+  const kept = fact(c, "chapter", { id, name: MAP })?.ok, drawn = (kept?.root ?? root) === root && kept?.blocks.find(b => b.type === "drawing");
   if (!drawn) return null;
-  const { accent, "accent-soft": soft } = theme().page, image = el("img", "map");
-  image.src = picture(drawn.svg.replace(/<text[^]*?<\/text>/g, ""), `svg{color:${accent}!important}.b{fill:${soft};fill-opacity:1;stroke-opacity:1}`);
+  const { accent, strong } = theme().page, image = el("img", "map");
+  image.src = picture(drawn.svg.replace(/<text[^]*?<\/text>/g, ""), `svg{color:${accent}!important}.b{fill:${small ? accent : strong};fill-opacity:${small ? 0.6 : 1};stroke:${accent};stroke-opacity:1}path,rect,line,polyline{stroke-width:2.5px!important}`);
   image.alt = "";
   return image;
 }
@@ -371,18 +384,19 @@ const PAGES = {
     return line("computer", o.name, "", !other ? "En uso" : some ? count(some, "te espera", "te esperan") : seen.get(o.id)?.error ? "Sin conexión" : "", () => { turn(o); travel(["home"]); draw(); }, some && other ? "waiting" : "");
   })],
   settings: c => ["Ajustes", [
-    part("Este celular"),
-    line("palette", "Tema", "", localStorage.theme ? theme().name : "Como el sistema", () => visit("theme")),
-    letters(),
-    toggle("bell", "Avisos", "Cuando un agente termina o te espera", !!watcher, switchNotices),
-    part(c.name),
-    ...from(fact(c, "settings"), all => all.flatMap(s => {
+    frame("Este celular", [
+      line("palette", "Tema", "", localStorage.theme ? theme().name : "Como el sistema", () => visit("theme")),
+      letters(),
+      toggle("bell", "Avisos", "Cuando un agente termina o te espera", !!watcher, switchNotices),
+    ]),
+    frame(c.name, from(fact(c, "settings"), all => all.flatMap(s => {
       const [name, drawing] = PREFERENCES[s.name] ?? [], busy = same(changing, c, s.name);
       return name ? [line(drawing, name, "", busy ? "Guardando…" : s.options.find(o => o.value === s.value)?.label, () => choose(c, s, name)), ...same(trouble, c, `setting ${s.name}`) ? [remark(trouble.text, true)] : []] : [];
-    })),
-    part("Conexión"),
-    line("scanner", "Vincular otra PC", "", "", () => { say(""); show("link"); }),
-    line("trash", `Quitar ${c.name}`, "", "", () => forget(c)),
+    }))),
+    frame("Conexión", [
+      line("scanner", "Vincular otra PC", "", "", () => { say(""); show("link"); }),
+      line("trash", `Quitar ${c.name}`, "", "", () => forget(c)),
+    ]),
     remark(`Versión ${Phone.version()}${update ? ", hay una nueva" : ""}`),
   ]],
   theme: () => ["Tema", [box("themes", [null, ...THEMES].map(t => {
@@ -396,19 +410,18 @@ const PAGES = {
   }))]],
   projects: c => ["Proyectos", from(fact(c, "projects"), all => {
     if (!all.length) return [remark("No hay proyectos guardados. Se agregan en la PC, en Workspace.")];
-    const first = all.find(p => p.id === lead(c, all));
-    return [...first ? [first] : [], ...all.filter(p => p !== first)].map(p => {
+    return ordered(c, all).map(p => {
       const open = ofProject(alive(c), p.root), news = open.find(r => r.kind === "waiting") ?? open.find(r => r.kind === "done") ?? open.find(r => r.kind === "working");
       const about = p.changed ? el("span", "gone", count(p.changed, "tema cambió", "temas cambiaron")) : el("span", "", !p.written_at ? "Sin informe" : p.changed === 0 ? "Informe al día" : `Informe del ${day(p.written_at)}`);
-      const row = line("", p.name, about, news ? news.text : open.length ? count(open.length, "abierta", "abiertas") : "", () => visit("project", p.id, p.name), `big ${news?.kind === "waiting" ? "calling" : news?.kind ?? ""} ${p === first ? "lead" : ""}`);
-      if (p === first) row.prepend(map(c, p.id) ?? "");
+      const row = line("", p.name, about, news ? news.text : open.length ? count(open.length, "abierta", "abiertas") : "", () => visit("project", p.id, p.name), `big ${news?.kind === "waiting" ? "calling" : news?.kind ?? ""}`);
+      row.prepend(box("cover", [p.map && map(c, p.id, p.root, true) || (p.map ? "" : icon("folder"))]));
       return row;
     });
   })],
   project: (c, id, name) => {
     const p = fact(c, "project", { id })?.ok;
     if (!p) return [name, from(fact(c, "project", { id }))];
-    const open = ofProject(alive(c), p.root), now = same(opening, c, p.id), asking = same(opening, c, `report ${p.id}`), drawing = p.chapters.some(t => t.id === MAP) && map(c, p.id);
+    const open = ofProject(alive(c), p.root), now = same(opening, c, p.id), asking = same(opening, c, `report ${p.id}`), drawing = p.chapters.some(t => t.id === MAP) && map(c, p.id, p.root);
     const buttons = [action(now ? "Abriendo…" : `Abrir ${p.agent ?? "terminal"}`, () => launch(c, p.id, start(c, p)), "primary", !!opening)];
     if (p.request) {
       const b = action(asking ? "Abriendo…" : p.chapters.length ? "Actualizar" : "Generar informe", askReport(c, p), "", !!opening);
@@ -416,26 +429,26 @@ const PAGES = {
       if (p.chapters.length) b.setAttribute("aria-label", "Actualizar informe");
       buttons.push(b);
     }
+    const tools = p.items?.length ? [line("tools", "Herramientas", "", String(p.items.length), () => visit("items", p.id, "Herramientas"))] : [];
     const stage = el("button", "stage");
     if (drawing) {
       const { id: t, name: title } = p.chapters.find(t => t.id === MAP);
-      stage.append(drawing, el("b", "", p.name));
+      stage.append(drawing);
       stage.setAttribute("aria-label", `Ver ${title}`);
       stage.onclick = () => visit("chapter", p.id, t, title);
     }
     return [name, [
       ...drawing ? [stage] : [],
       ...p.chapters.length ? [el("p", "note", `Informe del ${day(p.written_at)}${p.chapters.some(t => t.review) ? "" : ", al día"}`),
-        box("two", p.chapters.map(t => line(TOPICS[t.id] ?? "book", t.name, t.review && el("span", "gone", "Cambió"), "", () => visit("chapter", p.id, t.id, t.name), t.review ? "changed" : "")))] : [remark("Sin informe")],
+        box("two", [...p.chapters.map(t => line(TOPICS[t.id] ?? "book", t.name, t.review && el("span", "gone", "Cambió"), "", () => visit("chapter", p.id, t.id, t.name), t.review ? "changed" : "")), ...tools])] : [remark("Sin informe"), ...tools],
       ...open.flatMap(r => session(c, r)),
-      ...p.items?.length ? [line("tools", "Herramientas", "", String(p.items.length), () => visit("items", p.id, "Herramientas"))] : [],
     ], [
       ...trouble?.pc === c.id && [p.id, `report ${p.id}`].includes(trouble.id) ? [remark(trouble.text, true)] : [],
       ...p.full_access ? [el("p", "note full", "Se abre con acceso total")] : [],
       box("actions", buttons),
     ]];
   },
-  items: (c, id, title) => [title, from(fact(c, "project", { id }), p => skills(c, p.items ?? []))],
+  items: (c, id, title) => [title, from(fact(c, "project", { id }), p => [frame("", skills(c, p.items ?? []))])],
   chapter: (c, id, name, title) => {
     const p = fact(c, "project", { id })?.ok, all = p?.chapters ?? [], at = all.findIndex(t => t.id === name);
     // To the one beside it without going back: the way back is still the project.
@@ -444,7 +457,7 @@ const PAGES = {
       if (!t) return el("span");
       b.append(icon("back"), el("span", "", t.name));
       b.setAttribute("aria-label", `${by < 0 ? "Anterior" : "Siguiente"}: ${t.name}`);
-      b.onclick = () => { trail.pop(); visit("chapter", id, t.id, t.name); };
+      b.onclick = () => swap("chapter", id, t.id, t.name);
       return b;
     };
     return [title, [...all[at]?.review ? [el("p", "note full", `Cambió el código desde el ${day(p.written_at)}`)] : [], ...from(fact(c, "chapter", { id, name }), t => t.blocks.flatMap(block))],
@@ -465,7 +478,7 @@ const PAGES = {
     return [box("search", [field]), list];
   })],
   area: (c, name) => [name, from(fact(c, "arsenal"), all => [...Map.groupBy(all.filter(e => area(e) === name), e => e.group)]
-    .flatMap(([group, l]) => [...group === name ? [] : [el("h3", "", group)], ...l.map(tool)]))],
+    .map(([group, l]) => frame(group === name ? "" : group, l.map(tool))))],
   sheet: (c, key, name) => [name, from(fact(c, "sheet", { id: key }), s => [
     el("p", "note strong", s.line), ...s.used ? [remark(s.used)] : [], ...s.description ? [remark(s.description)] : [], ...s.sections.flatMap(section)])],
   presets: c => ["Presets", from(fact(c, "presets"), all => [
@@ -475,7 +488,7 @@ const PAGES = {
   ])],
   preset: (c, id, name) => [name, from(fact(c, "presets"), all => {
     const p = all.presets.find(p => p.id === id);
-    return p ? [...p.description ? [remark(p.description)] : [], el("h3", "", "Herramientas"), ...skills(c, p.items)] : [remark("Ese preset ya no está.")];
+    return p ? [...p.description ? [remark(p.description)] : [], frame("Herramientas", skills(c, p.items))] : [remark("Ese preset ya no está.")];
   })],
 };
 const TABS = [["home", "home", "Inicio"], ["projects", "folder", "Proyectos"], ["arsenal", "tools", "Arsenal"], ["presets", "sliders", "Presets"], ["settings", "gear", "Ajustes"]];
@@ -540,9 +553,11 @@ function action(text, act, className, off = false) { const b = el("button", clas
 // The areas of Arsenal in the computer; one from before them only has groups.
 const area = e => e.area ?? e.group;
 const tool = e => line("", e.name, e.line, "", () => visit("sheet", e.key, e.name), "plain");
+/** Where it was read: the file and its line, as in the computer. */
+const cited = cite => el("code", "cite", (cite ?? "").split("/").at(-1));
 function note(text, more = [], cite) {
   const e = box("entry", [text, ...more]);
-  if (cite) e.append(el("code", "cite", cite));
+  if (cite) e.append(cited(cite));
   return e;
 }
 /** A part of a skill's sheet. */
@@ -551,13 +566,12 @@ function section(s) {
     if (row.length > 1 && row.slice(1).every(cell => !cell)) return el("h3", "", row[0]);
     return wide ? note(fancy("b", "", row[0]), row.slice(1).filter(Boolean).map(cell => fancy("p", "", cell))) : box("pair", row.map(cell => fancy("span", "", cell)));
   });
-  return [el("h3", "", s.heading), ...s.text ? [fancy("p", "note", s.text)] : [], ...s.items.map(i => note(fancy("span", "", i))), ...s.steps.map((i, n) => note(fancy("span", "", `${n + 1}. ${i}`))), ...rows];
+  return [frame(s.heading, [...s.text ? [note(fancy("span", "", s.text))] : [], ...s.items.map(i => note(fancy("span", "", i))), ...s.steps.map((i, n) => note(fancy("span", "", `${n + 1}. ${i}`))), ...rows])];
 }
 /** A part of a report. */
 function block(b) {
-  const head = el("h3", "", b.title);
-  if (b.type === "text") return [head, ...b.paragraph ? [el("p", "note strong", b.paragraph)] : [], ...b.points.map(p => note(el("span", "", p.text), [], p.cite))];
-  if (b.type === "table") return [head, ...b.rows.map(r => note(el("b", "", r.cells[0]), r.cells.slice(1).map((cell, i) => cell && el("p", "", `${b.columns[i + 1]}: ${cell}`)).filter(Boolean), r.cite))];
+  if (b.type === "text") return [frame(b.title, [...b.paragraph ? [note(el("span", "", b.paragraph))] : [], ...b.points.map(p => note(el("span", "", p.text), [], p.cite))])];
+  if (b.type === "table") return [frame(b.title, b.rows.map(r => note(el("b", "", r.cells[0]), r.cells.slice(1).flatMap((cell, i) => cell ? [el("small", "", b.columns[i + 1]), el("p", "", cell)] : []), r.cite)))];
   if (b.type === "drawing") {
     const open = el("button", "drawing"), image = el("img");
     image.src = picture(b.svg, `svg{color:${theme().page.text}!important}`);
@@ -565,14 +579,14 @@ function block(b) {
     open.setAttribute("aria-label", `Ampliar ${b.title}`);
     open.append(image);
     open.onclick = () => enlarge(image);
-    return [head, open];
+    return [frame(b.title, [open])];
   }
-  if (b.type === "api") return [head, ...b.protocol.map(f => box("pair", [el("span", "", f.name), el("span", "", f.value)])), ...[...Map.groupBy(b.operations, o => o.group)].flatMap(([group, all]) => [el("h3", "", group), ...all.map(o => {
+  if (b.type === "api") return [frame(b.title, b.protocol.map(f => box("pair", [el("span", "", f.name), el("span", "", f.value)]))), ...[...Map.groupBy(b.operations, o => o.group)].map(([group, all]) => frame(group, all.map(o => {
     const fold = el("details", "entry");
-    fold.append(el("summary", "", o.name), el("p", "", o.summary), ...[["Parámetros", o.parameters], ["Respuesta", o.response], ["Errores", o.errors]].filter(([, l]) => l.length).flatMap(([n, l]) => [el("b", "", n), ...l.map(x => el("code", "", x))]), el("code", "cite", o.cite));
+    fold.append(el("summary", "", o.name), el("p", "", o.summary), ...[["Parámetros", o.parameters], ["Respuesta", o.response], ["Errores", o.errors]].filter(([, l]) => l.length).flatMap(([n, l]) => [el("b", "", n), ...l.map(x => el("code", "", x))]), cited(o.cite));
     return fold;
-  })])];
-  if (b.type === "colors") return [head, ...b.colors.map(c => { const s = el("i", "swatch"); s.style.backgroundColor = c.value; return box("pair color", [s, el("span", "", c.name), el("code", "", c.value)]); })];
+  })))];
+  if (b.type === "colors") return [frame(b.title, b.colors.map(c => { const s = el("i", "swatch"); s.style.backgroundColor = c.value; return box("pair color", [s, el("span", "", c.name), el("code", "", c.value)]); }))];
   return [];
 }
 function drawPage() {
@@ -581,7 +595,7 @@ function drawPage() {
   const [name, ...rest] = place().page;
   const now = JSON.stringify([place().page, trail.length, c.id, c.name, computers.length, NEEDS[name](...rest).map(([op, params]) => fact(c, op, params)),
     ["home", "open", "pc", "projects", "project"].includes(name) && [[...seen].map(([id, s]) => [id, s.rows, s.error]), saved.get(c.id), opening], trouble,
-    name === "projects" && place().lead && fact(c, "chapter", { id: place().lead, name: MAP }), name === "chapter" && fact(c, "project", { id: rest[0] }), localStorage.theme, night.matches, name === "settings" && [watcher, changing, localStorage.fontSize, !!update]]);
+    name === "projects" && place().order?.map(id => !!fact(c, "chapter", { id, name: MAP })?.ok), name === "chapter" && fact(c, "project", { id: rest[0] }), localStorage.theme, night.matches, name === "settings" && [watcher, changing, localStorage.fontSize, !!update]]);
   const step = place(), news = computers.filter(o => o.id !== c.id).reduce((sum, o) => sum + waiting(o), 0);
   $("update").hidden = !update || name !== "home";
   $("open-new").hidden = name !== "home" || !seen.get(c.id)?.rows;
@@ -611,13 +625,13 @@ function drawPage() {
   $("page").replaceChildren(...body);
   $("dock").replaceChildren(...dock);
   $("dock").hidden = !dock.length;
-  $("list").classList.toggle("staged", !!$("page").querySelector(".stage"));
   $("page").scrollTop = at;
   focus?.();
 }
 /** What takes the focus back to the same control after a redraw: they are told apart by their name. */
 function focused() {
-  const was = document.activeElement, all = () => [...$("list").querySelectorAll("#page :is(button, input, summary), #dock button")], label = e => (e.querySelector("b, span") ?? e).textContent;
+  const was = document.activeElement, place = was.closest("#dock") ? "#dock button" : "#page :is(button, input, summary)";
+  const all = () => [...$("list").querySelectorAll(place)], label = e => (e.querySelector("b, span") ?? e).textContent;
   if (!$("list").contains(was)) return null;
   const twin = all().filter(e => label(e) === label(was)).indexOf(was), name = label(was), at = was.selectionStart;
   return () => {
@@ -626,8 +640,6 @@ function focused() {
     if (at != null) now?.setSelectionRange(at, at);
   };
 }
-// Over its drawing a project already has its name: the one above shows when that one is gone.
-$("page").onscroll = () => $("list").classList.toggle("past", $("page").scrollTop > 200);
 $("device").onclick = () => visit("pc");
 $("open-new").onclick = () => visit("open");
 
@@ -1158,6 +1170,8 @@ async function follows() {
   // Another notification touched meanwhile is the one that counts.
   if (!open || screen === "locked" || mine !== touched || !row) return;
   closeMenu();
+  // What was open is of the page left behind, maybe of another computer.
+  for (const d of document.querySelectorAll("dialog[open]:not(#menu)")) d.close();
   go(c, row);
 }
 const home = () => computers.length ? "list" : "link";
