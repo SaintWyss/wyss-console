@@ -257,6 +257,7 @@ const facts = new Map(); // what was asked to a computer → { ok } or { error }
 const asking = new Map(), PASSING = ["unreachable", "outcome_unknown", "internal", "busy"]; // the last question of each one
 const pc = () => computers.find(c => c.id === shown) ?? computers[0];
 const factKey = (c, op, params) => JSON.stringify([c.id, op, params]);
+/** Gives the code of what failed, if anything. */
 function learn(c, op, params = {}) {
   const key = factKey(c, op, params);
   const mine = Symbol(), last = () => asking.get(key) === mine;
@@ -264,7 +265,8 @@ function learn(c, op, params = {}) {
   return call(c.id, op, params).then(ok => { if (last()) facts.set(key, { ok }); }, e => {
     // Without a link what was read stays; what the computer no longer has does not.
     if (last() && e.code !== "locked" && !(facts.get(key)?.ok && PASSING.includes(e.code))) facts.set(key, { error: e.code === "bad_request" ? "Ya no está en la PC." : e.text || failure(e.code) });
-  }).then(draw);
+    return e.code;
+  }).then(failed => { draw(); return failed; });
 }
 const fact = (c, op, params = {}) => facts.get(factKey(c, op, params));
 /** What each page asks for when it is opened. */
@@ -305,6 +307,7 @@ function line(drawing, name, about, end, act, className = "") {
 /** A terminal in a page: held, it is closed. */
 function session(c, r, where = "") {
   const b = line(r.kind || "prompt", r.name, r.kind === "waiting" ? el("span", "", [r.text, where].filter(Boolean).join(" en ")) : where, r.kind === "waiting" ? "" : r.text, () => go(c, r), r.kind);
+  b.dataset.key = r.id;
   b.oncontextmenu = event => { event.preventDefault(); close(c, r); };
   return same(trouble, c, r.id) ? [b, remark(trouble.text, true)] : [b];
 }
@@ -347,22 +350,33 @@ function askReport(c, p) {
 }
 const TOPICS = { overview: "book", architecture: "agents", decisions: "fork", classes: "class", sequences: "sequence", states: "states", api: "code", data: "data", design: "palette", security: "shield", risks: "alert" };
 const MAP = "architecture";
-/** The projects, first those with most going on: the order stays while the page is open, and their drawings are asked for once. */
+/** The projects, first those with most going on: the order stays while the page is open. */
 function ordered(c, all) {
   const step = place(), rank = p => { const open = ofProject(alive(c), p.root); return open.some(r => r.kind === "waiting") ? 2 : open.length ? 1 : 0; };
-  if (!step.order) {
-    const sorted = all.toSorted((a, b) => rank(b) - rank(a));
-    step.order = sorted.map(p => p.id);
-    // One at a time: each one is a process in the computer.
-    (async () => { for (const p of sorted) if (p.map && place() === step) await learn(c, "chapter", { id: p.id, name: MAP }); })();
-  }
+  step.order ??= all.toSorted((a, b) => rank(b) - rank(a)).map(p => p.id);
   const at = p => (step.order.indexOf(p.id) + 1) || Infinity;
   return all.toSorted((a, b) => at(a) === at(b) ? 0 : at(a) - at(b));
 }
+/** Asks for the drawings that are missing or of an earlier report, one at a time: each one is a process in the
+ *  computer. One that did not arrive is asked for again a while later, as the link may be back. */
+async function sketch(c) {
+  const step = place(), asked = step.asked ??= new Map();
+  if (step.sketching) return;
+  step.sketching = true;
+  const key = p => JSON.stringify([p.id, p.root, p.written_at]);
+  while (open && screen === "list" && place() === step && pc() === c) {
+    const p = fact(c, "projects")?.ok?.find(p => p.map && !(asked.get(key(p)) > Date.now()));
+    if (!p) break;
+    const failed = await learn(c, "chapter", { id: p.id, name: MAP });
+    asked.set(key(p), failed === "locked" || PASSING.includes(failed) ? Date.now() + 10000 : Infinity);
+    if (!failed) { step.sketched = (step.sketched ?? 0) + 1; draw(); }
+  }
+  step.sketching = false;
+}
 /** The architecture of a project without its words, as it is too small to read them. */
 function map(c, id, root, small) {
-  // The launch may open another project since it was drawn; an earlier version does not say which one it is.
-  const kept = fact(c, "chapter", { id, name: MAP })?.ok, drawn = (kept?.root ?? root) === root && kept?.blocks.find(b => b.type === "drawing");
+  // The launch may open another project since it was drawn; an earlier version does not say which one it is, and goes without.
+  const kept = fact(c, "chapter", { id, name: MAP })?.ok, drawn = kept?.root === root && kept.blocks.find(b => b.type === "drawing");
   if (!drawn) return null;
   const { accent, strong } = theme().page, image = el("img", "map");
   image.src = picture(drawn.svg.replace(/<text[^]*?<\/text>/g, ""), `svg{color:${accent}!important}.b{fill:${small ? accent : strong};fill-opacity:${small ? 0.6 : 1};stroke:${accent};stroke-opacity:1}path,rect,line,polyline{stroke-width:2.5px!important}`);
@@ -414,7 +428,8 @@ const PAGES = {
       const open = ofProject(alive(c), p.root), news = open.find(r => r.kind === "waiting") ?? open.find(r => r.kind === "done") ?? open.find(r => r.kind === "working");
       const about = p.changed ? el("span", "gone", count(p.changed, "tema cambió", "temas cambiaron")) : el("span", "", !p.written_at ? "Sin informe" : p.changed === 0 ? "Informe al día" : `Informe del ${day(p.written_at)}`);
       const row = line("", p.name, about, news ? news.text : open.length ? count(open.length, "abierta", "abiertas") : "", () => visit("project", p.id, p.name), `big ${news?.kind === "waiting" ? "calling" : news?.kind ?? ""}`);
-      row.prepend(box("cover", [p.map && map(c, p.id, p.root, true) || (p.map ? "" : icon("folder"))]));
+      row.dataset.key = p.id;
+      row.prepend(box("cover", [p.map && map(c, p.id, p.root, true) || (p.map && !fact(c, "chapter", { id: p.id, name: MAP }) ? "" : icon("folder"))]));
       return row;
     });
   })],
@@ -595,7 +610,7 @@ function drawPage() {
   const [name, ...rest] = place().page;
   const now = JSON.stringify([place().page, trail.length, c.id, c.name, computers.length, NEEDS[name](...rest).map(([op, params]) => fact(c, op, params)),
     ["home", "open", "pc", "projects", "project"].includes(name) && [[...seen].map(([id, s]) => [id, s.rows, s.error]), saved.get(c.id), opening], trouble,
-    name === "projects" && place().order?.map(id => !!fact(c, "chapter", { id, name: MAP })?.ok), name === "chapter" && fact(c, "project", { id: rest[0] }), localStorage.theme, night.matches, name === "settings" && [watcher, changing, localStorage.fontSize, !!update]]);
+    name === "projects" && place().sketched, name === "chapter" && fact(c, "project", { id: rest[0] }), localStorage.theme, night.matches, name === "settings" && [watcher, changing, localStorage.fontSize, !!update]]);
   const step = place(), news = computers.filter(o => o.id !== c.id).reduce((sum, o) => sum + waiting(o), 0);
   $("update").hidden = !update || name !== "home";
   $("open-new").hidden = name !== "home" || !seen.get(c.id)?.rows;
@@ -614,6 +629,7 @@ function drawPage() {
     b.querySelector("em").textContent = badge || "";
     b.setAttribute("aria-label", b.querySelector("span").textContent + (badge ? `, ${count(here, "te espera", "te esperan")}` : ""));
   }
+  if (name === "projects") sketch(c);
   if (now === painted) return;
   // A redraw of the same page keeps where it was; going to another one takes it to where it was left.
   const at = drawPage.step === step ? $("page").scrollTop : step.at, focus = drawPage.step === step ? focused() : null;
@@ -628,16 +644,16 @@ function drawPage() {
   $("page").scrollTop = at;
   focus?.();
 }
-/** What takes the focus back to the same control after a redraw: they are told apart by their name. */
+/** What takes the focus back to the same control after a redraw: they are told apart by what they open, or by their name. */
 function focused() {
   const was = document.activeElement, place = was.closest("#dock") ? "#dock button" : "#page :is(button, input, summary)";
-  const all = () => [...$("list").querySelectorAll(place)], label = e => (e.querySelector("b, span") ?? e).textContent;
+  const all = () => [...$("list").querySelectorAll(place)], label = e => e.dataset.key ?? (e.querySelector("b, span") ?? e).textContent;
   if (!$("list").contains(was)) return null;
-  const twin = all().filter(e => label(e) === label(was)).indexOf(was), name = label(was), at = was.selectionStart;
+  const twin = all().filter(e => label(e) === label(was)).indexOf(was), name = label(was), marked = [was.selectionStart, was.selectionEnd, was.selectionDirection];
   return () => {
     const now = all().filter(e => label(e) === name)[twin];
     now?.focus({ preventScroll: true });
-    if (at != null) now?.setSelectionRange(at, at);
+    if (marked[0] != null) now?.setSelectionRange(...marked);
   };
 }
 $("device").onclick = () => visit("pc");
@@ -1164,14 +1180,15 @@ async function follows() {
   const { computer, terminal } = going, c = computers.find(c => c.id === computer);
   const mine = ++touched;
   going = null;
-  if (!c || current?.row.id === terminal) return;
+  if (!c) return;
+  // What was open is of the page left behind, maybe of another computer.
+  const clear = () => { closeMenu(); for (const d of document.querySelectorAll("dialog[open]:not(#menu)")) d.close(); };
+  if (current?.row.id === terminal && current.computer.id === c.id) return clear();
   const list = await call(c.id, "term_list").catch(() => null);
   const row = list && rows(list).find(r => r.id === terminal);
   // Another notification touched meanwhile is the one that counts.
   if (!open || screen === "locked" || mine !== touched || !row) return;
-  closeMenu();
-  // What was open is of the page left behind, maybe of another computer.
-  for (const d of document.querySelectorAll("dialog[open]:not(#menu)")) d.close();
+  clear();
   go(c, row);
 }
 const home = () => computers.length ? "list" : "link";

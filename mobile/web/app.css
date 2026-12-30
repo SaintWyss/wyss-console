@@ -264,7 +264,8 @@ details.entry b { display: block; margin-top: 8px; font-size: 0.875rem; }
 #tabs em { position: absolute; top: 0; left: calc(50% + 8px); min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px; background: var(--warn); color: var(--bg); font: 700 0.75rem/18px Saira, Roboto, system-ui, sans-serif; }
 /* With little height only what is touched stays, and nothing of it while writing. */
 @media (max-height: 460px) {
-  #plans, #dock .note { display: none; }
+  #plans { display: none; }
+  #dock .note { padding-bottom: 4px; font-size: 0.8125rem; }
   #foot, #dock { padding-block: 4px; }
   #tabs button { min-height: 44px; }
   #list:has(input:focus) #foot { display: none; }

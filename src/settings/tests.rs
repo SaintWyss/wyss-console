@@ -892,6 +892,31 @@ fn concurrent_updates_never_corrupt_the_file() {
 }
 
 #[test]
+fn two_programs_changing_different_settings_at_once_keep_both() {
+    let account = Account::new();
+    // Each one opens the store by itself, as two processes do: only the lock file joins them.
+    let (window, phone) = (account.service(), account.service());
+    let (reading, read) = std::sync::mpsc::channel();
+    let (saved, other) = std::sync::mpsc::channel();
+    let second = thread::spawn(move || {
+        read.recv().unwrap();
+        phone.change(|p| p.terminal.font_size = 21).unwrap();
+        let _ = saved.send(());
+    });
+    window
+        .change(|p| {
+            // It has read the file and not saved yet. Without the lock the other one saves here.
+            reading.send(()).unwrap();
+            assert!(other.recv_timeout(std::time::Duration::from_millis(300)).is_err());
+            p.terminal.scrollback = 777;
+        })
+        .unwrap();
+    second.join().unwrap();
+    let last = account.service().read().preferences.terminal;
+    assert_eq!((last.font_size, last.scrollback), (21, 777));
+}
+
+#[test]
 fn a_reader_of_the_file_only_ever_sees_a_whole_set() {
     let account = Account::new();
     let (a, b) = (Preferences::default(), changed());
