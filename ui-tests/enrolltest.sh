@@ -40,7 +40,7 @@ start_host
 run_window app.log "$B"
 timeout 3 xdotool windowsize "$W" 1200 800
 sleep 1
-go 24 88
+go 24 120
 skill una
 until_ok test -s "$FAKE/pedidos" || fail "no se pidió la ficha"
 sleep 1.2; timeout 5 import -window root "$S/alta-escribiendo.png"

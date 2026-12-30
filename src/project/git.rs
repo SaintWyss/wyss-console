@@ -12,7 +12,7 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-const OUTPUT_LIMIT: usize = 256 << 10;
+pub(super) const OUTPUT_LIMIT: usize = 256 << 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -116,7 +116,7 @@ fn run(
                     }
                     std::thread::sleep(Duration::from_millis(1));
                 }
-                Ok(n) if output.len() + n <= OUTPUT_LIMIT => output.extend_from_slice(&buf[..n]),
+                Ok(n) if output.len() + n <= scan.output => output.extend_from_slice(&buf[..n]),
                 Ok(_) => {
                     scan.limited.set(true);
                     return Err(Error::OutputLimit);
@@ -140,10 +140,11 @@ fn run(
 #[cfg(windows)]
 fn collect(child: &mut std::process::Child, scan: &Scan<'_>) -> Result<Vec<u8>, Error> {
     let pipe = child.stdout.take().expect("piped stdout");
+    let limit = scan.output;
     let (send, answer) = std::sync::mpsc::sync_channel(1);
     std::thread::spawn(move || {
         let mut output = Vec::new();
-        let read = pipe.take(OUTPUT_LIMIT as u64 + 1).read_to_end(&mut output);
+        let read = pipe.take(limit as u64 + 1).read_to_end(&mut output);
         let _ = send.send(read.map(|_| output));
     });
     let output = loop {
@@ -154,7 +155,7 @@ fn collect(child: &mut std::process::Child, scan: &Scan<'_>) -> Result<Vec<u8>, 
             Err(_) => return Err(Error::Command),
         }
     };
-    if output.len() > OUTPUT_LIMIT {
+    if output.len() > scan.output {
         scan.limited.set(true);
         return Err(Error::OutputLimit);
     }
@@ -610,6 +611,87 @@ pub(super) fn visible(root: &Path, files: &[&str], scan: &Scan<'_>) -> Result<Ve
 
 pub(super) fn tracked(root: &Path, scan: &Scan<'_>) -> Result<Vec<u8>, Error> {
     Repo::open(root, scan)?.run(&["ls-files", "-z", "--cached"])
+}
+
+/// What the lines of a project are compared with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Since {
+    /// The last commit: what is not committed yet.
+    Head,
+    /// The last commit before this moment, in seconds since 1970.
+    Moment(i64),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Change {
+    pub added: usize,
+    pub removed: usize,
+    pub new: bool,
+}
+
+pub(super) struct Working {
+    pub files: Vec<String>,
+    pub changes: BTreeMap<String, Change>,
+    /// Without it there is nothing to compare with: the project has no commits.
+    pub base: Option<String>,
+}
+
+const DIFF: [&str; 4] = ["diff", "--no-ext-diff", "--no-textconv", "--no-renames"];
+
+fn texts(bytes: &[u8]) -> impl Iterator<Item = &str> {
+    bytes.split(|b| *b == 0).filter_map(|b| std::str::from_utf8(b).ok()).filter(|s| !s.is_empty())
+}
+
+/// The files git shows and how they differ from `since`.
+pub(super) fn working(root: &Path, since: Since, scan: &Scan<'_>) -> Result<Working, Error> {
+    let repo = Repo::open(root, scan)?;
+    let tracked = repo.run(&["ls-files", "-z", "--cached"])?;
+    let untracked = repo.run(&["ls-files", "-z", "--others", "--exclude-standard"])?;
+    let head = repo.head();
+    let base = match (since, &head) {
+        (Since::Moment(at), Some(head)) => {
+            let found = repo.run(&["rev-list", "-1", &format!("--before={at}"), head])?;
+            // A project younger than that is compared with its first commit.
+            let found = match std::str::from_utf8(&found).unwrap_or_default().trim() {
+                "" => repo.run(&["rev-list", "--max-parents=0", head])?,
+                _ => found,
+            };
+            std::str::from_utf8(&found).ok().and_then(|s| s.lines().next()).filter(|s| valid_sha(s)).map(Into::into)
+        }
+        _ => head,
+    };
+    let mut changes = BTreeMap::new();
+    if let Some(base) = &base {
+        let counted = repo.run(&[&DIFF[..], &["--numstat", "-z", base, "--"]].concat())?;
+        for line in texts(&counted) {
+            let mut parts = line.splitn(3, '\t');
+            if let (Some(added), Some(removed), Some(path)) = (parts.next(), parts.next(), parts.next()) {
+                let count = |s: &str| s.parse().unwrap_or(0);
+                changes.insert(path.to_owned(), Change { added: count(added), removed: count(removed), new: false });
+            }
+        }
+        for path in texts(&repo.run(&[&DIFF[..], &["--name-only", "--diff-filter=A", "-z", base, "--"]].concat())?) {
+            if let Some(change) = changes.get_mut(path) { change.new = true }
+        }
+    }
+    for path in texts(&untracked) {
+        changes.insert(path.to_owned(), Change { new: true, ..Default::default() });
+    }
+    let mut files: Vec<String> = texts(&tracked).chain(texts(&untracked)).map(Into::into).collect();
+    files.sort();
+    files.dedup();
+    Ok(Working { files, changes, base })
+}
+
+/// The changed lines of one file since `base`, as git writes them.
+pub(super) fn difference(root: &Path, base: &str, path: &str, scan: &Scan<'_>) -> Result<String, Error> {
+    if !valid_sha(base) {
+        return Err(Error::Command);
+    }
+    let mut args = vec!["--literal-pathspecs"];
+    args.extend(DIFF);
+    args.extend(["-U3", base, "--", path]);
+    Ok(String::from_utf8_lossy(&Repo::open(root, scan)?.run(&args)?).into_owned())
 }
 
 #[derive(PartialEq, Eq)]

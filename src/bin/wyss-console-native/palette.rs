@@ -106,6 +106,14 @@ fn table(base: [Rgb; 16]) -> [Rgb; 256] {
     t
 }
 
+/// The cold color of a theme, for what is related to what is chosen. In some of them the blue of
+/// the terminal is not blue.
+pub fn related(theme: Theme) -> String {
+    let table = colors_for(theme).table;
+    let cold = [4, 6].into_iter().map(|i| table[i]).find(|c| c.b > c.r).unwrap_or(table[4]);
+    format!("#{:02x}{:02x}{:02x}", cold.r, cold.g, cold.b)
+}
+
 pub fn colors_for(theme: Theme) -> Colors {
     let tok = |name: &str| hex(theme::token(theme, name).expect("a token"));
     let (ansi, selection, cursor) = match theme {

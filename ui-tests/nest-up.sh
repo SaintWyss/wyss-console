@@ -10,7 +10,7 @@ chmod 600 "$R/xauth"
 cookie=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
 printf 'ffff 0000 0000 0012 4d49542d4d414749432d434f4f4b49452d31 0010 %s\n' "$cookie" |
     xauth -f "$R/xauth" nmerge -
-Xvfb -displayfd 3 -auth "$R/xauth" -screen 0 1200x800x24 -nolisten tcp \
+Xvfb -displayfd 3 -auth "$R/xauth" -screen 0 "${WYSS_TEST_SCREEN:-1200x800}x24" -nolisten tcp \
     3>"$R/display" >"$R/display.log" 2>&1 &
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true' EXIT

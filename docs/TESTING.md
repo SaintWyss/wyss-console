@@ -22,4 +22,6 @@ La prueba `v3_upgrade_keeps_safe_offers_and_existing_decisions` verifica la migr
 
 La suite `arsenal::sync::tests` prueba la transferencia de fichas superiores a 256 KiB, revisión de archivos, rechazo persistente, vista previa acotada, cambios simultáneos, concurrencia durante el reemplazo, recuperación y compatibilidad con lectores del diario de biblioteca. Usa carpetas temporales, dos dispositivos sintéticos y bases SQLite en memoria.
 
+Las pruebas de `project::map` usan proyectos sintéticos. Para revisar el dibujo del Explorador sobre proyectos propios, `WYSS_MAP_PROJECTS=/ruta/uno:/ruta/dos cargo test --release --lib map:: -- --include-ignored` exige que no haya cajas encimadas ni líneas tapadas.
+
 `remote/` se prueba con `cargo test` en su carpeta (host simulado, extremos locales, sin servidores) y la lógica de la app con `pnpm test` en `mobile/`. Para probar la actualización en un emulador, `VERSION_CODE=N mobile/build.sh` arma dos versiones con números distintos. `ui-tests/phonetest.sh` recorre Ajustes, Celulares con un celular simulado, y también abre y cierra terminales desde él (`cargo build --release --example phone` en `remote/`) y necesita internet.

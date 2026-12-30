@@ -1,6 +1,7 @@
 //! Read-only project information and the agent's local panel channel.
 mod git;
 mod manifests;
+pub mod map;
 mod markdown;
 mod markdown_blocks;
 pub mod report;
@@ -165,6 +166,8 @@ pub struct Scan<'a> {
     hashes: Cell<usize>,
     workflows: Cell<usize>,
     limited: Cell<bool>,
+    /// How much one answer of git may take.
+    output: usize,
 }
 
 impl<'a> Scan<'a> {
@@ -175,7 +178,13 @@ impl<'a> Scan<'a> {
             hashes: Cell::new(2000),
             workflows: Cell::new(200),
             limited: Cell::new(false),
+            output: git::OUTPUT_LIMIT,
         }
+    }
+
+    /// For the whole list of files and their changes, read off the window's thread.
+    pub fn wide(cancelled: &'a dyn Fn() -> bool) -> Self {
+        Self { deadline: Instant::now() + Duration::from_secs(12), output: 8 << 20, ..Self::new(cancelled) }
     }
 
     fn check(&self) -> Result<(), GitError> {

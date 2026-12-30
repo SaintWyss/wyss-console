@@ -1716,7 +1716,7 @@ fn apply_theme(provider: &gtk::CssProvider, next: theme::Theme) {
     if let Some(settings) = gtk::Settings::default() {
         settings.set_gtk_application_prefer_dark_theme(theme::prefers_dark(next));
     }
-    provider.load_from_string(&format!("{}{THEME}{}{}{}{}{}{}{}", theme::defines(next), crate::workspace::CSS, crate::distributors::CSS, crate::arsenal::CSS, crate::credentials::CSS, settings::CSS, project_panel::CSS, crate::report::CSS));
+    provider.load_from_string(&format!("{}@define-color related {};\n{THEME}{}{}{}{}{}{}{}{}", theme::defines(next), crate::palette::related(next), crate::workspace::CSS, crate::distributors::CSS, crate::arsenal::CSS, crate::credentials::CSS, settings::CSS, project_panel::CSS, crate::report::CSS, crate::explorer::CSS));
 }
 
 pub fn build(
@@ -1750,6 +1750,8 @@ pub fn build(
     let (report_row, report_button) = rail_button(Icon::Report, &tr("Project report"), false);
     rail.append(&console_row);
     rail.append(&report_row);
+    let (explorer_row, explorer_button) = rail_button(Icon::Map, &tr("Explorer"), false);
+    rail.append(&explorer_row);
     rail.append(&workspace_row);
     let (personal_row, personal_button) = rail_button(Icon::Palette, &tr("Personalization"), false);
     rail.append(&personal_row);
@@ -2006,6 +2008,7 @@ pub fn build(
         let screens = screens.downgrade();
         let console_row = console_row.downgrade();
         let report_row = report_row.downgrade();
+        let explorer_row = explorer_row.downgrade();
         let workspace_row = workspace_row.downgrade();
         let personal_row = personal_row.downgrade();
         let settings_row = settings_row.downgrade();
@@ -2016,6 +2019,7 @@ pub fn build(
             for (row, active) in [
                 (console_row.upgrade(), name == "console"),
                 (report_row.upgrade(), name == "report"),
+                (explorer_row.upgrade(), name == "explorer"),
                 (workspace_row.upgrade(), name == "workspace"),
                 (personal_row.upgrade(), name == "personalization"),
                 (settings_row.upgrade(), name == "settings"),
@@ -2095,6 +2099,33 @@ pub fn build(
     report_button.connect_clicked({
         let open = open_report.clone();
         move |_| open()
+    });
+    // The page takes the keys as it opens; a second click must not take them away.
+    explorer_button.set_focus_on_click(false);
+    explorer_button.connect_clicked({
+        let show_screen = show_screen.clone();
+        let (ui, screens) = (Rc::downgrade(&ui), screens.downgrade());
+        move |_| {
+            let (Some(ui), Some(screens)) = (ui.upgrade(), screens.upgrade()) else { return };
+            ui.hide_launches();
+            if screens.child_by_name("explorer").is_none() {
+                let context = {
+                    let ui = Rc::downgrade(&ui);
+                    move || ui.upgrade().map(|ui| ui.report_context()).unwrap_or_default()
+                };
+                let write = {
+                    let (ui, show_screen) = (Rc::downgrade(&ui), show_screen.clone());
+                    move |text: String| {
+                        if let Some(pane) = ui.upgrade().and_then(|ui| ui.focused()) {
+                            show_screen("console");
+                            pane.term.type_text(&text);
+                        }
+                    }
+                };
+                screens.add_named(&crate::explorer::build(context, write), Some("explorer"));
+            }
+            show_screen("explorer");
+        }
     });
     project_btn.connect_clicked({
         let ui = Rc::downgrade(&ui);

@@ -22,7 +22,7 @@ run_window app.log "$B"
 sleep 2
 timeout 3 xdotool windowsize "$W" 1200 800
 sleep 1
-timeout 3 xdotool mousemove --window "$W" 24 88 click 1    # Workspace: la primera mirada no avisa
+timeout 3 xdotool mousemove --window "$W" 24 120 click 1    # Workspace: la primera mirada no avisa
 sleep 3
 skill nueva; skill otra
 dialog() {

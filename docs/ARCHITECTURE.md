@@ -13,6 +13,7 @@ La UI se conecta a `$XDG_RUNTIME_DIR/wyss-console/host.sock`. Si el socket está
 - `host`, `terminal` y `screen` gestionan el IPC, el PTY y la reconstrucción de pantalla. `native` lanza las sesiones de Claude Code y Codex que abre "+ Launch" y guarda su registro.
 - `launch` prepara los lanzamientos de Workspace. El selector de directorios recientes usa el registro de sesiones del host.
 - `agentconfig`, `arsenal`, `distributors`, `credentials` y `settings` implementan inventario, edición, almacenamiento y preferencias. `arsenal::data` arma ítems, paquetes y bandas temáticas sin GTK; `arsenal::order` valida y persiste el orden local, y ejecuta la clasificación con una interfaz de corredor cancelable y sin herramientas. `arsenal::sheet` lee las fichas técnicas y `arsenal::cases` los casos de uso, las elecciones del dueño y el texto que el servicio nativo agrega a cada lanzamiento (plantilla fija, solo títulos cortos que el dueño vio al elegir). La vista nativa tiene una lista lateral por grupo con la ficha al lado, un filtro de modelo y la vista Arsenal de casos; las pruebas del módulo de orden usan un corredor falso y no ejecutan el CLI.
+- `project::map` lee un proyecto para el Explorador, sin GTK: `classify` ubica cada archivo en su funcionalidad y su capa, `links` encuentra qué usa a qué, y `scene` y `shape` calculan el dibujo. La ventana solo lo pinta (`explorer/`).
 - `src/bin/wyss-console-native` contiene la interfaz, las traducciones generadas y el enlace al motor de terminal.
 
 Lo que Windows hace distinto está en [WINDOWS.md](WINDOWS.md).

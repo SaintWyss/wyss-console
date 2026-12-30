@@ -1,0 +1,66 @@
+.explorer .page-header { margin: 8px 8px 8px 12px; min-height: 36px; }
+.explorer .page-header dropdown > button, .explorer .page-header searchentry { min-height: 32px; padding-top: 0; padding-bottom: 0; }
+.explorer .page-header dropdown > button > box { min-height: 30px; }
+.explorer .page-header dropdown row, .explorer .page-header dropdown row:hover { background: transparent; min-height: 0; padding-top: 0; padding-bottom: 0; }
+.explorer .page-header dropdown popover row { padding: 6px 8px; }
+.explorer .page-header dropdown popover row:hover, .explorer .page-header dropdown popover row:selected { background: @surface_hover; }
+.explorer .page-header searchentry { min-width: 290px; }
+.explorer .hint, .explorer .detail-empty { color: @muted; }
+.explorer .detail-empty { font-size: 1.15em; }
+.explorer .explorer-body { border-top: 1px solid alpha(@text, 0.10); }
+.explorer button.explorer-tool { background: transparent; border-color: transparent; box-shadow: none; color: @muted; min-width: 32px; min-height: 32px; padding: 0; border-radius: 6px; }
+.explorer button.explorer-tool:hover { background: @surface_hover; color: @text; }
+.explorer .explorer-legend { color: @muted; font-size: 0.95em; }
+.explorer .explorer-dot { background: @warn; border-radius: 999px; min-width: 7px; min-height: 7px; }
+.explorer .explorer-dot.new { background: @ok; }
+
+.explorer .explorer-tree { background: @surface; border-right: 1px solid alpha(@text, 0.10); }
+.explorer .explorer-tree > viewport > box { padding: 6px 0 16px 0; }
+.explorer .explorer-row { min-height: 28px; }
+.explorer .explorer-row:hover { background: alpha(@text, 0.06); }
+.explorer .explorer-guides { color: alpha(@text, 0.13); }
+.explorer button.explorer-fold, .explorer button.explorer-name { background: transparent; border: none; box-shadow: none; outline-offset: -2px; border-radius: 0; padding: 0; color: @muted; min-height: 28px; }
+.explorer button.explorer-fold { min-width: 20px; }
+.explorer button.explorer-fold > * { transition: transform 140ms ease-out; }
+.explorer button.explorer-fold.open > * { transform: rotate(90deg); }
+.explorer button.explorer-name { padding-right: 12px; color: alpha(@text, 0.86); font-weight: 400; }
+.explorer button.explorer-name.folder .explorer-label { color: @text; font-weight: 600; }
+.explorer button.explorer-name:focus-visible { outline: 2px solid @accent; }
+.explorer .explorer-icon { color: @muted; }
+.explorer .explorer-count { color: @muted; font-size: 0.86em; font-feature-settings: 'tnum'; }
+.explorer .explorer-check { color: @accent; }
+.explorer .explorer-row.own { background: alpha(@accent, 0.26); }
+.explorer .explorer-row.own .explorer-label, .explorer .explorer-row.own .explorer-count { color: @text; }
+.explorer .explorer-row.related { background: alpha(@related, 0.17); }
+.explorer .explorer-row.related .explorer-icon { color: @related; }
+.explorer .explorer-row.off { opacity: 0.45; }
+
+.explorer .explorer-map { background: @bg; }
+.explorer .explorer-map:focus-visible { outline: 2px solid alpha(@accent, 0.5); outline-offset: -2px; }
+.explorer .explorer-switch { background: @surface_control; border: 1px solid alpha(@text, 0.16); border-radius: 8px; padding: 2px; }
+.explorer .explorer-switch button { background: transparent; border: none; box-shadow: none; border-radius: 6px; color: @muted; min-height: 26px; padding: 0 10px; font-weight: 400; }
+.explorer .explorer-switch button:hover { background: alpha(@text, 0.08); color: @text; }
+.explorer .explorer-switch button.on { background: alpha(@accent, 0.24); color: @text; font-weight: 600; }
+.explorer .explorer-switch.main button.on { background: @accent; color: @text_on_accent; }
+.explorer .explorer-switch button:focus-visible { outline: 2px solid @accent; outline-offset: -2px; }
+.explorer .explorer-zoom button { background: @surface_control; min-height: 32px; min-width: 34px; padding: 0 8px; }
+
+.explorer .explorer-side { border-left: 1px solid alpha(@text, 0.10); }
+.explorer .explorer-side > viewport > box { padding: 14px 14px 18px 14px; }
+.explorer .explorer-title { font-size: 1.15em; font-weight: 700; }
+.explorer .explorer-section { color: @muted; font-weight: 600; margin: 14px 0 4px 0; }
+.explorer .explorer-side button.explorer-link { background: transparent; border: none; box-shadow: none; border-radius: 5px; min-height: 26px; padding: 0 8px; margin-bottom: 2px; font-weight: 400; color: @text; }
+.explorer .explorer-side button.explorer-link:hover { background: alpha(@text, 0.08); }
+.explorer .explorer-side button.explorer-link.related { background: alpha(@related, 0.17); }
+.explorer .explorer-side button.explorer-link.related:hover { background: alpha(@related, 0.28); }
+.explorer .explorer-side button.explorer-link.related .explorer-icon { color: @related; }
+.explorer .explorer-side button.explorer-link.own { background: alpha(@accent, 0.26); }
+.explorer .explorer-side button.explorer-link:focus-visible { outline: 2px solid @accent; outline-offset: -2px; }
+.explorer .explorer-table, .explorer .explorer-path, .explorer textview.explorer-text, .explorer .explorer-numbers { font-family: 'IBM Plex Mono', 'Cascadia Mono', 'Consolas', monospace; font-size: 13px; }
+.explorer .explorer-table { padding: 2px 8px; color: @muted; }
+
+.explorer .explorer-reader { background: @bg; }
+.explorer .explorer-reader-bar { padding: 8px 10px 8px 14px; border-bottom: 1px solid alpha(@text, 0.10); }
+.explorer textview.explorer-text, .explorer textview.explorer-text > text { background: @bg; color: @text; }
+.explorer .explorer-numbers { color: @muted; }
+.explorer textview.explorer-text border { background: @bg; }
