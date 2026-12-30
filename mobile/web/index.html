@@ -50,7 +50,7 @@
   <p id="link-text" role="status"></p>
 </section>
 <section id="terminal" hidden>
-  <header class="bar"><button class="icon burger"><svg aria-hidden="true"><use href="#lines"/></svg><i hidden></i></button><div><h1 id="name"></h1><p id="about"></p></div><button id="launch" class="icon" aria-label="Abrir otra"><svg aria-hidden="true"><use href="#plus"/></svg></button><p id="state" role="status"></p></header>
+  <header class="bar"><button class="icon burger"><svg aria-hidden="true"><use href="#lines"/></svg><i hidden></i></button><div id="title"><h1 id="name"></h1><p id="about"></p><p id="usage" class="meters" hidden></p></div><button id="launch" class="icon" aria-label="Abrir otra"><svg aria-hidden="true"><use href="#plus"/></svg></button><p id="state" role="status"></p></header>
   <div id="screen"></div>
   <div id="keys" role="toolbar" aria-label="Teclas"><button id="take" type="button">Copiar</button></div>
   <form id="write"><textarea id="text" rows="1" aria-label="Texto para la terminal" placeholder="Escribir…" autocapitalize="off" autocomplete="off" spellcheck="false"></textarea><button class="primary icon" aria-label="Enviar"><svg aria-hidden="true"><use href="#send"/></svg></button></form>
@@ -67,6 +67,7 @@
   <div id="update" hidden><p id="update-text" role="status"></p><button class="primary">Actualizar</button></div>
   <p id="list-text" role="status" hidden></p>
   <div id="computers"></div>
+  <div id="plans" class="meters" hidden></div>
   <footer><button id="notices" aria-pressed="false"><svg aria-hidden="true"><use href="#bell-off"/></svg>Avisos</button><button id="add"><svg aria-hidden="true"><use href="#scanner"/></svg>Vincular PC</button></footer>
 </dialog>
 <script src="xterm.js"></script>

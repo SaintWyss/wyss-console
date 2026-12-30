@@ -52,6 +52,23 @@ export function rows(terminals, sessions) {
     return { id, name, folder: t.native?.project || folder, kind, text };
   });
 }
+
+const STALE = 15 * 60;
+/** One reading as the bar of the computer shows it: rounded down, so 74.9 never reads as the 75 that turns it red. */
+function meter(name, used, old) {
+  return { name, text: used == null ? "—" : `${Math.floor(used)}%`, level: used == null ? "" : old ? "stale" : used >= 75 ? "danger" : used >= 50 ? "warning" : "" };
+}
+/** What is used of each plan and, by terminal, of its agent. `now` in seconds. */
+export function usage(activity, now) {
+  const windows = plan => [["5 h", plan?.five_hours], ["Semana", plan?.weekly]]
+    .map(([name, w]) => w && meter(name, w.used, now - w.at >= STALE || w.resets_at != null && w.resets_at <= now));
+  const claude = windows(activity.plans?.claude), codex = windows(activity.plans?.codex), of = { claude_code: claude, codex };
+  return {
+    plans: [["Claude Code", claude], ["Codex", codex]].filter(([, all]) => all.some(Boolean)),
+    agents: Object.fromEntries((activity.sessions ?? []).filter(s => s.terminal_id && of[s.agent])
+      .map(s => [s.terminal_id, [meter("Contexto", s.context), ...of[s.agent].filter(Boolean)]])),
+  };
+}
 export const waitingFirst = rows => rows.toSorted((a, b) => (b.kind === "waiting") - (a.kind === "waiting"));
 
 /** By project, each where its first terminal is in the computer. */

@@ -1,4 +1,4 @@
-import { KEYS, bytes, chunks, control, failure, groups, keyBytes, links, newer, pasted, rows, waitingFirst, whole } from "./logic.js";
+import { KEYS, bytes, chunks, control, failure, groups, keyBytes, links, newer, pasted, rows, usage, waitingFirst, whole } from "./logic.js";
 
 const $ = id => document.getElementById(id);
 const sleep = ms => new Promise(done => setTimeout(done, ms));
@@ -17,7 +17,7 @@ async function call(computer, op, params = {}) {
 
 let computers = JSON.parse(Phone.computers());
 const save = () => Phone.saveComputers(JSON.stringify(computers));
-const seen = new Map(); // computer id → { rows, error }
+const seen = new Map(); // computer id → { rows, usage, error }
 let open = false, screen = "locked", current = null;
 let going = null; // the terminal of a notification that was touched, once there is a link
 
@@ -41,6 +41,11 @@ function el(tag, className, text) {
   const e = document.createElement(tag);
   if (className) e.className = className;
   if (text !== undefined) e.textContent = text;
+  return e;
+}
+function reading(m) {
+  const e = el("span", "", m ? `${m.name} ` : "");
+  if (m) e.append(el("b", m.level, m.text));
   return e;
 }
 // Menu: every terminal by project, what can be opened and the rest of the app.
@@ -118,6 +123,9 @@ function draw() {
     return box;
   }));
   $("computers").scrollTop = at;
+  const plans = seen.get(shown)?.usage?.plans ?? [];
+  $("plans").hidden = !plans.length;
+  $("plans").replaceChildren(...plans.flatMap(([name, all]) => [el("span", "", name), ...all.map(reading)]));
 }
 /** The bar over the terminal, and what there is to see in the menu. */
 function drawTitle() {
@@ -127,6 +135,9 @@ function drawTitle() {
     $("name").textContent = row.name;
     $("about").textContent = row.text || row.folder || "";
     $("about").className = row.kind ?? "";
+    const meters = seen.get(current.computer.id)?.usage?.agents[row.id];
+    $("usage").hidden = !meters;
+    $("usage").replaceChildren(...(meters ?? []).map(reading));
   } else {
     const states = computers.map(c => seen.get(c.id)), wrong = states.find(s => s?.error);
     $("empty").textContent = states.some(s => s?.rows) ? "No hay terminales abiertas." : wrong ? failure(wrong.error) : "Conectando…";
@@ -226,7 +237,7 @@ function refresh(all = true) {
     Promise.all([call(c.id, "term_list"), call(c.id, "native_activity", { sample: false }).catch(() => null)])
       .then(([list, activity]) => {
         const first = !seen.get(c.id)?.rows;
-        seen.set(c.id, { rows: rows(list, activity?.sessions) });
+        seen.set(c.id, { rows: rows(list, activity?.sessions), usage: activity ? usage(activity, Date.now() / 1000) : seen.get(c.id)?.usage });
         if (first) { c.at = Date.now(); save(); offer(c); }
         watch(c);
       }, e => { if (e.code !== "locked") seen.set(c.id, { error: e.code === "outcome_unknown" ? "unreachable" : e.code }); })

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CHUNK, KEYS, bytes, chunks, control, failure, groups, keyBytes, links, newer, pasted, rows, waitingFirst, whole } from "../web/logic.js";
+import { CHUNK, KEYS, bytes, chunks, control, failure, groups, keyBytes, links, newer, pasted, rows, usage, waitingFirst, whole } from "../web/logic.js";
 
 test("keys", () => {
   assert.equal(keyBytes("A", false), "\x1b[A");
@@ -40,6 +40,22 @@ test("the signal of a turn wins over the one beside it", () => {
   const t = [{ title: "x", terminal: { terminal_id: "1", state: "running" } }];
   assert.equal(rows(t, [{ terminal_id: "1", turn: { signal: "blocked" }, signal: "done" }])[0].kind, "waiting");
   assert.equal(rows(t, [{ terminal_id: "1", turn: null, signal: "done" }])[0].kind, "done");
+});
+
+test("usage: levels, stale readings and what is missing, as in the computer", () => {
+  const w = (used, at = 9000, resets_at = 20000) => ({ used, at, resets_at });
+  const { plans, agents } = usage({
+    plans: { claude: { five_hours: w(74.9), weekly: w(75) }, codex: { five_hours: null, weekly: w(90, 8100) } },
+    sessions: [
+      { terminal_id: "1", agent: "claude_code", context: 49.9 }, { terminal_id: "2", agent: "codex", context: null },
+      { terminal_id: null, agent: "codex", context: 1 }, { terminal_id: "4", agent: "opencode", context: 1 },
+    ],
+  }, 9000);
+  const short = { name: "5 h", text: "74%", level: "warning" }, long = { name: "Semana", text: "75%", level: "danger" }, old = { name: "Semana", text: "90%", level: "stale" };
+  assert.deepEqual(plans, [["Claude Code", [short, long]], ["Codex", [null, old]]]);
+  assert.deepEqual(agents, { 1: [{ name: "Contexto", text: "49%", level: "" }, short, long], 2: [{ name: "Contexto", text: "—", level: "" }, old] });
+  assert.equal(usage({ plans: { claude: { five_hours: w(5, 9000, 9000) } } }, 9000).plans[0][1][0].level, "stale");
+  assert.deepEqual(usage({}, 9000), { plans: [], agents: {} });
 });
 
 test("a version from the future is not offered", () => {

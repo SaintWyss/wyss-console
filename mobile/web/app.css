@@ -44,6 +44,16 @@ header > h1, header > div { flex: 1; }
 .bar { position: relative; min-height: 56px; padding: 0 4px; background: var(--chrome); border-bottom: 1px solid var(--line); }
 .bar h1 { font-size: 1rem; line-height: 1.25; }
 .bar p { overflow: hidden; color: var(--muted); font-size: 0.875rem; line-height: 1.25; text-overflow: ellipsis; white-space: nowrap; }
+/* With an agent, its state goes beside the name: the bar keeps its height and the terminal its size. */
+#title:has(#usage:not([hidden])) { display: grid; grid-template-columns: minmax(0, auto) 1fr; column-gap: 8px; align-items: baseline; }
+/* The three always fit, also at 100%: the size gives way on a narrow phone or with big letters. */
+.bar #usage { display: flex; grid-column: 1 / -1; gap: 10px; font-size: min(0.8125rem, (100vw - 134px) / 18); }
+#usage span { flex: none; }
+.meters { color: var(--muted); font-size: 0.875rem; white-space: nowrap; }
+.meters b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.meters .warning { color: var(--warn); }
+.meters .danger { color: var(--error); }
+.meters .stale { color: var(--muted); font-weight: 400; }
 .burger { position: relative; }
 .burger i, #pc i { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--warn); color: var(--bg); font: 700 0.75rem/18px 'IBM Plex Sans', Inter, sans-serif; }
 .burger i { position: absolute; top: 6px; right: 4px; }
@@ -76,6 +86,8 @@ header > h1, header > div { flex: 1; }
 .item.waiting:not(.computer-item) svg, .item.waiting small, .item.full small, .bar p.waiting { color: var(--warn); }
 .item.done svg, .item.done small, .bar p.done { color: var(--ok); }
 .item.working svg { color: var(--accent); animation: turn 1s linear infinite; }
+#plans { display: grid; grid-template-columns: 1fr auto auto; align-items: baseline; gap: 6px 14px; padding: 12px 16px; border-top: 1px solid var(--line); font-size: min(0.875rem, 4.2vw); }
+#plans span:nth-child(3n + 1) { color: var(--text); white-space: normal; }
 #menu footer { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px 8px; border-top: 1px solid var(--line); }
 #menu footer button { flex: 1 0 auto; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 0 4px; border: 0; background: none; font-size: 0.875rem; }
 @keyframes turn { to { transform: rotate(1turn); } }
