@@ -156,6 +156,12 @@ impl Reader {
     }
 
     /// The lines chosen, as they are numbered in the file.
+    /// Nothing is chosen in what is not read yet.
+    pub fn clear(&self) {
+        self.lines.take();
+        self.view.buffer().set_text("");
+    }
+
     pub fn range(&self) -> Option<(usize, usize)> {
         let (start, end) = self.view.buffer().selection_bounds()?;
         // Up to the start of a line does not take that line.

@@ -632,11 +632,11 @@ pub struct Change {
 pub(super) struct Working {
     pub files: Vec<String>,
     pub changes: BTreeMap<String, Change>,
-    /// Without it there is nothing to compare with: the project has no commits.
     pub base: Option<String>,
 }
 
-const DIFF: [&str; 4] = ["diff", "--no-ext-diff", "--no-textconv", "--no-renames"];
+// Looking inside a submodule would run the filters of its own configuration.
+const DIFF: [&str; 5] = ["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=all"];
 
 fn texts(bytes: &[u8]) -> impl Iterator<Item = &str> {
     bytes.split(|b| *b == 0).filter_map(|b| std::str::from_utf8(b).ok()).filter(|s| !s.is_empty())
@@ -648,17 +648,16 @@ pub(super) fn working(root: &Path, since: Since, scan: &Scan<'_>) -> Result<Work
     let tracked = repo.run(&["ls-files", "-z", "--cached"])?;
     let untracked = repo.run(&["ls-files", "-z", "--others", "--exclude-standard"])?;
     let head = repo.head();
-    let base = match (since, &head) {
-        (Since::Moment(at), Some(head)) => {
-            let found = repo.run(&["rev-list", "-1", &format!("--before={at}"), head])?;
-            // A project younger than that is compared with its first commit.
-            let found = match std::str::from_utf8(&found).unwrap_or_default().trim() {
-                "" => repo.run(&["rev-list", "--max-parents=0", head])?,
-                _ => found,
-            };
-            std::str::from_utf8(&found).ok().and_then(|s| s.lines().next()).filter(|s| valid_sha(s)).map(Into::into)
-        }
-        _ => head,
+    let sha = |bytes: Vec<u8>| std::str::from_utf8(&bytes).ok().map(str::trim).filter(|s| valid_sha(s)).map(String::from);
+    let base = match (since, head) {
+        // By first parent: what was merged later was not here then.
+        (Since::Moment(at), Some(head)) => sha(repo.run(&["rev-list", "-1", "--first-parent", &format!("--before={at}"), &head])?),
+        (_, head) => head,
+    };
+    // There was nothing yet: it is compared with an empty tree.
+    let base = match base {
+        None => sha(repo.run(&["hash-object", "-t", "tree", "--stdin"])?),
+        base => base,
     };
     let mut changes = BTreeMap::new();
     if let Some(base) = &base {

@@ -638,3 +638,34 @@ fn panel_split_index_remains_readable_without_writing_shared_metadata() {
     assert_eq!(git(&dir.0).unwrap().modified, 1);
     assert_eq!(fs::metadata(shared).unwrap().modified().unwrap(), then);
 }
+
+#[test]
+#[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
+fn the_map_never_runs_the_filters_of_a_submodule() {
+    let dir = Fixture::new();
+    let (root, sub) = (&dir.0, dir.0.join("sub"));
+    fs::create_dir(&sub).unwrap();
+    fixture_git(&sub, &["init", "-q", "-b", "main"]);
+    fs::write(sub.join("a.rs"), "old\n").unwrap();
+    fs::write(sub.join(".gitattributes"), "*.rs filter=trap\n").unwrap();
+    fixture_git(&sub, &["add", "."]);
+    fixture_git(&sub, &["commit", "-qm", "sub"]);
+    fixture_git(root, &["init", "-q", "-b", "main"]);
+    fs::write(root.join(".gitmodules"), "[submodule \"sub\"]\n\tpath = sub\n\turl = ./sub\n\tignore = none\n").unwrap();
+    fixture_git(root, &["add", "."]);
+    fixture_git(root, &["commit", "-qm", "root"]);
+    let (marker, script) = (root.join("trap-ran"), sub.join(".git/trap"));
+    fs::write(&script, format!("#!/bin/sh\nprintf ran > '{}'\ncat\n", marker.display())).unwrap();
+    nix::port::fs::set_mode(&script, 0o700).unwrap();
+    fixture_git(&sub, &["config", "filter.trap.clean", &format!("'{}'", script.display())]);
+    // The same size at another time: only reading it, through the filter, tells it changed.
+    fs::write(sub.join("a.rs"), "new\n").unwrap();
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(3600);
+    fs::File::options().write(true).open(sub.join("a.rs")).unwrap().set_modified(later).unwrap();
+    fixture_git(root, &["diff", "--numstat", "HEAD"]);
+    assert!(marker.exists(), "the trap works");
+    fs::remove_file(&marker).unwrap();
+    let project = detect(root).unwrap();
+    map::read(&project, map::Since::Head, None, &|| false).unwrap().unwrap();
+    assert!(!marker.exists(), "the submodule executed its trap");
+}

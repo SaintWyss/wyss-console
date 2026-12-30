@@ -102,10 +102,12 @@ impl Rows {
             nodes.iter().map(|n| { let s = new(Some(*n), width(*n)); place.insert(*n, (s, r)); s }).collect()
         }).collect();
         let mut links = Vec::new();
+        // ponytail: with more lines than anybody can follow they go straight, behind what is there.
+        let bends = shape.links.len() <= 1000;
         for link in &shape.links {
             let (Some((a, ra)), Some((b, rb))) = (place.get(&link.0), place.get(&link.1)) else { continue };
             let mut through = vec![*a];
-            for row in &mut rows[ra + 1..*rb] {
+            for row in rows[ra + 1..*rb].iter_mut().filter(|_| bends) {
                 let kept = new(None, 8.0);
                 row.push(kept);
                 through.push(kept);
@@ -134,7 +136,17 @@ impl Rows {
         self.rows.windows(2).map(|pair| {
             let place: HashMap<usize, usize> = pair[1].iter().enumerate().map(|(i, s)| (*s, i)).collect();
             let ends: Vec<(usize, usize)> = pair[0].iter().enumerate().flat_map(|(i, s)| self.slots[*s].down.iter().filter_map(|d| Some((i, *place.get(d)?))).collect::<Vec<_>>()).collect();
-            ends.iter().enumerate().map(|(i, a)| ends[i + 1..].iter().filter(|b| (a.0 < b.0 && a.1 > b.1) || (a.0 > b.0 && a.1 < b.1)).count()).sum::<usize>()
+            // How many of the ones before end further: counted in a tree of sums, not pair by pair.
+            let mut ends = ends;
+            ends.sort_unstable();
+            let mut sums = vec![0usize; pair[1].len() + 1];
+            ends.iter().enumerate().map(|(before, (_, end))| {
+                let (mut near, mut at) = (0, end + 1);
+                while at > 0 { near += sums[at]; at &= at - 1 }
+                at = end + 1;
+                while at < sums.len() { sums[at] += 1; at += at & at.wrapping_neg() }
+                before - near
+            }).sum::<usize>()
         }).sum()
     }
 
@@ -242,5 +254,17 @@ mod tests {
         let shape = Shape { rows: [vec![vec![0, 1, 2, 3], vec![4, 5, 6]], Vec::new()], links: vec![(0, 6), (1, 5), (2, 4), (3, 5)], calls: Vec::new() };
         let rows = Rows::new(&shape, 0, &|_| 100.0);
         assert!(rows.width < 700.0, "{}", rows.width);
+    }
+
+    #[test]
+    fn crossings_are_counted_and_many_links_do_not_stop_the_window() {
+        let shape = |rows, links| Shape { rows: [rows, Vec::new()], links, calls: Vec::new() };
+        let mut few = Rows::new(&shape(vec![vec![0, 1, 2], vec![3, 4, 5]], vec![(0, 5), (1, 4), (2, 3), (0, 3)]), 0, &|_| 100.0);
+        few.rows = vec![vec![0, 1, 2], vec![3, 4, 5]];
+        assert_eq!(few.crossings(), 3);
+        let all = (0..200).flat_map(|a| (200..400).map(move |b| (a, b))).collect();
+        let started = std::time::Instant::now();
+        Rows::new(&shape(vec![(0..200).collect(), (200..400).collect()], all), 0, &|_| 100.0);
+        assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
     }
 }

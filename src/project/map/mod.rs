@@ -167,7 +167,7 @@ pub fn read(project: &Project, since: Since, before: Option<Stamp>, cancelled: &
     for path in &working.files {
         scan.check()?;
         let small = root.join(path).symlink_metadata().is_ok_and(|m| m.is_file() && m.len() <= LONGEST as u64);
-        let secret = path.rsplit('/').next().is_some_and(|n| n.starts_with(".env"));
+        let secret = path.to_lowercase().split('/').any(|part| part.starts_with(".env"));
         texts.push(if small && !secret { disk.text(Path::new(path)).filter(|t| !t.contains('\0')) } else { None });
     }
     // What was deleted and not committed is not on the disk to be opened.
@@ -180,9 +180,14 @@ pub fn read(project: &Project, since: Since, before: Option<Stamp>, cancelled: &
     Ok(Some((map, now)))
 }
 
-/// The changed lines of a file since the commit the map was compared with.
-pub fn difference(project: &Project, base: &str, path: &str) -> Result<String, GitError> {
-    git::difference(&project.root, base, path, &Scan::wide(&|| false))
+/// The changed lines of a file since the commit the map was compared with. Git opens the file by
+/// its name, and by then it may be a link to another place: only lines of `text`, which was read
+/// inside the project, are given.
+pub fn difference(project: &Project, base: &str, path: &str, text: &str) -> Result<String, GitError> {
+    let diff = git::difference(&project.root, base, path, &Scan::wide(&|| false))?;
+    let lines: Vec<&str> = text.lines().collect();
+    let ours = compared(&diff).iter().all(|c| c.number.is_none_or(|n| n.checked_sub(1).and_then(|n| lines.get(n)) == Some(&c.text)));
+    if ours { Ok(diff) } else { Err(GitError::Untrusted) }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -435,7 +440,7 @@ pub(crate) mod tests {
         };
         std::fs::create_dir_all(dir.join("src")).unwrap();
         git(&["init", "-q"]);
-        for (name, text) in [("src/a.ts", "import './b';\n"), ("src/b.ts", "one\n"), (".env", "KEY=1\n"), (".env.local", "KEY=2\n"), ("gone.ts", "x\n")] { std::fs::write(dir.join(name), text).unwrap(); }
+        for (name, text) in [("src/a.ts", "import './b';\n"), ("src/b.ts", "one\n"), (".env", "KEY=1\n"), (".ENV.local", "KEY=2\n"), ("gone.ts", "x\n")] { std::fs::write(dir.join(name), text).unwrap(); }
         git(&["add", "-f", "."]);
         git(&["commit", "-q", "-m", "x"]);
         std::fs::write(dir.join("src/b.ts"), "one\ntwo\n").unwrap();
@@ -449,10 +454,37 @@ pub(crate) mod tests {
         assert_eq!((change("src/a.ts"), map.file("gone.ts")), (None, None));
         // What is in there is not for the screen.
         // The reader and the search only have this text, and without it nothing is compared.
-        for secret in [".env", ".env.local"] { assert!(map.files[map.file(secret).unwrap()].text.is_none()); }
+        for secret in [".env", ".ENV.local"] { assert!(map.files[map.file(secret).unwrap()].text.is_none()); }
         assert!(read(&project, Since::Head, Some(stamp), &|| false).unwrap().is_none());
-        let diff = difference(&project, map.base.as_deref().unwrap(), "src/b.ts").unwrap();
+        let b = map.files[map.file("src/b.ts").unwrap()].text.clone().unwrap();
+        let base = map.base.clone().unwrap();
+        // It became a link to something outside after it was read.
+        let outside = dir.with_extension("outside");
+        std::fs::write(&outside, "secret\n").unwrap();
+        std::fs::rename(dir.join("src/b.ts"), dir.join("src/kept")).unwrap();
+        std::fs::copy(&outside, dir.join("src/b.ts")).unwrap();
+        assert!(difference(&project, &base, "src/b.ts", &b).is_err());
+        std::fs::remove_file(&outside).unwrap();
+        std::fs::rename(dir.join("src/kept"), dir.join("src/b.ts")).unwrap();
+        let diff = difference(&project, &base, "src/b.ts", &b).unwrap();
         assert_eq!(compared(&diff).last().unwrap(), &Compared { side: Side::Added, number: Some(2), text: "two" });
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn what_is_new_is_new_in_a_young_project_too() {
+        let dir = std::env::temp_dir().join(format!("wyss-map-young-{}", std::process::id()));
+        let git = |args: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(&dir).args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]).args(args).output().unwrap().status.success());
+        std::fs::create_dir_all(&dir).unwrap();
+        git(&["init", "-q"]);
+        std::fs::write(dir.join("a.rs"), "one\n").unwrap();
+        git(&["add", "."]);
+        let project = Project { root: dir.clone(), has_git: true };
+        let change = |since| read(&project, since, None, &|| false).unwrap().unwrap().0.files[0].change;
+        let new = Some(Change { added: 1, removed: 0, new: true });
+        assert_eq!(change(Since::Head), new);
+        git(&["commit", "-q", "-m", "x"]);
+        assert_eq!((change(Since::Moment(1_000_000_000)), change(Since::Head)), (new, None));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

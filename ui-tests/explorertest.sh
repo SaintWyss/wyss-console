@@ -21,7 +21,8 @@ echo "import { total } from '../domain/total.js'; export class Pedidos { lista()
 echo 'export const total = 1;' >"$A/apps/api/src/modules/ventas/domain/total.ts"
 git -C "$A" init -q
 git -C "$A" add .
-git -C "$A" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qm x
+# De hace tiempo: lo de hoy saldría todo como nuevo.
+GIT_COMMITTER_DATE="2026-01-01T12:00:00" git -C "$A" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qm x
 cat >"$fixture/anota" <<'PY'
 #!/usr/bin/python3 -I
 import os, tty
@@ -39,7 +40,7 @@ click() { timeout 3 xdotool mousemove --window "$W" "$1" "$2" click 1; sleep 1; 
 key() { timeout 3 xdotool key "$1"; sleep 0.6; }
 shot() { timeout 5 import -window root "$S/explorador-$1.png"; }
 wrote() {
-    local got; got=$(cat "$fixture/escrito")
+    local got; got=$(cat "$fixture/escrito"; printf x); got=${got%x}   # un Enter al final también cuenta
     [[ $got == "$1" ]] || fail "$2: llegó «$got», esperaba «$1» (ver $S)"
     : >"$fixture/escrito"
 }
@@ -73,5 +74,12 @@ click 1120 122
 shot marcados
 click 480 31                      # Escribir 2 marcados
 wrote 'apps/api/src/modules/ventas/domain/recien.ts apps/api/src/modules/ventas/domain/total.ts ' "escribir los marcados"
+# Borrar el último archivo de la lista mientras se lee no cierra la ventana.
+find_file Pedidos.tsx
+click 980 122
+shot por-borrar
+rm "$A/apps/web/src/modulos/ventas/Pedidos.tsx"; sleep 4.5
+shot borrado
+timeout 3 xdotool getwindowname "$W" >/dev/null || fail "se cerró al borrar el archivo que se leía"
 grep -iE 'panicked|Gtk-CRITICAL' "$fixture/explorer.log" | grep -v 'a11y' && fail "la ventana avisó errores"
 echo "ok: el explorador escribe archivos, renglones y marcados, y ve lo nuevo"

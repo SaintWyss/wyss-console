@@ -68,6 +68,8 @@ struct Page {
     marked: RefCell<BTreeSet<String>>,
     /// The file in the reader, and whether its changes are shown.
     reading: Cell<Option<(usize, bool)>>,
+    /// How many times something was opened: an answer to an older one is late.
+    asked: Cell<usize>,
     seen: RefCell<Option<Seen>>,
     cwd: RefCell<Option<PathBuf>>,
     busy: Cell<bool>,
@@ -112,8 +114,10 @@ fn reference(root: &Path, cwd: Option<&Path>, path: &str, lines: Option<(usize, 
         Some((a, b)) => format!("{name}:{a}-{b}"),
         None => name,
     };
+    // Not even in quotes may it look like an option.
+    let name = if name.starts_with('-') { format!("./{name}") } else { name };
     let plain = |c: char| c.is_alphanumeric() || "/._-:+@,\\".contains(c);
-    if name.chars().all(plain) && !name.starts_with('-') { name } else { format!("'{}'", name.replace('\'', r"'\''")) }
+    if name.chars().all(plain) { name } else { format!("'{}'", name.replace('\'', r"'\''")) }
 }
 
 pub fn build(context: impl Fn() -> Context + 'static, write: impl Fn(String) + 'static) -> gtk::Box {
@@ -299,6 +303,7 @@ impl Page {
             listed: RefCell::default(),
             marked: RefCell::default(),
             reading: Cell::new(None),
+            asked: Cell::new(0),
             seen: RefCell::default(),
             cwd: RefCell::default(),
             busy: Cell::new(false),
@@ -378,7 +383,7 @@ impl Page {
 
     fn nothing(self: &Rc<Self>, why: &str) {
         *self.seen.borrow_mut() = None;
-        self.reading.set(None);
+        self.stop_reading();
         self.name.set_text(&tr("Explorer"));
         self.empty.set_text(why);
         self.dress_header(false);
@@ -391,16 +396,19 @@ impl Page {
     }
 
     fn take(self: &Rc<Self>, map: Rc<Map>, new: bool) {
-        let old = self.map.replace(map.clone());
+        let old = self.map.borrow().clone();
+        let reading = self.reading.get().filter(|_| !new).and_then(|(file, changes)| Some((file, map.file(&old.files[file].path)?, changes)));
+        // What it reads is not there any more, and its number would be of another file.
+        if reading.is_none() { self.stop_reading() }
+        self.map.replace(map.clone());
+        self.reading.set(reading.map(|(_, now, changes)| (now, changes)));
         self.dress_header(true);
         self.name.set_text(&map.name);
         self.name.set_tooltip_text(map.limited.then(|| tr("The project is too big: some files are not here or were not read.")).as_deref());
-        let reading = self.reading.get();
         if new {
             self.search.set_text("");
             *self.choice.borrow_mut() = Choice::default();
             self.marked.borrow_mut().clear();
-            self.stop_reading();
         } else {
             let kept = self.choice.borrow().carry(&old, &map);
             *self.choice.borrow_mut() = kept;
@@ -421,13 +429,11 @@ impl Page {
         self.tree.read(map.clone(), new);
         self.stack.set_visible_child_name("map");
         self.draw(new);
-        if let Some((file, changes)) = reading.filter(|_| !new) {
-            match map.file(&old.files[file].path) {
-                // Somebody is reading it: it only moves if it is another text.
-                Some(now) if map.files[now].text == old.files[file].text && map.files[now].change == old.files[file].change => self.reading.set(Some((now, changes))),
-                Some(now) => self.read(now, changes),
-                None => self.stop_reading(),
-            }
+        // Somebody is reading it: it only moves if it is another text.
+        if let Some((file, now, changes)) = reading
+            && (map.files[now].text != old.files[file].text || map.files[now].change != old.files[file].change || (changes && map.base != old.base))
+        {
+            self.read(now, changes);
         }
     }
 
@@ -695,6 +701,9 @@ impl Page {
         let first = self.reading.get().is_none();
         let changes = changes && f.change.is_some();
         self.reading.set(Some((file, changes)));
+        let asked = self.asked.get() + 1;
+        self.asked.set(asked);
+        self.reader.clear();
         if self.choice.borrow().file != Some(file) { self.go_quiet(file) }
         // The text takes the room of the side too.
         let room = self.split.width() + if self.side.is_visible() { self.side.width() } else { 0 };
@@ -717,11 +726,11 @@ impl Page {
         let Some(text) = f.text.clone() else { return self.fill_reader(Err(t!("This file cannot be shown here: it is not text, it is too long or it holds keys."))) };
         if !changes { return self.fill_reader(Ok((Text::Whole(&text), &query))) }
         let (Some(base), Some(seen)) = (map.base.clone(), self.seen.borrow().clone()) else { return self.fill_reader(Ok((Text::New(&text), &query))) };
-        let (page, path) = (self.clone(), f.path.clone());
+        let (page, path, whole) = (self.clone(), f.path.clone(), text.clone());
         glib::spawn_future_local(async move {
-            let diff = gio::spawn_blocking(move || map::difference(&seen.project, &base, &path)).await;
+            let diff = gio::spawn_blocking(move || map::difference(&seen.project, &base, &path, &whole)).await;
             // Something else is read by now.
-            if page.reading.get() != Some((file, true)) || !Rc::ptr_eq(&page.map.borrow(), &map) { return }
+            if page.reading.get().is_none() || page.asked.get() != asked { return }
             match diff {
                 Ok(Ok(diff)) if !diff.is_empty() => page.fill_reader(Ok((Text::Changes(&diff), &query))),
                 // Git does not know it yet.
@@ -842,7 +851,7 @@ mod tests {
         assert_eq!(named("/p/app/src", "src/a.ts", None), "a.ts");
         assert_eq!(named("/p/app/docs", "src/a.ts", None), "/p/app/src/a.ts");
         assert_eq!(named("/p/app", "a b/$(x)'.ts", None), r"'a b/$(x)'\''.ts'");
-        assert_eq!(named("/p/app", "-rf", None), "'-rf'");
+        assert_eq!(named("/p/app", "-rf", None), "./-rf");
     }
 
     #[test]
