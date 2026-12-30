@@ -591,11 +591,16 @@ pub fn chapters(project: &Project, dir: &Path) -> Vec<Chapter> {
     CHAPTERS.iter().filter_map(read).collect()
 }
 
-/// The files a chapter quotes that are not as they were when it was written.
-pub fn changed(project: &Project, chapter: &Chapter) -> Vec<String> {
-    let mut files = Files::new(&project.root);
-    let mut differs = |file: &str, digest: &str| files.read(Path::new(file)).is_none_or(|(data, _)| hash(&data) != digest);
-    chapter.files.iter().filter(|(file, digest)| differs(file, digest)).map(|(file, _)| file.clone()).collect()
+/// For each chapter, the files it quotes that are not as they were when it was written.
+pub fn changed(project: &Project, chapters: &[Chapter]) -> Vec<Vec<String>> {
+    // A file that several chapters quote is read once.
+    let mut now: BTreeMap<&str, Option<String>> = BTreeMap::new();
+    chapters.iter().map(|chapter| {
+        chapter.files.iter().filter(|(file, digest)| {
+            let found = now.entry(file).or_insert_with(|| Files::new(&project.root).read(Path::new(file)).map(|(data, _)| hash(&data)));
+            found.as_ref() != Some(digest)
+        }).map(|(file, _)| file.clone()).collect()
+    }).collect()
 }
 
 /// Moves when a quoted file may have changed, without reading any.
@@ -610,12 +615,12 @@ pub fn marks(project: &Project, chapters: &[Chapter]) -> Vec<Option<(SystemTime,
 /// What an agent needs to update only what changed.
 fn status(project: &Project, dir: &Path, out: &mut impl Write) -> io::Result<()> {
     let kept = chapters(project, dir);
+    let changed = changed(project, &kept);
     for name in CHAPTERS {
-        let Some(chapter) = kept.iter().find(|c| c.name == *name) else {
-            writeln!(out, "{name}: not written")?;
+        let Some((chapter, changed)) = kept.iter().zip(&changed).find(|(c, _)| c.name == *name) else {
+            writeln!(out, "{name}: {}", absent(dir, name))?;
             continue;
         };
-        let changed = changed(project, chapter);
         let at = chapter.head.as_deref().map(|head| format!(", written at commit {head}")).unwrap_or_default();
         if changed.is_empty() {
             writeln!(out, "{name}: up to date{at}")?;
@@ -626,11 +631,36 @@ fn status(project: &Project, dir: &Path, out: &mut impl Write) -> io::Result<()>
     Ok(())
 }
 
+fn absent(dir: &Path, name: &str) -> &'static str {
+    if dir.join(format!("{name}.json")).symlink_metadata().is_ok() { "saved but not readable, write it again" } else { "not written" }
+}
+
+/// Leaves out what `set` computes or supposes, so that what it took is never too long to go back.
+fn compact(value: &mut serde_json::Value) {
+    use serde_json::Value;
+    match value {
+        Value::Array(items) => items.iter_mut().for_each(compact),
+        Value::Object(fields) => {
+            fields.remove("line");
+            fields.values_mut().for_each(compact);
+            fields.retain(|_, v| match v {
+                Value::Null | Value::Bool(false) => false,
+                Value::String(s) => !s.is_empty(),
+                Value::Array(items) => !items.is_empty(),
+                _ => true,
+            });
+        }
+        _ => {}
+    }
+}
+
 /// A chapter as `set` takes it.
 fn show(project: &Project, dir: &Path, name: &str, out: &mut impl Write) -> io::Result<()> {
     let kept = chapters(project, dir).into_iter().find(|c| c.name == name);
-    let chapter = kept.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("{name} is not written")))?;
-    writeln!(out, "{}", serde_json::json!({ "blocks": chapter.blocks }))
+    let chapter = kept.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("{name}: {}", absent(dir, name))))?;
+    let mut value = serde_json::json!({ "blocks": chapter.blocks });
+    compact(&mut value);
+    write!(out, "{value}")
 }
 
 fn clear(dir: &Path, name: &str) -> io::Result<()> {

@@ -84,6 +84,8 @@ struct Page {
     /// The quoted files that changed, for each chapter.
     changed: RefCell<Vec<Vec<String>>>,
     seen: RefCell<Option<Seen>>,
+    /// The folder of the terminal the page was read for.
+    cwd: RefCell<Option<PathBuf>>,
     reading: Cell<bool>,
     agent: Cell<Option<bool>>,
     chosen: RefCell<String>,
@@ -128,6 +130,7 @@ pub fn build(context: impl Fn() -> Context + 'static, ask: impl Fn(String) + 'st
         changed: RefCell::default(),
         chapters: RefCell::default(),
         seen: RefCell::default(),
+        cwd: RefCell::default(),
         reading: Cell::new(false),
         agent: Cell::new(None),
         chosen: RefCell::new("overview".into()),
@@ -145,6 +148,8 @@ pub fn build(context: impl Fn() -> Context + 'static, ask: impl Fn(String) + 'st
     root.connect_map({
         let timer = timer.clone();
         move |_| {
+            // Opening the page compares the files themselves: their dates can be kept by a copy.
+            if let Some(seen) = page.seen.borrow_mut().as_mut() { seen.marks.clear(); }
             page.refresh();
             let page = page.clone();
             let source = glib::timeout_add_local(REFRESH, move || {
@@ -175,6 +180,7 @@ impl Page {
             return;
         }
         let (page, before, held) = (self.clone(), self.seen.borrow().clone(), self.chapters.borrow().clone());
+        let cwd = context.cwd.clone();
         glib::spawn_future_local(async move {
             let found = gio::spawn_blocking(move || {
                 let project = context.cwd.as_deref().and_then(project::detect);
@@ -188,21 +194,26 @@ impl Page {
                 if same && before.is_some_and(|b| b.marks == marks) {
                     return None;
                 }
-                let changed: Vec<_> = project.iter().flat_map(|p| chapters.iter().map(|c| report::changed(p, c))).collect();
+                let changed = project.as_ref().map(|p| report::changed(p, &chapters)).unwrap_or_default();
                 Some((Seen { project, stamp, marks }, chapters, changed, same))
             }).await;
             page.reading.set(false);
+            // Another terminal is in use by now: this is not its project.
+            if (page.context)().cwd != cwd {
+                return;
+            }
+            *page.cwd.borrow_mut() = cwd;
             if let Ok(Some((seen, chapters, changed, same))) = found {
                 *page.seen.borrow_mut() = Some(seen);
-                *page.chapters.borrow_mut() = chapters;
+                let before = page.chapters.replace(chapters);
                 *page.changed.borrow_mut() = changed;
                 // Work on the project moves the marks, not what is being read.
-                if same { page.show_actions() } else { page.show() }
+                if same { page.show_actions() } else { page.show(&before) }
             }
         });
     }
 
-    fn show_actions(&self) {
+    fn show_actions(self: &Rc<Self>) {
         let (written, agent) = (!self.chapters.borrow().is_empty(), self.agent.get() == Some(true));
         self.update.set_visible(written && agent);
         self.update.set_label(&tr(if self.to_review().is_empty() { t!("Update report") } else { t!("Update what changed") }));
@@ -236,10 +247,16 @@ impl Page {
         }
     }
 
+    /// The terminal in use may be another one since the page was read: what is on the page is not
+    /// for its agent.
+    fn request(self: &Rc<Self>, text: String) {
+        if (self.context)().cwd == *self.cwd.borrow() { (self.ask)(text) } else { self.refresh() }
+    }
+
     /// Asks only for what needs a review; for everything when nothing does.
-    fn ask_update(&self) {
+    fn ask_update(self: &Rc<Self>) {
         let review = self.to_review();
-        (self.ask)(if review.is_empty() { tr(REQUEST) } else { request_some(&review) });
+        self.request(if review.is_empty() { tr(REQUEST) } else { request_some(&review) });
     }
 
     fn export(self: &Rc<Self>) {
@@ -250,21 +267,31 @@ impl Page {
             .modal(true)
             .initial_name(trf("report-{name}.pdf", &[("name", &name)]))
             .build();
+        // What is on the page now: it may change while the dialog is open, and while GTK prints.
+        let subtitle = [self.commit.label(), self.written.label()].iter().filter(|t| !t.is_empty()).map(|t| t.as_str()).collect::<Vec<_>>().join("   ");
+        let (chapters, changed) = (self.chapters.borrow().clone(), self.changed.borrow().clone());
         let page = self.clone();
         dialog.save(window.clone().as_ref(), gio::Cancellable::NONE, move |result| {
-            let Some(path) = result.ok().and_then(|file| file.path()) else { return };
-            let subtitle = [page.commit.label(), page.written.label()].iter().filter(|t| !t.is_empty()).map(|t| t.as_str()).collect::<Vec<_>>().join("   ");
-            let done = pdf::export(&page.body, window.as_ref(), &page.name.label(), &subtitle, &page.chapters.borrow(), &page.changed.borrow(), &path);
+            let path = match result.map(|file| file.path()) {
+                Ok(Some(path)) => path,
+                Err(error) if error.matches(gtk::DialogError::Dismissed) || error.matches(gtk::DialogError::Cancelled) => return,
+                other => {
+                    let error = other.err().map(|e| e.message().to_string()).unwrap_or_else(|| tr("choose a folder of this computer"));
+                    page.note.set_label(&trf("Could not save the PDF: {error}", &[("error", &error)]));
+                    return;
+                }
+            };
+            let done = pdf::export(&page.body, window.as_ref(), &name, &subtitle, &chapters, &changed, &path);
             let file = path.file_name().unwrap_or_default().to_string_lossy();
             page.note.set_label(&match done {
                 Ok(()) => trf("Saved as {file}", &[("file", &file)]),
-                Err(error) => trf("Could not save the PDF: {error}", &[("error", error.message())]),
+                Err(error) => trf("Could not save the PDF: {error}", &[("error", &error)]),
             });
             page.note.set_tooltip_text(Some(&path.to_string_lossy()));
         });
     }
 
-    fn show_empty(&self) {
+    fn show_empty(self: &Rc<Self>) {
         clear(&self.body);
         self.rows.borrow_mut().clear();
         *self.main.borrow_mut() = None;
@@ -289,8 +316,8 @@ impl Page {
             if self.agent.get() == Some(true) {
                 let button = crate::personalization::button(t!("Generate report"), "action");
                 button.set_halign(gtk::Align::Center);
-                let ask = self.ask.clone();
-                button.connect_clicked(move |_| ask(tr(REQUEST)));
+                let page = Rc::downgrade(self);
+                button.connect_clicked(move |_| if let Some(page) = page.upgrade() { page.request(tr(REQUEST)) });
                 empty.append(&button);
             } else {
                 say(t!("Open an agent in this folder to generate it"), "hint");
@@ -299,7 +326,8 @@ impl Page {
         self.body.append(&empty);
     }
 
-    fn show(self: &Rc<Self>) {
+    /// `before`: the chapters that were on the page.
+    fn show(self: &Rc<Self>, before: &[Chapter]) {
         let chapters = self.chapters.borrow();
         let project = self.seen.borrow().as_ref().and_then(|s| s.project.clone());
         let name = project.as_ref().and_then(|p| p.root.file_name()).map(|n| n.to_string_lossy().into_owned());
@@ -314,13 +342,18 @@ impl Page {
         drop(chapters);
         self.show_actions();
         if !empty {
-            self.show_report();
+            self.show_report(before);
         }
     }
 
-    fn show_report(self: &Rc<Self>) {
-        clear(&self.body);
+    fn show_report(self: &Rc<Self>, before: &[Chapter]) {
         let chapters = self.chapters.borrow();
+        // Saving another chapter leaves the one being read where it was.
+        let read = self.chosen.borrow().clone();
+        let own = |all: &[Chapter]| all.iter().position(|c| c.name == read);
+        let kept = own(before).zip(own(&chapters)).is_some_and(|(a, b)| before[a] == chapters[b]);
+        let kept = self.main.borrow().clone().filter(|_| kept);
+        clear(&self.body);
         let list = vertical(0);
         let mut rows = Vec::new();
         for (group, entries) in GROUPS {
@@ -358,25 +391,36 @@ impl Page {
         // Its rows want all the width there is; the list does not.
         panel.set_hexpand(false);
         self.body.append(&panel);
-        let main = vertical(10);
-        main.add_css_class("report-main");
-        main.set_hexpand(true);
+        let reading = kept.is_some();
+        let main = kept.unwrap_or_else(|| {
+            let main = vertical(10);
+            main.add_css_class("report-main");
+            main.set_hexpand(true);
+            main
+        });
         self.body.append(&main);
         let chosen = self.chosen.borrow().clone();
         let key = rows.iter().find(|(key, ..)| *key == chosen).or(rows.first()).map(|(key, ..)| *key);
         *self.rows.borrow_mut() = rows;
         *self.main.borrow_mut() = Some(main);
         drop(chapters);
-        if let Some(key) = key {
-            self.choose(key);
+        match key {
+            Some(key) if reading => self.mark_current(key),
+            Some(key) => self.choose(key),
+            None => {}
         }
     }
 
-    fn choose(&self, key: &'static str) {
-        *self.chosen.borrow_mut() = key.into();
+    fn mark_current(&self, key: &str) {
         for (name, row, _) in self.rows.borrow().iter() {
             if *name == key { row.add_css_class("current"); } else { row.remove_css_class("current"); }
         }
+        self.show_marks();
+    }
+
+    fn choose(self: &Rc<Self>, key: &'static str) {
+        *self.chosen.borrow_mut() = key.into();
+        self.mark_current(key);
         let (chapters, main) = (self.chapters.borrow(), self.main.borrow());
         let (Some(chapter), Some(main)) = (chapters.iter().find(|c| c.name == key), main.as_ref()) else { return };
         clear(main);
@@ -387,8 +431,8 @@ impl Page {
         let update = crate::personalization::button(t!("Update this chapter"), "action");
         update.set_valign(gtk::Align::Center);
         update.connect_clicked({
-            let ask = self.ask.clone();
-            move |_| ask(request_some(&[key.to_string()]))
+            let page = Rc::downgrade(self);
+            move |_| if let Some(page) = page.upgrade() { page.request(request_some(&[key.to_string()])) }
         });
         for w in [name.upcast_ref::<gtk::Widget>(), files.upcast_ref(), update.upcast_ref()] {
             heading.append(w);

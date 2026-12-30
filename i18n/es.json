@@ -771,6 +771,8 @@
     "{count} quoted files changed": "Cambiaron {count} archivos citados",
     "Export PDF": "Exportar PDF",
     "report-{name}.pdf": "informe-{name}.pdf",
+    "the file is incomplete": "el archivo quedó incompleto",
+    "choose a folder of this computer": "elegí una carpeta de esta computadora",
     "Saved as {file}": "Guardado como {file}",
     "Could not save the PDF: {error}": "No se pudo guardar el PDF: {error}",
     "Open an agent in this folder to update it": "Abrí un agente en esta carpeta para actualizarlo",

@@ -273,7 +273,7 @@ fn report_says_which_chapters_quote_files_that_changed() {
     let point = |file: &str, quote: &str| text(json!({"text": "Stated", "cite": {"file": file, "text": quote}}));
     case.set("overview", &point("src/main.rs", "serve(8080)")).unwrap();
     case.set("risks", &point("new.rs", "fn added()")).unwrap();
-    let stale = || chapters(&case.project, &case.dir).iter().map(|c| changed(&case.project, c)).collect::<Vec<_>>();
+    let stale = || changed(&case.project, &chapters(&case.project, &case.dir));
     let kept = chapters(&case.project, &case.dir);
     let before = marks(&case.project, &kept);
     assert_eq!(stale(), [Vec::<String>::new(), vec![]]);
@@ -297,4 +297,25 @@ fn report_says_which_chapters_quote_files_that_changed() {
     save(&case.dir, &case.project, "overview", &mut &shown[..]).unwrap();
     assert_eq!(stale()[0], Vec::<String>::new());
     assert!(show(&case.project, &case.dir, "api", &mut Vec::new()).is_err());
+
+    // A damaged chapter is not an absent one.
+    fs::write(case.dir.join("risks.json"), "{").unwrap();
+    let mut out = Vec::new();
+    status(&case.project, &case.dir, &mut out).unwrap();
+    assert!(String::from_utf8(out).unwrap().contains("risks: saved but not readable"));
+}
+
+#[test]
+fn report_shows_nothing_longer_than_what_it_took() {
+    let case = case();
+    let mut graph = graph();
+    graph["blocks"][0]["nodes"][0]["initial"] = json!(true);
+    let api = json!({"blocks": [{"type": "api", "title": "API", "operations": [
+        {"group": "g", "name": "n", "summary": "s", "cite": cite()}]}]});
+    for (name, value) in [("architecture", graph), ("api", api), ("overview", text(json!({"text": "Inferred"})))] {
+        case.set(name, &value).unwrap();
+        let mut shown = Vec::new();
+        show(&case.project, &case.dir, name, &mut shown).unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&shown).unwrap(), value);
+    }
 }

@@ -415,8 +415,9 @@ fn arrange(shapes: &[Shape], links: &[Link], across: bool, seed: u32) -> Drawing
     for (k, link) in links.iter().enumerate().filter(|(_, l)| l.from == l.to) {
         let b = boxes[link.from];
         // Several on one box go one around the other.
-        let inside = links[..k].iter().filter(|l| l.from == link.from && l.to == l.from).count().min(6) as f64;
-        let (left, right) = (b.x + b.w * (0.3 - 0.04 * inside), b.x + b.w * (0.7 + 0.04 * inside));
+        let inside = links[..k].iter().filter(|l| l.from == link.from && l.to == l.from).count() as f64;
+        let wider = inside.min(6.0) * 0.04;
+        let (left, right) = (b.x + b.w * (0.3 - wider), b.x + b.w * (0.7 + wider));
         let top = b.y - 16.0 - 18.0 * inside;
         lines[k] = vec![(left, b.y), (left, top), (right, top), (right, b.y)];
         labels[k] = (link.text > 0.0).then_some((b.x + b.w / 2.0, top - 5.0));
@@ -524,6 +525,16 @@ mod tests {
                 assert!(near(b), "{point:?} is not on {b:?}");
             }
         }
+    }
+
+    #[test]
+    fn loops_on_one_box_are_told_apart() {
+        let links: Vec<_> = (0..17).map(|_| link(0, 0)).chain([link(0, 1)]).collect();
+        let d = draw(&[shape(100.0, 40.0); 2], &links, 1400.0, 720.0);
+        let mut tops: Vec<_> = d.lines[..17].iter().map(|line| (line[1].1 * 10.0) as i64).collect();
+        tops.sort_unstable();
+        tops.dedup();
+        assert_eq!(tops.len(), 17);
     }
 
     #[test]

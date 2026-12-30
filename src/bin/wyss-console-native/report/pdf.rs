@@ -3,6 +3,7 @@ use super::{changed_files, chapter_name, graph, title, with_source};
 use crate::i18n::tr;
 use crate::t;
 use gtk::{gdk, glib, graphene, pango, prelude::*};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use wyss_console::project::report::{Block, Chapter, Cite, Colors, Operation, Table};
 
@@ -103,7 +104,10 @@ impl Paper {
         self.pieces[from].fresh = true;
         if !changed.is_empty() {
             let note = format!("{}: {}", changed_files(changed.len()), changed.join(", "));
-            self.line(self.plain(&note, SANS, 8.5, false, WIDE), 0.0, 10.0, true, 0.7);
+            let note = self.plain(&note, SANS, 8.5, false, WIDE);
+            note.set_height(-4);
+            note.set_ellipsize(pango::EllipsizeMode::End);
+            self.line(note, 0.0, 10.0, true, 0.7);
         }
         for block in &chapter.blocks {
             self.line(self.plain(title(block), SANS, 12.0, true, WIDE), 0.0, 6.0, true, 1.0);
@@ -232,15 +236,28 @@ fn tall(layout: &pango::Layout) -> f64 {
     f64::from(layout.size().1) / f64::from(pango::SCALE)
 }
 
-/// On paper there is nothing to point at: the whole path is written.
+/// On paper there is nothing to point at: the whole path is written, or the end of a huge one.
 fn whole(cite: Option<&Cite>) -> String {
-    cite.map_or_else(|| tr("Inferred"), |cite| format!("{}:{}", cite.file, cite.line))
+    let Some(cite) = cite else { return tr("Inferred") };
+    let hidden = cite.file.chars().count().saturating_sub(200);
+    let shown: String = cite.file.chars().skip(hidden).collect();
+    format!("{}{shown}:{}", if hidden > 0 { "…" } else { "" }, cite.line)
+}
+
+/// GTK does not say when the disk filled up: a complete PDF ends with its mark.
+fn complete(path: &Path) -> std::io::Result<bool> {
+    let mut file = std::fs::File::open(path)?;
+    let length = file.metadata()?.len();
+    file.seek(SeekFrom::Start(length.saturating_sub(64)))?;
+    let mut end = Vec::new();
+    file.take(64).read_to_end(&mut end)?;
+    Ok(end.windows(5).any(|w| w == b"%%EOF"))
 }
 
 pub fn export(
     owner: &impl IsA<gtk::Widget>, window: Option<&gtk::Window>, name: &str, subtitle: &str,
     chapters: &[Chapter], changed: &[Vec<String>], path: &Path,
-) -> Result<(), glib::Error> {
+) -> Result<(), String> {
     // Its own context: letters go where the font says, not where the screen has a pixel.
     let context = owner.create_pango_context();
     context.set_round_glyph_positions(false);
@@ -283,12 +300,26 @@ pub fn export(
             node.draw(&context.cairo_context());
         }
     });
-    print.run(gtk::PrintOperationAction::Export, window).map(|_| ())
+    let done = print.run(gtk::PrintOperationAction::Export, window).map_err(|e| e.message().to_string())?;
+    if done != gtk::PrintOperationResult::Apply || !complete(path).map_err(|e| e.to_string())? {
+        return Err(tr("the file is incomplete"));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::paginate;
+    use super::{complete, paginate};
+
+    #[test]
+    fn a_pdf_cut_short_is_not_taken_as_saved() {
+        let path = std::env::temp_dir().join(format!("wyss-report-{}.pdf", std::process::id()));
+        std::fs::write(&path, b"%PDF-1.7 content\nstartxref\n9\n%%EOF\n").unwrap();
+        assert!(complete(&path).unwrap());
+        std::fs::write(&path, b"%PDF-1.7 cont").unwrap();
+        assert!(!complete(&path).unwrap());
+        std::fs::remove_file(&path).unwrap();
+    }
 
     #[test]
     fn a_heading_stays_with_what_it_names() {
