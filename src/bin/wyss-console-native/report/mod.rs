@@ -8,7 +8,7 @@ use crate::personalization::{clear, horizontal, label, scroll, single_line, vert
 use crate::t;
 use gtk::{gio, glib, prelude::*};
 use std::cell::{Cell, RefCell};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -16,7 +16,7 @@ use wyss_console::project::report::{self, Api, Block, Chapter, Cite, Colors, Ope
 use wyss_console::project::{self, Project};
 
 pub const CSS: &str = include_str!("report.css");
-pub const REQUEST: &str = t!(
+const REQUEST: &str = t!(
     "Write the technical report of this project in English: run wyss-panel report guide and follow what it says"
 );
 const REQUEST_SOME: &str = t!(
@@ -446,6 +446,19 @@ impl Page {
 
 fn chapter_name(key: &str) -> String {
     GROUPS.iter().flat_map(|g| g.1).find(|e| e.0 == key).map_or_else(|| key.into(), |e| tr(e.1))
+}
+
+/// What to ask the agent that works in `cwd`: the whole report, or only the chapters that quote
+/// something that changed. Nothing when it is up to date or there is no project. Reads files.
+pub fn request_for(cwd: &Path) -> Option<String> {
+    let project = project::detect(cwd)?;
+    let chapters = report::path(&project).map(|dir| report::chapters(&project, &dir)).unwrap_or_default();
+    if chapters.is_empty() {
+        return Some(tr(REQUEST));
+    }
+    let changed = report::changed(&project, &chapters);
+    let review: Vec<_> = chapters.iter().zip(changed).filter(|(_, files)| !files.is_empty()).map(|(c, _)| c.name.clone()).collect();
+    (!review.is_empty()).then(|| request_some(&review))
 }
 
 fn request_some(chapters: &[String]) -> String {

@@ -1776,8 +1776,8 @@ pub fn build(
         .build();
     let tools = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     tools.add_css_class("tools");
-    let project_btn = tool_button(Icon::Folder, &tr("Project (Ctrl+Shift+P)"));
-    project_btn.update_property(&[gtk::accessible::Property::Label(&tr("Project"))]);
+    let project_btn = tool_button(Icon::Report, &tr("Write or update the project report"));
+    project_btn.update_property(&[gtk::accessible::Property::Label(&tr("Write or update the project report"))]);
     tools.append(&project_btn);
     // The agent's buttons (Queue, Stop, Restart) and the pane's × go between Project and Launch.
     let pane_actions = gtk::Box::new(gtk::Orientation::Horizontal, 0);
@@ -1953,12 +1953,6 @@ pub fn build(
 
     {
         let weak = Rc::downgrade(&ui);
-        project_btn.connect_clicked(move |_| {
-            if let Some(ui) = weak.upgrade() { ui.toggle_project(); }
-        });
-    }
-    {
-        let weak = Rc::downgrade(&ui);
         ui.project.on_ask(move || {
             if let Some(ui) = weak.upgrade() {
                 ui.ask_project_agent();
@@ -2066,10 +2060,10 @@ pub fn build(
             }
         }
     });
-    report_button.connect_clicked({
+    let open_report: Rc<dyn Fn()> = Rc::new({
         let show_screen = show_screen.clone();
         let (ui, screens) = (Rc::downgrade(&ui), screens.downgrade());
-        move |_| {
+        move || {
             let (Some(ui), Some(screens)) = (ui.upgrade(), screens.upgrade()) else { return };
             ui.hide_launches();
             if screens.child_by_name("report").is_none() {
@@ -2090,6 +2084,38 @@ pub fn build(
                 screens.add_named(&crate::report::build(context, ask), Some("report"));
             }
             show_screen("report");
+        }
+    });
+    report_button.connect_clicked({
+        let open = open_report.clone();
+        move |_| open()
+    });
+    project_btn.connect_clicked({
+        let ui = Rc::downgrade(&ui);
+        move |button| {
+            let Some(ui) = ui.upgrade() else { return };
+            ui.hide_launches();
+            let context = ui.report_context();
+            // Without an agent, the page says what is missing.
+            let Some(cwd) = context.cwd.filter(|_| context.agent) else { return open_report() };
+            // A second click would type the request twice.
+            button.set_sensitive(false);
+            let (button, open) = (button.clone(), open_report.clone());
+            glib::spawn_future_local(async move {
+                let folder = cwd.clone();
+                let request = gtk::gio::spawn_blocking(move || crate::report::request_for(&folder)).await.ok().flatten();
+                if ui.report_context().cwd == Some(cwd) {
+                    match request {
+                        Some(request) => {
+                            ui.focus_terminal();
+                            ui.type_to_agent(request, |_| true);
+                        }
+                        None => open(),
+                    }
+                }
+                glib::timeout_future(std::time::Duration::from_secs(1)).await;
+                button.set_sensitive(true);
+            });
         }
     });
     let open_workspace = {

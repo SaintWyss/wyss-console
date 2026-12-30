@@ -34,6 +34,11 @@ click 25 56                       # Project report
 shot vacio
 [[ -f "$fixture/escrito" ]] || fail "control: el agente falso no arrancó (ver $S/informe-vacio.png)"
 grep -q 'report guide' "$fixture/escrito" && fail "control: el pedido ya estaba escrito"
+click 25 24
+click 1007 24                     # el botón de arriba: sin informe, lo pide entero
+grep -q 'Write the technical report' "$fixture/escrito" || fail "el botón de arriba no pidió el informe (ver $S/informe-vacio.png)"
+: >"$fixture/escrito"
+click 25 56
 click 623 478                     # Generate report
 shot pedido
 grep -q 'wyss-panel report guide' "$fixture/escrito" || fail "el botón no escribió el pedido (ver $S/informe-vacio.png)"
@@ -55,7 +60,8 @@ timeout 5 import -window root -crop 76x24+270+102 +repage "$S/informe-marca.png"
 amber=$(magick "$S/informe-marca.png" -fuzz 12% -fill black +opaque '#f5c044' -fill white -opaque '#f5c044' -format '%[fx:int(mean*w*h+.5)]' info:)
 (( amber > 5 )) || fail "sin marca en el capítulo que cita un archivo cambiado (ver $S/informe-revisar.png)"
 asked='Update these chapters of the technical report of this project in English: overview. Run wyss-panel report guide and follow what it says'
-for at in "1000 31" "1100 80"; do   # Update what changed, Update this chapter
+for at in "1000 31" "1100 80" "1007 24"; do   # Update what changed, Update this chapter, el de arriba
+    [[ $at != "1007 24" ]] || click 25 24
     : >"$fixture/escrito"
     # shellcheck disable=SC2086
     click $at
@@ -69,4 +75,11 @@ shot pdf
 pdftotext "$fixture/informe.pdf" - | grep -q 'La cuota es mensual' || fail "el PDF no tiene el texto del capítulo (ver $S/informe-pdf.png)"
 (cd "$HOME/app" && "$B" panel report show overview | "$B" panel report set overview) >/dev/null || fail "show no da lo que set recibe"
 (cd "$HOME/app" && "$B" panel report status) | grep -q '^overview: up to date' || fail "volver a guardar no quitó la marca"
+click 25 24; : >"$fixture/escrito"
+click 1007 24                     # al día: no pide nada y muestra el informe
+shot aldia
+[[ ! -s "$fixture/escrito" ]] || fail "pidió un informe que está al día"
+# La raya clara junto al ícono del informe: es la pantalla abierta.
+on=$(magick "$S/informe-aldia.png" -crop 4x10+4+51 +repage -colorspace gray -format '%[fx:maxima>0.6?1:0]' info:)
+[[ $on == 1 ]] || fail "no mostró el informe (ver $S/informe-aldia.png)"
 echo "OK informe: pide sin enviar, muestra solo lo que llega, marca lo que cambió y exporta el PDF"
