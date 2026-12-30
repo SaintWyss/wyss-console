@@ -49,7 +49,7 @@ export function rows(terminals, sessions) {
     const id = t.terminal.terminal_id, [kind, text] = SIGNALS[signals.get(id)] ?? ["", ""];
     const folder = (t.terminal.cwd ?? "").split("/").filter(Boolean).at(-1) ?? "/";
     const name = t.title || t.native?.agent_name || (t.terminal.shell ?? "").split("/").at(-1) || "Terminal";
-    return { id, name, folder: t.native?.project || folder, kind, text };
+    return { id, name, folder: t.native?.project || folder, cwd: t.terminal.cwd ?? "", kind, text };
   });
 }
 
@@ -69,7 +69,6 @@ export function usage(activity, now) {
       .map(s => [s.terminal_id, [meter("Contexto", s.context), ...of[s.agent].filter(Boolean)]])),
   };
 }
-export const waitingFirst = rows => rows.toSorted((a, b) => (b.kind === "waiting") - (a.kind === "waiting"));
 
 /** By project, each where its first terminal is in the computer. */
 export const groups = rows => [...Map.groupBy(rows, r => r.folder)];
@@ -151,5 +150,21 @@ export const FAILURES = {
   needs_review: "Cambiaron las instrucciones del proyecto. Abrilo una vez en la PC para revisarlas.",
   not_allowed: "La PC tiene una versión anterior de Wyss Console. Actualizala.",
   host_unavailable: "Wyss Console no está abierto en la PC.",
+  too_big: "Es demasiado grande para verlo en el celular.",
+  moved: "En la PC ese lanzamiento ahora abre otro proyecto. Volvé a entrar a Proyectos.",
 };
 export const failure = code => FAILURES[code] ?? "No se pudo completar. Probá de nuevo.";
+
+/** The terminals that are in the folder of a project or inside it. */
+export const ofProject = (rows, root) => rows.filter(r => r.cwd === root || r.cwd.startsWith(`${root}/`));
+
+const plain = text => (text ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+/** The entries of Arsenal with every word, whatever its accents; first those that have it in the name. */
+export function matching(entries, words) {
+  const all = plain(words).split(/\s+/).filter(Boolean), in_ = (text, list) => list.every(w => plain(text).includes(w));
+  return entries.filter(e => in_(`${e.name} ${e.line} ${e.group}`, all)).toSorted((a, b) => in_(b.name, all) - in_(a.name, all));
+}
+
+/** A text of a sheet in pieces: `code`, **bold** or neither. */
+export const rich = text => text.split(/(`[^`]+`|\*\*.+?\*\*)/).filter(Boolean)
+  .map(p => p.length > 2 && p.startsWith("`") && p.endsWith("`") ? ["code", p.slice(1, -1)] : p.length > 4 && p.startsWith("**") && p.endsWith("**") ? ["b", p.slice(2, -2)] : ["", p]);

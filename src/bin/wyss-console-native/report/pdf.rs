@@ -229,7 +229,7 @@ impl Paper {
             snap.save();
             snap.translate(&graphene::Point::new(((WIDE - sketch.width * scale) / 2.0) as f32, 0.0));
             snap.scale(scale as f32, scale as f32);
-            (sketch.paint)(&context, snap, &black(1.0));
+            sketch.paint(&context, snap, &black(1.0));
             snap.restore();
         });
     }

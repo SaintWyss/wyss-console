@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CHUNK, KEYS, bytes, chunks, control, failure, groups, keyBytes, links, newer, pasted, rows, usage, waitingFirst, whole } from "../web/logic.js";
+import { CHUNK, KEYS, bytes, chunks, control, failure, groups, keyBytes, links, newer, pasted, rows, usage, whole, matching, ofProject, rich } from "../web/logic.js";
 
 test("keys", () => {
   assert.equal(keyBytes("A", false), "\x1b[A");
@@ -26,12 +26,12 @@ test("text is split without losing a byte", () => {
   assert.deepEqual([...bytes("AP8=")], [0, 255]);
 });
 
-test("rows: closed ones out, who waits first", () => {
+test("rows: closed ones out, in the order of the computer", () => {
   const t = (terminal_id, title, state = "running", native = null) => ({ title, native, terminal: { terminal_id, state, cwd: "/home/x/proyecto", shell: "/bin/fish" } });
-  const list = waitingFirst(rows([t("1", null), t("2", "Claude", "running", { agent_name: "Claude", project: "agro" }), t("3", "x", "exited")], [{ terminal_id: "2", signal: "question" }]));
+  const list = rows([t("1", null), t("2", "Claude", "running", { agent_name: "Claude", project: "agro" }), t("3", "x", "exited")], [{ terminal_id: "2", signal: "question" }]);
   assert.deepEqual(list, [
-    { id: "2", name: "Claude", folder: "agro", kind: "waiting", text: "Te espera" },
-    { id: "1", name: "fish", folder: "proyecto", kind: "", text: "" },
+    { id: "1", name: "fish", folder: "proyecto", cwd: "/home/x/proyecto", kind: "", text: "" },
+    { id: "2", name: "Claude", folder: "agro", cwd: "/home/x/proyecto", kind: "waiting", text: "Te espera" },
   ]);
   assert.equal(rows([t("1", "a")], undefined)[0].text, "");
 });
@@ -140,4 +140,22 @@ test("terminals go by project, in the order of the computer", () => {
 test("a link stops at a character that could disguise its address", () => {
   for (const hidden of ["\u200b", "\u200f", "\u202e", "\u2060", "\u2066", "\ufeff"])
     assert.deepEqual(links([{ text: `https://example.com/${hidden}moc.knab` }]), ["https://example.com/"], hidden.codePointAt(0).toString(16));
+});
+
+test("a project has the terminals of its folder and of those inside, not of one with a longer name", () => {
+  const all = ["/p/agro", "/p/agro/apps", "/p/agro-visitas", ""].map((cwd, id) => ({ id, cwd }));
+  assert.deepEqual(ofProject(all, "/p/agro").map(r => r.id), [0, 1]);
+  assert.equal(rows([{ terminal: { terminal_id: "t", state: "running" } }])[0].cwd, "");
+});
+
+test("the search of Arsenal takes every word without accents and puts names first", () => {
+  const all = [{ name: "taste", line: "Diseño como impeccable", group: "Frontend" }, { name: "impeccable", line: "Diseño de pantallas", group: "Frontend" }, { name: "pdf", line: null, group: "Documentos" }];
+  assert.deepEqual(matching(all, "impeccable").map(e => e.name), ["impeccable", "taste"]);
+  assert.deepEqual(matching(all, " diseno PANTALLAS").map(e => e.name), ["impeccable"]);
+  assert.deepEqual(matching(all, "nada"), []);
+});
+
+test("a sheet's text comes in pieces and a lone mark stays as it is", () => {
+  assert.deepEqual(rich("usa `a` y **b**"), [["", "usa "], ["code", "a"], ["", " y "], ["b", "b"]]);
+  assert.deepEqual(rich("2 * 3 ` 4"), [["", "2 * 3 ` 4"]]);
 });

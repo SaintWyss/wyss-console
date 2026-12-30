@@ -299,10 +299,11 @@ impl Daemon {
             "app" => json!({"ok": self.app()}),
             "app_read" => self.app_read(&params).unwrap_or_else(|| error("bad_request")),
             "launches" => self.launches(&["launches"]).await,
+            "launch" if !params["root"].is_null() && !params["root"].is_string() => error("bad_request"),
             "launch" => match params["id"].as_str() {
                 Some(id) => {
                     let Ok(_one) = self.launching.try_lock() else { return error("busy") };
-                    let args = ["launch", id];
+                    let args: Vec<&str> = ["launch", id].into_iter().chain(params["root"].as_str()).collect();
                     // It may take minutes: without access it is stopped before it opens anything.
                     tokio::select! {
                         biased;
@@ -311,6 +312,12 @@ impl Daemon {
                     }
                 }
                 None => error("bad_request"),
+            },
+            "projects" | "arsenal" | "presets" => self.launches(&[op]).await,
+            "project" | "sheet" | "chapter" => match (params["id"].as_str(), params["name"].as_str()) {
+                (Some(id), Some(name)) if op == "chapter" => self.launches(&[op, id, name]).await,
+                (Some(id), None) if op != "chapter" => self.launches(&[op, id]).await,
+                _ => error("bad_request"),
             },
             // A shell in the owner's folder. What else the host accepts here is not for a phone.
             "term_create" => self.host(op, json!({"size": params["size"]})).await,
@@ -332,13 +339,15 @@ impl Daemon {
         }
     }
 
-    /// `wyss-console remote …`: the window's own code reads, checks and opens the launch.
+    /// `wyss-console remote …`: the window's own code reads the pages, and checks and opens a launch.
     async fn launches(&self, args: &[&str]) -> Value {
         let run = tokio::process::Command::new(&self.console)
             .arg("remote").args(args).current_dir("/")
             .stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null())
             .kill_on_drop(true).output();
         match timeout(LAUNCH, run).await {
+            // The phone drops the whole link with an answer over its limit.
+            Ok(Ok(out)) if out.stdout.len() > MAX_ANSWER => error("too_big"),
             Ok(Ok(out)) => serde_json::from_slice(&out.stdout).unwrap_or_else(|_| error("outcome_unknown")),
             Ok(Err(_)) => error("internal"),
             Err(_) => error("outcome_unknown"),

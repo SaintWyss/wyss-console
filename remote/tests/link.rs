@@ -229,12 +229,28 @@ async fn a_new_terminal_takes_only_a_size_and_launches_go_through_the_window_pro
     phone.call(rig.addr.clone(), "term_create", json!({"size": {"rows": 24, "cols": 80}, "cwd": "/etc", "title": "x"})).await;
     assert_eq!(rig.seen.lock().unwrap().last().unwrap(), &("term_create".into(), json!({"size": {"rows": 24, "cols": 80}})));
     let console = rig.dir.join("bin/console");
-    std::fs::write(&console, "#!/bin/sh\nprintf '{\"ok\":\"%s|%s|%s|%s\"}' \"$#\" \"$1\" \"$2\" \"$3\"\n").unwrap();
+    std::fs::write(&console, "#!/bin/sh\nprintf '{\"ok\":\"%s|%s|%s|%s|%s\"}' \"$#\" \"$1\" \"$2\" \"$3\" \"$4\"\n").unwrap();
     std::fs::set_permissions(&console, std::fs::Permissions::from_mode(0o700)).unwrap();
-    assert_eq!(phone.call(rig.addr.clone(), "launches", json!({})).await["ok"], "2|remote|launches|");
+    assert_eq!(phone.call(rig.addr.clone(), "launches", json!({})).await["ok"], "2|remote|launches||");
     // The id is one argument, whatever it carries.
-    assert_eq!(phone.call(rig.addr.clone(), "launch", json!({"id": "a; rm -rf x"})).await["ok"], "3|remote|launch|a; rm -rf x");
+    assert_eq!(phone.call(rig.addr.clone(), "launch", json!({"id": "a; rm -rf x"})).await["ok"], "3|remote|launch|a; rm -rf x|");
+    assert_eq!(phone.call(rig.addr.clone(), "launch", json!({"id": "a", "root": "/h/b c"})).await["ok"], "4|remote|launch|a|/h/b c");
+    assert_eq!(code_of(&phone.call(rig.addr.clone(), "launch", json!({"id": "a", "root": 3})).await), "bad_request");
     assert_eq!(code_of(&phone.call(rig.addr.clone(), "launch", json!({})).await), "bad_request");
+    for op in ["projects", "arsenal", "presets"] {
+        assert_eq!(phone.call(rig.addr.clone(), op, json!({"id": "x"})).await["ok"], format!("2|remote|{op}||"));
+    }
+    for op in ["project", "sheet"] {
+        assert_eq!(phone.call(rig.addr.clone(), op, json!({"id": "a; rm -rf x"})).await["ok"], format!("3|remote|{op}|a; rm -rf x|"));
+        assert_eq!(code_of(&phone.call(rig.addr.clone(), op, json!({})).await), "bad_request");
+        assert_eq!(code_of(&phone.call(rig.addr.clone(), op, json!({"id": "x", "name": "y"})).await), "bad_request");
+    }
+    assert_eq!(phone.call(rig.addr.clone(), "chapter", json!({"id": "a", "name": "risks"})).await["ok"], "4|remote|chapter|a|risks");
+    assert_eq!(code_of(&phone.call(rig.addr.clone(), "chapter", json!({"id": "a"})).await), "bad_request");
+    // One over the limit is said, and the link goes on.
+    std::fs::write(&console, "#!/bin/sh\nprintf '{\"ok\":\"'\nhead -c 1100000 /dev/zero | tr '\\0' a\nprintf '\"}'\n").unwrap();
+    assert_eq!(code_of(&phone.call(rig.addr.clone(), "sheet", json!({"id": "a"})).await), "too_big");
+    assert_eq!(phone.call(rig.addr.clone(), "term_list", json!({})).await["ok"], "term_list");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -248,7 +264,7 @@ async fn the_second_key_only_hears_the_news_and_goes_with_its_phone() {
     let own = rig.status().await["phones"][0]["id"].clone();
     assert_eq!(code_of(&phone.call(rig.addr.clone(), "watcher", json!({"id": own})).await), "bad_request");
     assert_eq!(phone.call(rig.addr.clone(), "watcher", json!({"id": id})).await, json!({"ok": null}));
-    for op in ["term_list", "term_write", "term_create", "launch", "watcher", "hello", "native_activity"] {
+    for op in ["term_list", "term_write", "term_create", "launch", "watcher", "hello", "native_activity", "projects", "chapter", "arsenal", "sheet", "presets"] {
         assert_eq!(code_of(&watcher.call(rig.addr.clone(), op, json!({"id": null})).await), "not_allowed", "{op}");
     }
     // Quiet until something happens; Claude's signal is in the turn and Codex's beside it.

@@ -262,6 +262,26 @@ fn today() -> u64 {
     wyss_console::native::store::now() / 86_400
 }
 
+/// The same list for a linked phone.
+pub fn for_phone() -> serde_json::Value {
+    let (data, today) = (Data::load(), today());
+    rows(&data, None).iter().flat_map(|(group, list)| list.iter().map(|row| serde_json::json!({
+        "key": row.key, "name": row.name, "line": row.line, "group": group_label(group), "used": last_used(&data, row, today),
+    })).collect::<Vec<_>>()).collect()
+}
+
+/// One entry for a linked phone: its sheet, or what its own file says of it.
+pub fn sheet_for_phone(key: &str) -> Option<serde_json::Value> {
+    let (data, today) = (Data::load(), today());
+    let row = rows(&data, None).into_iter().flat_map(|(_, list)| list).find(|row| row.key == key)?;
+    let sheet = sheet_of(&data, &row);
+    Some(serde_json::json!({
+        "name": row.name, "line": row.line, "used": last_used(&data, &row, today),
+        "sections": sheet.map(|sheet| &sheet.sections).into_iter().flatten().collect::<Vec<_>>(),
+        "description": sheet.is_none().then(|| data.arsenal.items[row.members[0]].description.clone()),
+    }))
+}
+
 /// What moves with a row: a package goes whole, also what the agent filter hides.
 fn moved_items<'a>(items: &'a [Item], row: &Row) -> Vec<&'a Item> {
     if row.package {

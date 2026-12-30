@@ -29,7 +29,7 @@ pub struct Sheet {
 /// A titled block. It carries one of: a paragraph, a list, numbered steps, or a table whose rows
 /// have the same number of cells (the columns' count, or the first row's without columns); a row
 /// with only its first cell set heads the rows below it. Text marks `code` and **bold**.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Section {
     pub heading: String,

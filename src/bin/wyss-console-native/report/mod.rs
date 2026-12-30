@@ -1,6 +1,6 @@
 //! The technical report of the project of the terminal in use: what `wyss-panel report` kept.
 mod diagram;
-mod graph;
+pub mod graph;
 mod pdf;
 
 use crate::i18n::{tr, trf};
@@ -444,7 +444,7 @@ impl Page {
     }
 }
 
-fn chapter_name(key: &str) -> String {
+pub fn chapter_name(key: &str) -> String {
     GROUPS.iter().flat_map(|g| g.1).find(|e| e.0 == key).map_or_else(|| key.into(), |e| tr(e.1))
 }
 

@@ -5,7 +5,7 @@ mod view;
 
 pub const CSS: &str = include_str!("arsenal.css");
 pub use enroll::start as start_enroll;
-pub use view::{build, build_sync, refresh_page};
+pub use view::{for_phone, sheet_for_phone, build, build_sync, refresh_page};
 
 /// Applies what the owner's other computers changed while a window is open, whatever page it shows.
 pub fn start_sync() {

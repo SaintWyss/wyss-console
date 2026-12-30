@@ -176,7 +176,7 @@ pub struct LaunchScan {
 }
 
 /// A project folder accepted by the same checks Configuration applies, or `None`.
-pub(crate) fn validate_project_process(path: &Path) -> Option<PathBuf> {
+pub fn validate_project_process(path: &Path) -> Option<PathBuf> {
     let env = Environment::from_process(None)?;
     super::project::validate(&env, path).ok()
 }

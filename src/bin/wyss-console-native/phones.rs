@@ -10,7 +10,7 @@ use gtk::{gdk, gio, glib};
 use serde_json::{Value, json};
 
 use crate::i18n::{tr, trf};
-use crate::{launches, native};
+use crate::{launches, native, phone_pages};
 use crate::personalization::{button, clear, horizontal, label, vertical};
 use crate::t;
 
@@ -34,13 +34,24 @@ fn ctl(op: &str, arg: &str) -> Result<Value, String> {
 }
 
 /// `wyss-console remote launches` and `wyss-console remote launch ID`, asked by `wyss-remote`. The
-/// phone names a saved launch and nothing else; what the owner has not approved here does not start.
+/// phone names a saved launch, and the project it expects it to open when it brings a request for it; what the owner has not approved here does not start.
+/// The rest are the pages it can read: see `phone_pages`.
 pub fn command(args: &[String]) -> Value {
     let service = wyss_console::settings::SettingsService::from_environment();
-    crate::i18n::set(crate::settings::language(crate::settings::Snapshot::load(&service).preferences()));
-    let answer = match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    // The app is in Spanish, whatever this computer's window speaks.
+    let own = matches!(args[..], ["launches" | "launch", ..]);
+    crate::i18n::set(if own { crate::settings::language(crate::settings::Snapshot::load(&service).preferences()) } else { crate::i18n::Lang::Es });
+    let answer = match args[..] {
         ["launches"] => saved(),
-        ["launch", id] => launch(id),
+        ["launch", id] => launch(id, None),
+        ["launch", id, root] => launch(id, Some(root)),
+        ["projects"] => Ok(phone_pages::projects()),
+        ["project", id] => phone_pages::project(id),
+        ["chapter", id, name] => phone_pages::chapter(id, name),
+        ["arsenal"] => Ok(crate::arsenal::for_phone()),
+        ["sheet", key] => crate::arsenal::sheet_for_phone(key).ok_or_else(|| json!({"code": "bad_request"})),
+        ["presets"] => phone_pages::presets(),
         _ => Err(json!({"code": "bad_request"})),
     };
     answer.map_or_else(|err| json!({"err": err}), |ok| json!({"ok": ok}))
@@ -61,9 +72,13 @@ fn system() -> launches::System {
     launches::System::here()
 }
 
-fn launch(id: &str) -> Result<Value, Value> {
+fn launch(id: &str, root: Option<&str>) -> Result<Value, Value> {
     let folder = launches::folder().ok_or_else(|| json!({"code": "internal"}))?;
     let (launch, print) = launches::get_with_fingerprint(&folder, id, &system()).map_err(refused)?;
+    // The fingerprint keeps it the same until it opens.
+    if root.is_some_and(|root| phone_pages::root(&launch).is_none_or(|now| now != std::path::Path::new(root))) {
+        return Err(json!({"code": "moved"}));
+    }
     let socket = wyss_console::host::server::socket_path().ok_or_else(|| json!({"code": "host_unavailable"}))?;
     let host = crate::host::Host::new(socket);
     let home = native::launcher(&host).map_err(|e| refused(native::Refusal::from(e).0))?.home

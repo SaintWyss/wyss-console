@@ -62,6 +62,21 @@ call launches '{}' > launches.json; [[ $(get ok 0 id < launches.json) == ajeno ]
 [[ $(call launch '{"id":"ajeno"}' | get err code) == needs_approval ]] || fail "un lanzamiento sin aprobar no pidió la PC: $(call launch '{"id":"ajeno"}')"
 [[ $(call launch '{"id":"../../../etc/passwd"}' | get err code) == refused ]] || fail "aceptó una ruta como lanzamiento"
 sleep 1; [[ ! -e $HOME/no-debia ]] || fail "corrió sin aprobación"
+# Las páginas: el proyecto de un lanzamiento con su informe, y nada que no sea un capítulo o un lanzamiento.
+mkdir -p "$HOME/app"; git -C "$HOME/app" init -q; echo 'La cuota es por mes.' > "$HOME/app/LEEME.md"
+printf 'name = "App"\ndirectory = "~/app"\n[session]\nagent = "claude_code"\n' > "$folder/app.toml"
+printf '%s' '{"blocks":[{"type":"text","title":"Qué es","points":[{"text":"La cuota es mensual","cite":{"file":"LEEME.md","text":"La cuota es por mes."}}]}]}' |
+    (cd "$HOME/app" && "$B" panel report set overview) >/dev/null
+[[ $(call projects '{}' | get ok 0 name) == App ]] || fail "no llegó el proyecto: $(call projects '{}')"
+[[ $(call project '{"id":"app"}' | get ok chapters 0 name) == "Visión general" ]] || fail "no llegó el informe"
+[[ $(call chapter '{"id":"app","name":"overview"}' | get ok blocks 0 points 0 cite) == LEEME.md:1 ]] || fail "no llegó el capítulo"
+[[ $(call chapter '{"id":"app","name":"../overview"}' | get err code) == bad_request ]] || fail "aceptó una ruta como capítulo"
+[[ $(call project '{"id":"../app"}' | get err code) == bad_request ]] || fail "aceptó una ruta como proyecto"
+mkdir -p "$HOME/otra"; git -C "$HOME/otra" init -q
+[[ $(call launch "{\"id\":\"app\",\"root\":\"$HOME/otra\"}" | get err code) == moved ]] || fail "abrió otro proyecto con el pedido"
+[[ $(call launch "{\"id\":\"app\",\"root\":\"$HOME/app\"}" | get ok title) == App ]] || fail "no abrió el proyecto del pedido"
+call arsenal '{}' | get ok >/dev/null || fail "no llegó Arsenal"
+[[ $(call presets '{}' | get ok presets) == "[]" ]] || fail "sin biblioteca no tenía que haber presets"
 before=$(terminals | wc -l)
 call term_close "{\"terminal_id\":\"$new\"}" >/dev/null
 sleep 4; timeout 5 import -window root "$S/phones-closed.png"
