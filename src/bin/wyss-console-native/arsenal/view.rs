@@ -266,7 +266,8 @@ fn today() -> u64 {
 pub fn for_phone() -> serde_json::Value {
     let (data, today) = (Data::load(), today());
     rows(&data, None).iter().flat_map(|(group, list)| list.iter().map(|row| serde_json::json!({
-        "key": row.key, "name": row.name, "line": row.line, "group": group_label(group), "used": last_used(&data, row, today),
+        "key": row.key, "name": row.name, "line": row.line, "group": group_label(group),
+        "area": tree::find(group).map_or_else(|| group_label(group), |(area, _)| named(tree::TREE[area].en, tree::TREE[area].es)), "used": last_used(&data, row, today),
     })).collect::<Vec<_>>()).collect()
 }
 

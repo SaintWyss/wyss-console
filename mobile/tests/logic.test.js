@@ -149,7 +149,7 @@ test("a project has the terminals of its folder and of those inside, not of one 
 });
 
 test("the search of Arsenal takes every word without accents and puts names first", () => {
-  const all = [{ name: "taste", line: "Diseño como impeccable", group: "Frontend" }, { name: "impeccable", line: "Diseño de pantallas", group: "Frontend" }, { name: "pdf", line: null, group: "Documentos" }];
+  const all = [{ name: "taste", line: "Diseño como impeccable", group: "Frontend" }, { name: "impeccable", line: "Diseño de pantallas", group: "Frontend" }, { name: "pdf", line: null, group: "Documentos", area: "Conocimiento y contenido" }];
   assert.deepEqual(matching(all, "impeccable").map(e => e.name), ["impeccable", "taste"]);
   assert.deepEqual(matching(all, " diseno PANTALLAS").map(e => e.name), ["impeccable"]);
   assert.deepEqual(matching(all, "nada"), []);

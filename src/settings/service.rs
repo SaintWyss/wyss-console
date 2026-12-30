@@ -147,6 +147,14 @@ impl SettingsService {
         Self::view(&self.lock())
     }
 
+    /// Reads the file again: a linked phone changes it from another process.
+    pub fn reload(&self) -> SettingsView {
+        let mut state = self.lock();
+        let now = Self::open(self.store.clone());
+        *state = State { ..*now.lock() };
+        Self::view(&state)
+    }
+
     /// Replaces the preferences with `next`, saved first and in force after.
     pub fn update(&self, next: Preferences) -> Result<SettingsView, SettingsError> {
         next.validate()

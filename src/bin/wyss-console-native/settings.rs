@@ -208,6 +208,37 @@ fn persist(
     }
 }
 
+/// The preferences a linked phone can change: closed words and a bounded number, by name.
+fn phone_options(name: &str) -> Option<Vec<(String, String, Change)>> {
+    let word = |value: serde_json::Value| value.as_str().unwrap_or_default().to_owned();
+    Some(match name {
+        "theme" => crate::theme::ALL.map(|v| (word(serde_json::json!(v)), tr(theme_label(v)), Change::Theme(v))).to_vec(),
+        "font" => FONT_SIZE.map(|v| (v.to_string(), format!("{v} px"), Change::Font(v))).collect(),
+        "cursor" => CURSORS.into_iter().zip([t!("Block"), t!("Bar"), t!("Underline")])
+            .map(|(v, label)| (word(serde_json::json!(v)), tr(label), Change::Cursor(v))).collect(),
+        "language" => LANGUAGES.into_iter().zip(["English", "Español"])
+            .map(|(v, label)| (word(serde_json::json!(v)), label.to_owned(), Change::Language(v))).collect(),
+        _ => return None,
+    })
+}
+
+/// Those preferences with what each can be and what it is now.
+pub(super) fn for_phone(service: &SettingsService) -> serde_json::Value {
+    let now = Snapshot::load(service).values;
+    ["theme", "font", "cursor", "language"].into_iter().map(|name| {
+        let options = phone_options(name).unwrap_or_default();
+        let value = options.iter().find(|(_, _, change)| now.change(*change) == now).map(|(value, ..)| value.clone());
+        serde_json::json!({"name": name, "value": value, "options": options.iter()
+            .map(|(value, label, _)| serde_json::json!({"value": value, "label": label})).collect::<Vec<_>>()})
+    }).collect()
+}
+
+/// Changes one. Without an answer, that is not one of them or not one of its values.
+pub(super) fn change_from_phone(service: &SettingsService, name: &str, value: &str) -> Option<Result<serde_json::Value, String>> {
+    let (.., change) = phone_options(name)?.into_iter().find(|(known, ..)| known == value)?;
+    Some(persist(service, Snapshot::load(service).values, change).map(|_| for_phone(service)).map_err(|error| tr(failure_text(error))))
+}
+
 #[derive(Clone)]
 pub(super) struct Snapshot {
     view: SettingsView,
@@ -528,7 +559,7 @@ fn dropdown(texts: &[String]) -> gtk::DropDown {
     result
 }
 
-fn theme_label(theme: Theme) -> &'static str {
+pub(super) fn theme_label(theme: Theme) -> &'static str {
     match theme {
         Theme::Dark => t!("Dark"),
         Theme::Light => t!("Light"),
@@ -625,6 +656,27 @@ impl Page {
             self.notice.remove_css_class("settings-error");
         }
         self.editable(storage != Storage::Newer, true);
+    }
+
+    /// Takes what the file holds now, if another process changed it.
+    fn reread(self: &Rc<Self>) {
+        if self.saving.get() {
+            let page = Rc::downgrade(self);
+            glib::timeout_add_local_once(std::time::Duration::from_millis(200), move || if let Some(page) = page.upgrade() { page.reread() });
+            return;
+        }
+        let view = self.service.reload();
+        let mut values = self.values.get();
+        if values.shared == view.preferences && self.storage.get() == view.storage {
+            return;
+        }
+        values.shared = view.preferences;
+        // The controls that move here are not the owner asking for a change.
+        self.saving.set(true);
+        self.values.set(values);
+        (self.apply)(view.preferences);
+        self.display(view.storage, preferences_file_exists());
+        self.saving.set(false);
     }
 
     fn editable(&self, edit: bool, reset: bool) {
@@ -928,8 +980,13 @@ pub(super) fn build(
             });
         }
     });
+    let monitor = crate::prefs::path().and_then(|path| gio::File::for_path(path).monitor_file(gio::FileMonitorFlags::WATCH_MOVES, gio::Cancellable::NONE).ok());
+    if let Some(monitor) = &monitor {
+        let page = Rc::downgrade(&page);
+        monitor.connect_changed(move |_, _, _, _| if let Some(page) = page.upgrade() { page.reread() });
+    }
     root.connect_destroy(move |_| {
-        let _ = &page;
+        let _ = (&page, &monitor);
     });
     (root, values.landing, sections)
 }
@@ -1249,6 +1306,18 @@ mod tests {
         assert_eq!(json, current.shared);
         let reopened = SettingsService::from_environment().read();
         assert_eq!(Values::new(reopened.preferences, reopened.storage), current);
+        // A phone changes one of them from another process, and this one finds out.
+        let other = SettingsService::from_environment();
+        let answer = change_from_phone(&other, "theme", "nord").unwrap().unwrap();
+        assert_eq!(answer[0]["value"], "nord");
+        assert_eq!((answer[1]["value"].as_str(), answer[2]["value"].as_str(), answer[3]["value"].as_str()), (Some("22"), Some("bar"), Some("es")));
+        assert_eq!(service.read().preferences.interface.theme, AppearanceTheme::Light);
+        current = current.change(Change::Theme(AppearanceTheme::Nord));
+        assert_eq!(service.reload().preferences, current.shared);
+        for (name, value) in [("theme", "nope"), ("font", "99"), ("font", "-1"), ("scrollback", "1"), ("reset", "")] {
+            assert!(change_from_phone(&other, name, value).is_none(), "{name} {value}");
+        }
+        assert_eq!(service.reload().preferences, current.shared);
         let reset = persist(&service, current, Change::Reset).unwrap();
         assert_eq!(reset.preferences, Preferences::default());
         assert!(!file.exists());

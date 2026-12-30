@@ -56,7 +56,7 @@ new=$(call term_create '{"size":{"rows":24,"cols":80},"cwd":"/etc"}' | get ok te
 [[ $(host term_status "{\"terminal_id\":\"$new\"}" | get ok cwd) == "$HOME" ]] || fail "la terminal nueva no abrió en la carpeta personal"
 sleep 6; timeout 5 import -window root "$S/phones-adopted.png"
 timeout 3 xdotool type 'pwd > "$HOME/foco-$PPID"'; timeout 3 xdotool key ctrl+c
-folder="$XDG_CONFIG_HOME/wyss-console/launch"; mkdir -p "$folder"
+folder="$XDG_CONFIG_HOME/wyss-console/launch"; mkdir -p -m 700 "${folder%/*}"; mkdir -p "$folder"
 printf 'name = "Sin aprobar"\ndirectory = "~"\ncommands = ["touch $HOME/no-debia"]\n' > "$folder/ajeno.toml"
 call launches '{}' > launches.json; [[ $(get ok 0 id < launches.json) == ajeno ]] || fail "no llegaron los lanzamientos: $(cat launches.json)"
 [[ $(call launch '{"id":"ajeno"}' | get err code) == needs_approval ]] || fail "un lanzamiento sin aprobar no pidió la PC: $(call launch '{"id":"ajeno"}')"
@@ -75,8 +75,14 @@ printf '%s' '{"blocks":[{"type":"text","title":"Qué es","points":[{"text":"La c
 mkdir -p "$HOME/otra"; git -C "$HOME/otra" init -q
 [[ $(call launch "{\"id\":\"app\",\"root\":\"$HOME/otra\"}" | get err code) == moved ]] || fail "abrió otro proyecto con el pedido"
 [[ $(call launch "{\"id\":\"app\",\"root\":\"$HOME/app\"}" | get ok title) == App ]] || fail "no abrió el proyecto del pedido"
-call arsenal '{}' | get ok >/dev/null || fail "no llegó Arsenal"
+call arsenal '{}' | python3 -I -c 'import json,sys; assert all(e["area"] and e["group"] for e in json.load(sys.stdin)["ok"])' || fail "no llegó Arsenal"
 [[ $(call presets '{}' | get ok presets) == "[]" ]] || fail "sin biblioteca no tenía que haber presets"
+# Los ajustes: solo valores conocidos, y la ventana abierta toma el cambio.
+changed=$(call setting '{"name":"theme","value":"nord"}')
+[[ $(get ok 0 value <<< "$changed" 2>/dev/null) == nord ]] || fail "no cambió el tema: $changed"
+sleep 2; timeout 5 import -window root "$S/phones-theme.png"
+[[ $(call setting '{"name":"font","value":"99"}' | get err code) == bad_request ]] || fail "aceptó un tamaño fuera de rango"
+[[ $(magick "$S/phones-theme.png" -format '%[hex:p{600,400}]' info:) == 2E3440* ]] || fail "la ventana no tomó el tema (ver $S/phones-theme.png)"
 before=$(terminals | wc -l)
 call term_close "{\"terminal_id\":\"$new\"}" >/dev/null
 sleep 4; timeout 5 import -window root "$S/phones-closed.png"

@@ -162,7 +162,7 @@ const plain = text => (text ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLow
 /** The entries of Arsenal with every word, whatever its accents; first those that have it in the name. */
 export function matching(entries, words) {
   const all = plain(words).split(/\s+/).filter(Boolean), in_ = (text, list) => list.every(w => plain(text).includes(w));
-  return entries.filter(e => in_(`${e.name} ${e.line} ${e.group}`, all)).toSorted((a, b) => in_(b.name, all) - in_(a.name, all));
+  return entries.filter(e => in_(`${e.name} ${e.line} ${e.group} ${e.area}`, all)).toSorted((a, b) => in_(b.name, all) - in_(a.name, all));
 }
 
 /** A text of a sheet in pieces: `code`, **bold** or neither. */

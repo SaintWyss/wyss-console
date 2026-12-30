@@ -108,15 +108,18 @@ public final class Main extends Activity {
         web.loadUrl(ORIGIN + "index.html");
     }
 
-    /** The page follows the system theme by itself; its text size and what surrounds it do not. */
+    /** The page paints itself; its text size and what surrounds it do not. The color is that of the theme chosen in it. */
     private void look() {
         // Not with textZoom: it would also stretch the terminal, which measures its own letters.
         web.getSettings().setTextZoom(100);
         tell("text", String.valueOf(getResources().getConfiguration().fontScale));
-        frame.setBackgroundColor(getColor(R.color.ground));
-        web.setBackgroundColor(getColor(R.color.ground));
+        String chosen = store.getString("ground", "");
+        int ground = chosen.isEmpty() ? getColor(R.color.ground) : android.graphics.Color.parseColor(chosen);
+        boolean bright = chosen.isEmpty() ? getResources().getBoolean(R.bool.light_bars) : store.getBoolean("light", false);
+        frame.setBackgroundColor(ground);
+        web.setBackgroundColor(ground);
         int light = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR, now = getWindow().getDecorView().getSystemUiVisibility();
-        getWindow().getDecorView().setSystemUiVisibility(getResources().getBoolean(R.bool.light_bars) ? now | light : now & ~light);
+        getWindow().getDecorView().setSystemUiVisibility(bright ? now | light : now & ~light);
     }
 
     @Override public void onConfigurationChanged(Configuration now) {
@@ -277,6 +280,12 @@ public final class Main extends Activity {
         }
         @JavascriptInterface public void copy(String text) {
             main.post(() -> getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Wyss Console", text)));
+        }
+        /** The color around the page, or nothing for that of the system. */
+        @JavascriptInterface public void ground(String color, boolean light) {
+            if (!color.isEmpty() && !color.matches("#[0-9a-f]{6}")) return;
+            store.edit().putString("ground", color).putBoolean("light", light).apply();
+            main.post(Main.this::look);
         }
         @JavascriptInterface public String version() { return String.valueOf(Update.installed(Main.this)); }
         /** Takes the app from a computer and hands it to Android, which asks before installing it. */

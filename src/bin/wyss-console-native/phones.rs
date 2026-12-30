@@ -35,7 +35,7 @@ fn ctl(op: &str, arg: &str) -> Result<Value, String> {
 
 /// `wyss-console remote launches` and `wyss-console remote launch ID`, asked by `wyss-remote`. The
 /// phone names a saved launch, and the project it expects it to open when it brings a request for it; what the owner has not approved here does not start.
-/// The rest are the pages it can read: see `phone_pages`.
+/// The rest are the pages it can read, see `phone_pages`, and a few preferences of the window.
 pub fn command(args: &[String]) -> Value {
     let service = wyss_console::settings::SettingsService::from_environment();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -52,6 +52,11 @@ pub fn command(args: &[String]) -> Value {
         ["arsenal"] => Ok(crate::arsenal::for_phone()),
         ["sheet", key] => crate::arsenal::sheet_for_phone(key).ok_or_else(|| json!({"code": "bad_request"})),
         ["presets"] => phone_pages::presets(),
+        ["settings"] => Ok(crate::settings::for_phone(&service)),
+        ["setting", name, value] => match crate::settings::change_from_phone(&service, name, value) {
+            Some(done) => done.map_err(refused),
+            None => Err(json!({"code": "bad_request"})),
+        },
         _ => Err(json!({"code": "bad_request"})),
     };
     answer.map_or_else(|err| json!({"err": err}), |ok| json!({"ok": ok}))

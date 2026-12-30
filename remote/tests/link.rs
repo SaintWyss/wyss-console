@@ -237,7 +237,7 @@ async fn a_new_terminal_takes_only_a_size_and_launches_go_through_the_window_pro
     assert_eq!(phone.call(rig.addr.clone(), "launch", json!({"id": "a", "root": "/h/b c"})).await["ok"], "4|remote|launch|a|/h/b c");
     assert_eq!(code_of(&phone.call(rig.addr.clone(), "launch", json!({"id": "a", "root": 3})).await), "bad_request");
     assert_eq!(code_of(&phone.call(rig.addr.clone(), "launch", json!({})).await), "bad_request");
-    for op in ["projects", "arsenal", "presets"] {
+    for op in ["projects", "arsenal", "presets", "settings"] {
         assert_eq!(phone.call(rig.addr.clone(), op, json!({"id": "x"})).await["ok"], format!("2|remote|{op}||"));
     }
     for op in ["project", "sheet"] {
@@ -247,6 +247,8 @@ async fn a_new_terminal_takes_only_a_size_and_launches_go_through_the_window_pro
     }
     assert_eq!(phone.call(rig.addr.clone(), "chapter", json!({"id": "a", "name": "risks"})).await["ok"], "4|remote|chapter|a|risks");
     assert_eq!(code_of(&phone.call(rig.addr.clone(), "chapter", json!({"id": "a"})).await), "bad_request");
+    assert_eq!(phone.call(rig.addr.clone(), "setting", json!({"name": "theme", "value": "nord"})).await["ok"], "4|remote|setting|theme|nord");
+    assert_eq!(code_of(&phone.call(rig.addr.clone(), "setting", json!({"name": "font", "value": 3})).await), "bad_request");
     // One over the limit is said, and the link goes on.
     std::fs::write(&console, "#!/bin/sh\nprintf '{\"ok\":\"'\nhead -c 1100000 /dev/zero | tr '\\0' a\nprintf '\"}'\n").unwrap();
     assert_eq!(code_of(&phone.call(rig.addr.clone(), "sheet", json!({"id": "a"})).await), "too_big");
@@ -264,7 +266,7 @@ async fn the_second_key_only_hears_the_news_and_goes_with_its_phone() {
     let own = rig.status().await["phones"][0]["id"].clone();
     assert_eq!(code_of(&phone.call(rig.addr.clone(), "watcher", json!({"id": own})).await), "bad_request");
     assert_eq!(phone.call(rig.addr.clone(), "watcher", json!({"id": id})).await, json!({"ok": null}));
-    for op in ["term_list", "term_write", "term_create", "launch", "watcher", "hello", "native_activity", "projects", "chapter", "arsenal", "sheet", "presets"] {
+    for op in ["term_list", "term_write", "term_create", "launch", "watcher", "hello", "native_activity", "projects", "chapter", "arsenal", "sheet", "presets", "settings", "setting"] {
         assert_eq!(code_of(&watcher.call(rig.addr.clone(), op, json!({"id": null})).await), "not_allowed", "{op}");
     }
     // Quiet until something happens; Claude's signal is in the turn and Codex's beside it.

@@ -174,6 +174,43 @@ pub fn colors() -> &'static Colors {
 }
 
 #[cfg(test)]
+mod phone {
+    use super::*;
+
+    /// `mobile/web/themes.js`: the phone wears the same colors. `WYSS_WRITE=1` writes it again.
+    #[test]
+    fn the_phone_has_these_themes() {
+        const NAMES: [(&str, &str); 17] = [
+            ("chrome", "chrome"), ("bg", "bg"), ("control", "surface-control"), ("strong", "surface-strong"), ("overlay", "surface-overlay"),
+            ("line", "line"), ("line-strong", "line-strong"), ("text", "text"), ("muted", "muted"), ("accent", "accent"), ("on-accent", "text-on-accent"),
+            ("accent-soft", "accent-soft"), ("ok", "ok"), ("warn", "warn"), ("warn-soft", "warn-soft"), ("error", "error"), ("terminal", "terminal-bg"),
+        ];
+        const ANSI: [&str; 8] = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"];
+        let css = |c: Rgb| format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b);
+        let list: Vec<String> = theme::ALL.into_iter().map(|theme| {
+            let c = colors_for(theme);
+            let page: serde_json::Map<_, _> = NAMES.iter().map(|(name, token)| ((*name).to_owned(), theme::token(theme, token).unwrap().into()))
+                .chain([("edge".to_owned(), if theme == Theme::HighContrast { "#ffffff" } else { "transparent" }.into())]).collect();
+            let byte = |v: f32| (v * 255.0).round() as u8;
+            let mut terminal = serde_json::json!({"background": css(c.bg), "foreground": css(c.fg), "selectionBackground": css(c.sel_bg),
+                "cursor": css(Rgb { r: byte(c.cursor[0]), g: byte(c.cursor[1]), b: byte(c.cursor[2]) })});
+            for (i, name) in ANSI.iter().enumerate() {
+                terminal[*name] = css(c.table[i]).into();
+                terminal[format!("bright{}{}", name[..1].to_uppercase(), &name[1..])] = css(c.table[i + 8]).into();
+            }
+            serde_json::json!({"id": theme, "name": crate::i18n::translate(crate::i18n::Lang::Es, crate::settings::theme_label(theme)),
+                "dark": theme::prefers_dark(theme), "page": page, "terminal": terminal}).to_string()
+        }).collect();
+        let want = format!("// Written by the test `the_phone_has_these_themes` from the themes of the window.\nexport const THEMES = [\n  {},\n];\n", list.join(",\n  "));
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/mobile/web/themes.js");
+        if std::env::var_os("WYSS_WRITE").is_some() {
+            std::fs::write(path, &want).unwrap();
+        }
+        assert_eq!(std::fs::read_to_string(path).unwrap_or_default().replace("\r\n", "\n"), want, "run it with WYSS_WRITE=1");
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
