@@ -171,6 +171,7 @@ pub const ES: &[(&str, &str)] = &[
     ("Goes back to an older revision you have", "Vuelve a una revisión anterior que ya tenés"),
     ("Groups", "Grupos"),
     ("Gruvbox Dark", "Gruvbox Dark"),
+    ("Hide the project panel (Ctrl+Shift+P)", "Ocultar el panel del proyecto (Ctrl+Shift+P)"),
     ("High contrast", "Alto contraste"),
     ("History kept", "Historial guardado"),
     ("Hook", "Hook"),

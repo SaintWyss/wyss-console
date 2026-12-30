@@ -82,4 +82,10 @@ shot aldia
 # La raya clara junto al ícono del informe: es la pantalla abierta.
 on=$(magick "$S/informe-aldia.png" -crop 4x10+4+51 +repage -colorspace gray -format '%[fx:maxima>0.6?1:0]' info:)
 [[ $on == 1 ]] || fail "no mostró el informe (ver $S/informe-aldia.png)"
+# El panel de proyecto se abre con Ctrl+Shift+P y se cierra con su ×.
+click 25 24; shot sin-panel
+timeout 3 xdotool key ctrl+shift+p; sleep 1.5; shot con-panel
+click 1161 66 1; shot panel-cerrado
+panel(){ magick "$S/informe-$1.png" -crop 330x400+850+80 +repage -colorspace gray -format '%[fx:maxima>0.6?1:0]' info:; }
+[[ $(panel con-panel) == 1 && $(panel panel-cerrado) == "$(panel sin-panel)" ]] || fail "la × no cerró el panel de proyecto (ver $S/informe-panel-cerrado.png)"
 echo "OK informe: pide sin enviar, muestra solo lo que llega, marca lo que cambió y exporta el PDF"

@@ -1953,6 +1953,12 @@ pub fn build(
 
     {
         let weak = Rc::downgrade(&ui);
+        ui.project.on_close(move || {
+            if let Some(ui) = weak.upgrade() { ui.toggle_project(); }
+        });
+    }
+    {
+        let weak = Rc::downgrade(&ui);
         ui.project.on_ask(move || {
             if let Some(ui) = weak.upgrade() {
                 ui.ask_project_agent();

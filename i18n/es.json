@@ -596,6 +596,7 @@
     "untrusted repository": "repositorio no confiable",
     "The agent is no longer running in this terminal's foreground.": "El agente ya no está activo en primer plano en esta terminal.",
     "Project": "Proyecto",
+    "Hide the project panel (Ctrl+Shift+P)": "Ocultar el panel del proyecto (Ctrl+Shift+P)",
     "Write or update the project report": "Escribir o actualizar el informe del proyecto",
     "Readme": "README",
     "Remote branches": "Ramas remotas",

@@ -92,6 +92,7 @@ pub struct Panel {
     sections: Vec<Section>,
     extras: RefCell<Vec<Section>>,
     ask: gtk::Button,
+    close: gtk::Button,
     ask_label: gtk::Label,
     requested_width: Cell<Option<i32>>,
     allocated_width: Cell<i32>,
@@ -134,11 +135,20 @@ impl Panel {
         let content = vertical(8);
         content.add_css_class("project-panel");
         let name = single_line(&tr("Project"), "project-title");
+        name.set_hexpand(true);
+        let close = gtk::Button::with_label("×");
+        close.add_css_class("hdr-btn");
+        close.add_css_class("hdr-close");
+        close.set_valign(gtk::Align::Center);
+        close.set_tooltip_text(Some(&tr("Hide the project panel (Ctrl+Shift+P)")));
+        let heading = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        heading.append(&name);
+        heading.append(&close);
         let branch = single_line("", "project-branch");
         let state = label(&tr("Reading…"), "hint");
         let body = vertical(0);
         for widget in [
-            name.upcast_ref::<gtk::Widget>(),
+            heading.upcast_ref::<gtk::Widget>(),
             branch.upcast_ref(),
             state.upcast_ref(),
             body.upcast_ref(),
@@ -176,6 +186,7 @@ impl Panel {
             extras: RefCell::default(),
             ask,
             ask_label,
+            close,
             requested_width: Cell::new(None),
             allocated_width: Cell::new(0),
             changing_width: Cell::new(false),
@@ -272,6 +283,10 @@ impl Panel {
             }
         });
         panel
+    }
+
+    pub fn on_close(&self, f: impl Fn() + 'static) {
+        self.close.connect_clicked(move |_| f());
     }
 
     pub fn on_ask(&self, f: impl Fn() + 'static) {
