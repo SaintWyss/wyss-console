@@ -8,7 +8,7 @@ const MONO: &str = "IBM Plex Mono, Cascadia Mono, Consolas, monospace";
 const SANS: &str = "IBM Plex Sans, Inter, Segoe UI, sans-serif";
 const LINE: f64 = 16.0;
 /// Below this the text would be too small: the frame scrolls instead.
-const SMALLEST: f64 = 0.68;
+const SMALLEST: f64 = 0.63;
 /// The room of a diagram in a window of 1280 × 768, the one to fit in.
 pub const ROOM: (f64, f64) = (890.0, 560.0);
 
@@ -249,6 +249,20 @@ fn paint(pen: &Pen, snap: &gtk::Snapshot, d: &Drawing, cards: &[Card], edges: &[
     }
 }
 
+/// Where each participant goes: as close as the texts, each `(from, to, room)`, allow. A long text
+/// only widens the columns it goes over.
+fn columns(count: usize, mut texts: Vec<(usize, usize, f64)>) -> Vec<f64> {
+    let mut gaps = vec![190.0; count - 1];
+    texts.sort_by_key(|(from, to, _)| to - from);
+    for (from, to, room) in texts.into_iter().filter(|(from, to, _)| from < to) {
+        let short = room - gaps[from..to].iter().sum::<f64>();
+        if short > 0.0 {
+            gaps[from..to].iter_mut().for_each(|gap| *gap += short / (to - from) as f64);
+        }
+    }
+    std::iter::once(0.0).chain(gaps.iter().scan(0.0, |at, gap| { *at += gap; Some(*at) })).collect()
+}
+
 pub fn sequence(context: &pango::Context, data: &Sequence) -> Sketch {
     const EDGE: f64 = 100.0;
     const ROW: f64 = 32.0;
@@ -258,15 +272,22 @@ pub fn sequence(context: &pango::Context, data: &Sequence) -> Sketch {
     }
     let pen = Pen { context: context.clone() };
     let place = |name: &str| data.participants.iter().position(|p| p == name).unwrap_or(0);
-    // As narrow as the texts between two participants allow.
-    let apart = data.steps.iter().filter_map(|step| {
+    let last = data.participants.len() - 1;
+    let texts: Vec<(usize, usize, f64)> = data.steps.iter().filter_map(|step| {
         let Step::Message(m) = step else { return None };
-        let across = place(&m.from).abs_diff(place(&m.to)).max(1) as f64;
-        let turn = if m.from == m.to { 50.0 } else { 30.0 };
-        Some((pen.width(&m.text, Ink::Text) + turn) / across)
-    }).fold(200.0, f64::max);
-    let wide = 2.0 * EDGE + apart * (data.participants.len() - 1) as f64;
-    let column = |name: &str| EDGE + apart * place(name) as f64;
+        let (from, to, long) = (place(&m.from), place(&m.to), pen.width(&m.text, Ink::Text));
+        Some(if from != to {
+            (from.min(to), from.max(to), long + 30.0)
+        } else if from * 2 <= last {
+            // A message to itself is written over the columns of its wider side.
+            (from, last, long + 50.0 - EDGE)
+        } else {
+            (0, from, long + 50.0 - EDGE)
+        })
+    }).collect();
+    let columns: Vec<f64> = columns(last + 1, texts).into_iter().map(|x| EDGE + x).collect();
+    let wide = columns[last] + EDGE;
+    let column = |name: &str| columns[place(name)];
     let rows: Vec<Row> = data.steps.iter().map(|step| match step {
         Step::Section(s) => Row::Section(s.section.clone()),
         Step::Message(m) => Row::Message { from: column(&m.from), to: column(&m.to), text: m.text.clone(), reply: m.reply },
@@ -309,4 +330,16 @@ pub fn sequence(context: &pango::Context, data: &Sequence) -> Sketch {
         }
     });
     Sketch { width: wide, height, name, paint }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::columns;
+
+    #[test]
+    fn a_long_text_widens_only_its_columns() {
+        assert_eq!(columns(4, vec![(0, 2, 300.0), (2, 3, 310.0)]), [0.0, 190.0, 380.0, 690.0]);
+        assert_eq!(columns(3, vec![(0, 2, 500.0), (0, 1, 210.0)]), [0.0, 260.0, 500.0]);
+        assert_eq!(columns(1, vec![(0, 0, 900.0)]), [0.0]);
+    }
 }

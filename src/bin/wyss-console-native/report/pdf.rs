@@ -109,7 +109,11 @@ impl Paper {
             note.set_ellipsize(pango::EllipsizeMode::End);
             self.line(note, 0.0, 10.0, true, 0.7);
         }
-        for block in &chapter.blocks {
+        for (i, block) in chapter.blocks.iter().enumerate() {
+            // Not after the last one: at the bottom of a full page it would start an empty one.
+            if i > 0 {
+                self.add(14.0, false, |_| {});
+            }
             self.line(self.plain(title(block), SANS, 12.0, true, WIDE), 0.0, 6.0, true, 1.0);
             match block {
                 Block::Text(b) => {
@@ -145,7 +149,6 @@ impl Paper {
                 }
                 Block::Colors(b) => self.colors(b),
             }
-            self.add(14.0, false, |_| {});
         }
     }
 

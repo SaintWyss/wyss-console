@@ -49,8 +49,10 @@ pub struct Drawing {
 }
 
 const MARGIN: f64 = 14.0;
-const STUB: f64 = 20.0;
-const LANE: f64 = 13.0;
+const STUB: f64 = 12.0;
+/// Between two groups of boxes with no line from one to the other.
+const APART: f64 = 16.0;
+const LANE: f64 = 11.0;
 const TEXT_LINE: f64 = 16.0;
 const TRIES: u32 = 12;
 
@@ -58,11 +60,88 @@ impl Drawing {
     pub fn scale(&self, width: f64, height: f64) -> f64 {
         (width / self.width).min(height / self.height).min(1.25)
     }
+
+    fn score(&self, width: f64, height: f64) -> f64 {
+        self.scale(width, height) - 0.12 * self.clashes as f64
+    }
 }
 
-/// The clearest of several arrangements for a space of about this size.
+/// The clearest of several arrangements for a space of about this size. Groups with no line between
+/// them are drawn on their own and put together, in a row or in a column.
 pub fn draw(shapes: &[Shape], links: &[Link], width: f64, height: f64) -> Drawing {
-    let score = |d: &Drawing| d.scale(width, height) - 0.12 * d.clashes as f64;
+    let groups = groups(shapes.len(), links);
+    if groups.len() < 2 {
+        return draw_group(shapes, links, width, height);
+    }
+    let count = groups.len() as f64;
+    let mut best: Option<Drawing> = None;
+    for (wide, tall) in [(width, height), (width / count, height), (width, height / count)] {
+        let drawn: Vec<_> = groups.iter().map(|group| {
+            let own: Vec<_> = group.iter().map(|&v| shapes[v]).collect();
+            let place = |v: usize| group.iter().position(|&g| g == v);
+            let (which, inside): (Vec<_>, Vec<_>) = links.iter().enumerate()
+                .filter_map(|(k, l)| Some((k, Link { from: place(l.from)?, to: place(l.to)?, text: l.text }))).unzip();
+            (group, which, draw_group(&own, &inside, wide, tall))
+        }).collect();
+        for row in [true, false] {
+            let next = together(&drawn, shapes.len(), links.len(), row);
+            if best.as_ref().is_none_or(|b| next.score(width, height) > b.score(width, height)) {
+                best = Some(next);
+            }
+        }
+    }
+    best.unwrap_or_else(|| draw_group(shapes, links, width, height))
+}
+
+/// The boxes joined by lines, group by group. Those without lines go with the last group, below it.
+fn groups(count: usize, links: &[Link]) -> Vec<Vec<usize>> {
+    let mut group: Vec<usize> = (0..count).collect();
+    for l in links {
+        let (from, to) = (group[l.from], group[l.to]);
+        group.iter_mut().filter(|g| **g == to).for_each(|g| *g = from);
+    }
+    let mut all: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for (v, g) in group.into_iter().enumerate() {
+        all.entry(g).or_default().push(v);
+    }
+    let (mut joined, loose): (Vec<_>, Vec<_>) = all.into_values().partition(|g| g.len() > 1);
+    match joined.last_mut() {
+        Some(last) => last.extend(loose.into_iter().flatten()),
+        None => joined.push((0..count).collect()),
+    }
+    joined
+}
+
+fn together(drawn: &[(&Vec<usize>, Vec<usize>, Drawing)], boxes: usize, links: usize, row: bool) -> Drawing {
+    let most = |f: fn(&Drawing) -> f64| drawn.iter().map(|d| f(&d.2)).fold(0.0, f64::max);
+    let (wide, tall) = (most(|d| d.width), most(|d| d.height));
+    let mut all = Drawing {
+        boxes: vec![Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }; boxes],
+        lines: vec![Vec::new(); links],
+        labels: vec![None; links],
+        width: 0.0,
+        height: 0.0,
+        clashes: 0,
+    };
+    let mut at = 0.0;
+    for (group, which, d) in drawn {
+        let (dx, dy) = if row { (at, (tall - d.height) / 2.0) } else { ((wide - d.width) / 2.0, at) };
+        let moved = |(x, y): Point| (x + dx, y + dy);
+        for (&v, b) in group.iter().zip(&d.boxes) {
+            all.boxes[v] = Rect { x: b.x + dx, y: b.y + dy, ..*b };
+        }
+        for (i, &k) in which.iter().enumerate() {
+            all.lines[k] = d.lines[i].iter().copied().map(moved).collect();
+            all.labels[k] = d.labels[i].map(moved);
+        }
+        all.clashes += d.clashes;
+        at += if row { d.width } else { d.height } + APART;
+    }
+    (all.width, all.height) = if row { (at - APART, tall) } else { (wide, at - APART) };
+    all
+}
+
+fn draw_group(shapes: &[Shape], links: &[Link], width: f64, height: f64) -> Drawing {
     let mut best = arrange(shapes, links, true, 0);
     for seed in 0..TRIES {
         for across in [true, false] {
@@ -70,7 +149,7 @@ pub fn draw(shapes: &[Shape], links: &[Link], width: f64, height: f64) -> Drawin
                 return best;
             }
             let next = arrange(shapes, links, across, seed);
-            if score(&next) > score(&best) {
+            if next.score(width, height) > best.score(width, height) {
                 best = next;
             }
         }
@@ -352,9 +431,24 @@ fn arrange(shapes: &[Shape], links: &[Link], across: bool, seed: u32) -> Drawing
         let room = if across {
             texts().map(|s| links[s.2].text).fold(0.0, f64::max) + 16.0
         } else {
-            TEXT_LINE * texts().count().min(4) as f64 + 8.0
+            // Texts side by side share a row.
+            let mut ends: Vec<f64> = Vec::new();
+            let mut level: Vec<(f64, f64)> = texts().map(|s| (enter[&(s.1, s.2)], links[s.2].text)).collect();
+            level.sort_by(|a, b| a.0.total_cmp(&b.0));
+            for (at, text) in level {
+                match ends.iter_mut().find(|end| **end + 6.0 < at) {
+                    Some(end) => *end = at + text,
+                    None => ends.push(at + text),
+                }
+            }
+            // Half of the tries leave a row for each, for the texts that have to move.
+            let rows = if seed.is_multiple_of(2) { ends.len() } else { texts().count() };
+            TEXT_LINE * rows.min(4) as f64 + 4.0
         };
-        begin.push(begin[l] + deep[l] + STUB + taken.len() as f64 * LANE + room + 14.0);
+        // The links of a box to itself go above it.
+        let loops = |v: usize| links.iter().filter(|k| k.from == v && k.to == v).count();
+        let above = if across { 0 } else { rows[l + 1].iter().map(|&v| loops(v)).max().unwrap_or(0) };
+        begin.push(begin[l] + deep[l] + STUB + taken.len() as f64 * LANE + room + 10.0 + 20.0 * above as f64);
     }
 
     let turn = |(along, side): Point| if across { (along, side) } else { (side, along) };
@@ -524,6 +618,29 @@ mod tests {
                 let near = |r: Rect| point.0 >= r.x - 0.5 && point.0 <= r.x + r.w + 0.5 && point.1 >= r.y - 0.5 && point.1 <= r.y + r.h + 0.5;
                 assert!(near(b), "{point:?} is not on {b:?}");
             }
+        }
+    }
+
+    /// Two groups with nothing in common used to end far apart, with a hole in the middle.
+    #[test]
+    fn groups_without_lines_between_them_stay_close() {
+        // The tables of a real project: accounts on one side, stock on the other.
+        let shapes = [1, 4, 3, 4, 3, 1, 3, 2, 3, 5, 2, 3].map(|n| shape(150.0, 69.0 + 16.0 * f64::from(n)));
+        let links = [(2, 0), (2, 1), (3, 1), (3, 0), (4, 0), (7, 6), (8, 6), (8, 7), (8, 5), (10, 8), (10, 9), (11, 9)]
+            .map(|(from, to)| Link { from, to, text: if (from, to) == (3, 0) { 84.0 } else { 0.0 } });
+        let d = draw(&shapes, &links, 890.0, 560.0);
+        assert_eq!(d.clashes, 0);
+        let mut across: Vec<_> = d.boxes.iter().map(|b| (b.x, b.x + b.w)).collect();
+        across.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let (mut end, mut hole) = (across[0].1, 0.0_f64);
+        for (from, to) in across {
+            hole = hole.max(from - end);
+            end = end.max(to);
+        }
+        // The widest space left is the one of a text between two columns.
+        assert!(hole < 160.0, "a hole of {hole}");
+        for (i, a) in d.boxes.iter().enumerate() {
+            assert!(d.boxes[i + 1..].iter().all(|b| !a.meets(b)));
         }
     }
 
