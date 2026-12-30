@@ -141,8 +141,8 @@ public final class Main extends Activity {
     private final class Pages extends WebViewClient {
         @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
             String url = request.getUrl().toString(), name = url.startsWith(ORIGIN) ? url.substring(ORIGIN.length()) : "";
-            if (name.matches("[a-z-]+\\.(html|js|css)")) {
-                String type = name.endsWith("html") ? "text/html" : name.endsWith("js") ? "text/javascript" : "text/css";
+            if (name.matches("[a-z-]+\\.(html|js|css|woff2)")) {
+                String type = name.endsWith("html") ? "text/html" : name.endsWith("js") ? "text/javascript" : name.endsWith("css") ? "text/css" : "font/woff2";
                 try {
                     return new WebResourceResponse(type, "utf-8", getAssets().open(name));
                 } catch (IOException missing) { /* below */ }

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:; media-src blob: mediastream:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:; font-src 'self'; media-src blob: mediastream:">
 <title>Wyss Console</title>
 <link rel="stylesheet" href="xterm.css">
 <link rel="stylesheet" href="app.css">
@@ -31,9 +31,17 @@
   <symbol id="folder" viewBox="0 0 24 24"><path d="M3 6h6l2 3h10v10H3z"/></symbol>
   <symbol id="tools" viewBox="0 0 24 24"><path d="M4 5h7v6H4zM13 5h7v6h-7zM4 13h7v6H4zM13 13h7v6h-7z"/></symbol>
   <symbol id="sliders" viewBox="0 0 24 24"><path d="M4 8h9M17 8h3M4 16h3M11 16h9M15 6v4M9 14v4"/></symbol>
-  <symbol id="pencil" viewBox="0 0 24 24"><path d="M5 19l1-4L16 5l3 3L9 18zM14 7l3 3"/></symbol>
   <symbol id="agents" viewBox="0 0 24 24"><path d="M12 4a2.500 2.500 0 1 0 0 5a2.500 2.500 0 0 0 0-5zM6 15a2.500 2.500 0 1 0 0 5a2.500 2.500 0 0 0 0-5zM18 15a2.500 2.500 0 1 0 0 5a2.500 2.500 0 0 0 0-5zM11 9l-4 6M13 9l4 6"/></symbol>
   <symbol id="book" viewBox="0 0 24 24"><path d="M12 7C10 5 7 5 4 5.500V18c3-.5 6-.5 8 1.500c2-2 5-2 8-1.500V5.500C17 5 14 5 12 7zM12 7v12.500"/></symbol>
+  <symbol id="fork" viewBox="0 0 24 24"><path d="M4 12h5l5-6h6M9 12l5 6h6"/></symbol>
+  <symbol id="class" viewBox="0 0 24 24"><path d="M5 4h14v16H5zM5 9h14M5 14.500h14"/></symbol>
+  <symbol id="sequence" viewBox="0 0 24 24"><path d="M6 4v16M18 4v16M6 9h11M14 6l3 3-3 3M18 16H7M10 13l-3 3 3 3"/></symbol>
+  <symbol id="states" viewBox="0 0 24 24"><path d="M3 5h8v6H3zM13 13h8v6h-8zM11 8h6v4M7 11v5h5"/></symbol>
+  <symbol id="code" viewBox="0 0 24 24"><path d="M8 6l-5 6 5 6M16 6l5 6-5 6"/></symbol>
+  <symbol id="data" viewBox="0 0 24 24"><path d="M5 6.500c0-3.300 14-3.300 14 0v11c0 3.300-14 3.300-14 0zM5 6.500c0 3.300 14 3.300 14 0M5 12c0 3.300 14 3.300 14 0"/></symbol>
+  <symbol id="shield" viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/></symbol>
+  <symbol id="alert" viewBox="0 0 24 24"><path d="M12 4l9 16H3zM12 10v4.500M12 17.200v.300"/></symbol>
+  <symbol id="refresh" viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2-5M17.500 3v4.500H13"/></symbol>
   <symbol id="gear" viewBox="0 0 24 24"><path d="M12 9a3 3 0 1 0 0 6a3 3 0 0 0 0-6zM12 3v3M12 18v3M3 12h3M18 12h3M5.600 5.600l2.200 2.200M16.200 16.200l2.200 2.200M18.400 5.600l-2.200 2.200M7.800 16.200l-2.200 2.200"/></symbol>
   <symbol id="letters" viewBox="0 0 24 24"><path d="M4 18L9 6l5 12M5.700 14h6.600M18 18v-7M15.500 11h5"/></symbol>
   <symbol id="palette" viewBox="0 0 24 24"><path d="M12 4a8 8 0 1 0 0 16zM12 4a8 8 0 0 1 0 16"/></symbol>
@@ -55,6 +63,7 @@
   <p id="list-text" role="status" hidden></p>
   <div id="update" hidden><p id="update-text" role="status"></p><button class="primary">Actualizar</button></div>
   <div id="page"></div>
+  <footer id="dock" hidden></footer>
   <footer id="foot" hidden>
     <div id="plans" class="meters" hidden></div>
     <nav id="tabs" aria-label="Secciones"></nav>

@@ -66,14 +66,13 @@ const menu = $("menu"), still = matchMedia("(prefers-reduced-motion: reduce)");
 const saved = new Map(), folds = new Map(); // computer id → its launches, or why there are none; its list of them, shown or not
 let shown = localStorage.pc ?? null, picking = false, opening = null, trouble = null, drawn = ""; // `shown`: the computer the menu is on
 const same = (a, c, id) => a?.pc === c.id && a.id === id;
-/** What goes before a name: a drawing, or the first letters of a project. */
-function tile(what, letters) {
-  const e = el("i", `tile ${letters ? "" : what}`, letters ? what : undefined);
+/** The drawing that goes before a name. */
+function tile(what) {
+  const e = el("i", `tile ${what}`);
   e.ariaHidden = "true";
-  if (!letters) e.append(icon(what));
+  e.append(icon(what));
   return e;
 }
-const initials = name => name.split(/\s+/).filter(Boolean).slice(0, 2).map(w => [...w][0]).join("").toUpperCase();
 function item(kind, name, hint, act) {
   const b = el("button", `item ${kind}`);
   b.append(tile(kind.split("-")[0] || "prompt"), el("span", "", name));
@@ -271,7 +270,7 @@ const fact = (c, op, params = {}) => facts.get(factKey(c, op, params));
 /** What each page asks for when it is opened. */
 const NEEDS = {
   home: () => [], open: () => [], pc: () => [], theme: () => [], settings: () => [["settings"]],
-  projects: () => [["projects"]], project: id => [["project", { id }], ["arsenal"]], chapter: (id, name) => [["chapter", { id, name }]],
+  projects: () => [["projects"]], project: id => [["project", { id }], ["chapter", { id, name: MAP }]], items: id => [["project", { id }], ["arsenal"]], chapter: (id, name) => [["chapter", { id, name }]],
   arsenal: () => [["arsenal"]], area: () => [["arsenal"]], sheet: key => [["sheet", { id: key }]],
   presets: () => [["presets"]], preset: () => [["presets"], ["arsenal"]],
 };
@@ -295,7 +294,7 @@ function travel(page) { moves++; trail = [{ page, at: 0 }]; arrive(); }
 function line(drawing, name, about, end, act, className = "") {
   const b = el("button", `row ${className}`), text = el("div");
   text.append(el("b", "", name), ...[about].flat().filter(Boolean).map(a => a instanceof Node ? a : el("span", "", a)));
-  if (drawing) b.append(drawing instanceof Node ? drawing : tile(drawing));
+  if (drawing) b.append(tile(drawing));
   b.append(text);
   if (end) b.append(el("small", "", end));
   if (act) b.onclick = act; else b.disabled = true;
@@ -307,6 +306,7 @@ function session(c, r, where = "") {
   b.oncontextmenu = event => { event.preventDefault(); close(c, r); };
   return same(trouble, c, r.id) ? [b, remark(trouble.text, true)] : [b];
 }
+const part = text => el("h3", "part", text);
 const remark = (text, wrong) => el("p", wrong ? "note error" : "note", text);
 /** What a page draws from an answer: until it comes, or if it fails, a line says so. */
 function from(answer, make) {
@@ -336,6 +336,28 @@ function askReport(c, p) {
       `Se abre ${p.agent} con el pedido escrito y vos lo enviás. ${first ? "Tarda unos minutos y gasta entre 150 y 250 mil tokens del plan." : "Rehace solo los temas que cambiaron."}`, "Abrir", false)) launch(c, id, start(c, p, p.root), p.request);
   };
 }
+const TOPICS = { overview: "book", architecture: "agents", decisions: "fork", classes: "class", sequences: "sequence", states: "states", api: "code", data: "data", design: "palette", security: "shield", risks: "alert" };
+const MAP = "architecture";
+/** The project that goes first, with its drawing: the one with most going on. It stays while the page is open. */
+function lead(c, all) {
+  const step = place(), rank = p => { const open = ofProject(alive(c), p.root); return open.some(r => r.kind === "waiting") ? 2 : open.length ? 1 : 0; };
+  if (step.lead == null) {
+    step.lead = all.filter(p => p.map).toSorted((a, b) => rank(b) - rank(a))[0]?.id ?? "";
+    if (step.lead && !fact(c, "chapter", { id: step.lead, name: MAP })) learn(c, "chapter", { id: step.lead, name: MAP });
+  }
+  return step.lead;
+}
+/** The architecture of a project without its words, as it is too small to read them. */
+function map(c, id) {
+  const drawn = fact(c, "chapter", { id, name: MAP })?.ok?.blocks.find(b => b.type === "drawing");
+  if (!drawn) return null;
+  const { accent, "accent-soft": soft } = theme().page, image = el("img", "map");
+  image.src = picture(drawn.svg.replace(/<text[^]*?<\/text>/g, ""), `svg{color:${accent}!important}.b{fill:${soft};fill-opacity:1;stroke-opacity:1}`);
+  image.alt = "";
+  return image;
+}
+// It comes for a light or a dark system, and here the theme may be another.
+const picture = (svg, style) => `data:image/svg+xml,${encodeURIComponent(svg.replace(/<\/svg>$/, `<style>${style}</style></svg>`))}`;
 const PAGES = {
   home: c => {
     const all = seen.get(c.id)?.rows, first = r => r.kind === "waiting";
@@ -349,16 +371,16 @@ const PAGES = {
     return line("computer", o.name, "", !other ? "En uso" : some ? count(some, "te espera", "te esperan") : seen.get(o.id)?.error ? "Sin conexión" : "", () => { turn(o); travel(["home"]); draw(); }, some && other ? "waiting" : "");
   })],
   settings: c => ["Ajustes", [
-    el("h3", "", "Este celular"),
+    part("Este celular"),
     line("palette", "Tema", "", localStorage.theme ? theme().name : "Como el sistema", () => visit("theme")),
     letters(),
     toggle("bell", "Avisos", "Cuando un agente termina o te espera", !!watcher, switchNotices),
-    el("h3", "", c.name),
+    part(c.name),
     ...from(fact(c, "settings"), all => all.flatMap(s => {
       const [name, drawing] = PREFERENCES[s.name] ?? [], busy = same(changing, c, s.name);
       return name ? [line(drawing, name, "", busy ? "Guardando…" : s.options.find(o => o.value === s.value)?.label, () => choose(c, s, name)), ...same(trouble, c, `setting ${s.name}`) ? [remark(trouble.text, true)] : []] : [];
     })),
-    el("h3", "", "Conexión"),
+    part("Conexión"),
     line("scanner", "Vincular otra PC", "", "", () => { say(""); show("link"); }),
     line("trash", `Quitar ${c.name}`, "", "", () => forget(c)),
     remark(`Versión ${Phone.version()}${update ? ", hay una nueva" : ""}`),
@@ -372,25 +394,62 @@ const PAGES = {
     b.onclick = () => { if (t) localStorage.theme = t.id; else delete localStorage.theme; wear(); draw(); };
     return b;
   }))]],
-  projects: c => ["Proyectos", from(fact(c, "projects"), all => all.length ? all.map(p => {
-    const n = ofProject(alive(c), p.root).length;
-    return line(tile(initials(p.name), true), p.name, p.written_at ? `Informe del ${day(p.written_at)}` : "Sin informe", n && count(n, "abierta", "abiertas"), () => visit("project", p.id, p.name));
-  }) : [remark("No hay proyectos guardados. Se agregan en la PC, en Workspace.")])],
-  project: (c, id, name) => [name, from(fact(c, "project", { id }), p => {
-    const open = ofProject(alive(c), p.root), now = same(opening, c, p.id), asking = same(opening, c, `report ${p.id}`);
-    const buttons = [action(now ? "Abriendo…" : `Abrir ${p.agent ?? "terminal"}`, () => launch(c, p.id, start(c, p)), "primary", !!opening)];
-    if (p.request) buttons.push(action(asking ? "Abriendo…" : p.chapters.length ? "Actualizar informe" : "Generar informe", askReport(c, p), "secondary", !!opening));
-    return [
-      box("actions", buttons),
-      ...p.full_access ? [el("p", "note full", "Se abre con acceso total")] : [],
-      ...trouble?.pc === c.id && [p.id, `report ${p.id}`].includes(trouble.id) ? [remark(trouble.text, true)] : [],
-      ...open.length ? [el("h3", "", "Terminales"), ...open.flatMap(r => session(c, r))] : [],
-      ...p.chapters.length ? [el("h3", "", `Informe del ${day(p.written_at)}${p.request ? "" : ", al día"}`),
-        box("two", p.chapters.map(t => line("", t.name, t.review && el("span", "gone", "Cambió el código"), "", () => visit("chapter", p.id, t.id, t.name), "plain")))] : [],
-      ...p.items?.length ? [el("h3", "", "Herramientas de este proyecto"), ...skills(c, p.items)] : [],
-    ];
+  projects: c => ["Proyectos", from(fact(c, "projects"), all => {
+    if (!all.length) return [remark("No hay proyectos guardados. Se agregan en la PC, en Workspace.")];
+    const first = all.find(p => p.id === lead(c, all));
+    return [...first ? [first] : [], ...all.filter(p => p !== first)].map(p => {
+      const open = ofProject(alive(c), p.root), news = open.find(r => r.kind === "waiting") ?? open.find(r => r.kind === "done") ?? open.find(r => r.kind === "working");
+      const about = p.changed ? el("span", "gone", count(p.changed, "tema cambió", "temas cambiaron")) : el("span", "", !p.written_at ? "Sin informe" : p.changed === 0 ? "Informe al día" : `Informe del ${day(p.written_at)}`);
+      const row = line("", p.name, about, news ? news.text : open.length ? count(open.length, "abierta", "abiertas") : "", () => visit("project", p.id, p.name), `big ${news?.kind === "waiting" ? "calling" : news?.kind ?? ""} ${p === first ? "lead" : ""}`);
+      if (p === first) row.prepend(map(c, p.id) ?? "");
+      return row;
+    });
   })],
-  chapter: (c, id, name, title) => [title, from(fact(c, "chapter", { id, name }), t => t.blocks.flatMap(block))],
+  project: (c, id, name) => {
+    const p = fact(c, "project", { id })?.ok;
+    if (!p) return [name, from(fact(c, "project", { id }))];
+    const open = ofProject(alive(c), p.root), now = same(opening, c, p.id), asking = same(opening, c, `report ${p.id}`), drawing = p.chapters.some(t => t.id === MAP) && map(c, p.id);
+    const buttons = [action(now ? "Abriendo…" : `Abrir ${p.agent ?? "terminal"}`, () => launch(c, p.id, start(c, p)), "primary", !!opening)];
+    if (p.request) {
+      const b = action(asking ? "Abriendo…" : p.chapters.length ? "Actualizar" : "Generar informe", askReport(c, p), "", !!opening);
+      b.prepend(icon("refresh"));
+      if (p.chapters.length) b.setAttribute("aria-label", "Actualizar informe");
+      buttons.push(b);
+    }
+    const stage = el("button", "stage");
+    if (drawing) {
+      const { id: t, name: title } = p.chapters.find(t => t.id === MAP);
+      stage.append(drawing, el("b", "", p.name));
+      stage.setAttribute("aria-label", `Ver ${title}`);
+      stage.onclick = () => visit("chapter", p.id, t, title);
+    }
+    return [name, [
+      ...drawing ? [stage] : [],
+      ...p.chapters.length ? [el("p", "note", `Informe del ${day(p.written_at)}${p.chapters.some(t => t.review) ? "" : ", al día"}`),
+        box("two", p.chapters.map(t => line(TOPICS[t.id] ?? "book", t.name, t.review && el("span", "gone", "Cambió"), "", () => visit("chapter", p.id, t.id, t.name), t.review ? "changed" : "")))] : [remark("Sin informe")],
+      ...open.flatMap(r => session(c, r)),
+      ...p.items?.length ? [line("tools", "Herramientas", "", String(p.items.length), () => visit("items", p.id, "Herramientas"))] : [],
+    ], [
+      ...trouble?.pc === c.id && [p.id, `report ${p.id}`].includes(trouble.id) ? [remark(trouble.text, true)] : [],
+      ...p.full_access ? [el("p", "note full", "Se abre con acceso total")] : [],
+      box("actions", buttons),
+    ]];
+  },
+  items: (c, id, title) => [title, from(fact(c, "project", { id }), p => skills(c, p.items ?? []))],
+  chapter: (c, id, name, title) => {
+    const p = fact(c, "project", { id })?.ok, all = p?.chapters ?? [], at = all.findIndex(t => t.id === name);
+    // To the one beside it without going back: the way back is still the project.
+    const beside = (by, side) => {
+      const t = all[at + by], b = el("button", side);
+      if (!t) return el("span");
+      b.append(icon("back"), el("span", "", t.name));
+      b.setAttribute("aria-label", `${by < 0 ? "Anterior" : "Siguiente"}: ${t.name}`);
+      b.onclick = () => { trail.pop(); visit("chapter", id, t.id, t.name); };
+      return b;
+    };
+    return [title, [...all[at]?.review ? [el("p", "note full", `Cambió el código desde el ${day(p.written_at)}`)] : [], ...from(fact(c, "chapter", { id, name }), t => t.blocks.flatMap(block))],
+      at < 0 || all.length < 2 ? [] : [box("beside", [beside(-1, "before"), el("small", "", `${at + 1} de ${all.length}`), beside(1, "after")])]];
+  },
   arsenal: c => ["Arsenal", from(fact(c, "arsenal"), all => {
     const step = place(), field = el("input"), list = el("div"), fill = () => {
       step.search = field.value;
@@ -398,7 +457,7 @@ const PAGES = {
       list.replaceChildren(...some ? some.length ? some.map(tool) : [remark("Nada coincide.")]
         : [...Map.groupBy(all, area)].map(([name, l]) => {
           const inside = [...new Set(l.map(e => e.group))].join(", ");
-          return line(AREAS[name] ?? "tools", name, inside === name ? "" : inside, String(l.length), () => visit("area", name));
+          return line("", name, inside === name ? "" : inside, String(l.length), () => visit("area", name), "big");
         }));
     };
     field.type = "search"; field.placeholder = `Buscar entre ${all.length}`; field.setAttribute("aria-label", "Buscar en Arsenal"); field.value = step.search ?? ""; field.oninput = fill;
@@ -410,9 +469,9 @@ const PAGES = {
   sheet: (c, key, name) => [name, from(fact(c, "sheet", { id: key }), s => [
     el("p", "note strong", s.line), ...s.used ? [remark(s.used)] : [], ...s.description ? [remark(s.description)] : [], ...s.sections.flatMap(section)])],
   presets: c => ["Presets", from(fact(c, "presets"), all => [
-    ...all.presets.map(p => line("sliders", p.name, count(p.items.length, "herramienta", "herramientas"), "", () => visit("preset", p.id, p.name))),
-    ...all.projects.length ? [el("h3", "", "De un proyecto")] : [],
-    ...all.projects.map(p => line(tile(initials(p.name), true), p.name, count(p.count, "herramienta", "herramientas"), "", () => visit("project", p.id, p.name))),
+    ...all.presets.map(p => line("", p.name, p.items.map(i => i.name).join(", "), String(p.items.length), () => visit("preset", p.id, p.name), "big")),
+    ...all.projects.length ? [part("De un proyecto")] : [],
+    ...all.projects.map(p => line("", p.name, "", String(p.count), () => visit("items", p.id, p.name), "big")),
   ])],
   preset: (c, id, name) => [name, from(fact(c, "presets"), all => {
     const p = all.presets.find(p => p.id === id);
@@ -480,7 +539,6 @@ function box(className, inside) { const e = el("div", className); e.append(...in
 function action(text, act, className, off = false) { const b = el("button", className, text); b.onclick = act; b.disabled = off; return b; }
 // The areas of Arsenal in the computer; one from before them only has groups.
 const area = e => e.area ?? e.group;
-const AREAS = { "Producto y diseño": "pencil", "Programación": "prompt", "Calidad": "done", "Entrega": "send", "Agentes": "agents", "Conocimiento y contenido": "book", "Sistema": "computer" };
 const tool = e => line("", e.name, e.line, "", () => visit("sheet", e.key, e.name), "plain");
 function note(text, more = [], cite) {
   const e = box("entry", [text, ...more]);
@@ -502,8 +560,7 @@ function block(b) {
   if (b.type === "table") return [head, ...b.rows.map(r => note(el("b", "", r.cells[0]), r.cells.slice(1).map((cell, i) => cell && el("p", "", `${b.columns[i + 1]}: ${cell}`)).filter(Boolean), r.cite))];
   if (b.type === "drawing") {
     const open = el("button", "drawing"), image = el("img");
-    // It comes for a light or a dark system, and here the theme may be another.
-    image.src = `data:image/svg+xml,${encodeURIComponent(b.svg.replace(/<\/svg>$/, `<style>svg{color:${theme().page.text}!important}</style></svg>`))}`;
+    image.src = picture(b.svg, `svg{color:${theme().page.text}!important}`);
     image.alt = b.title;
     open.setAttribute("aria-label", `Ampliar ${b.title}`);
     open.append(image);
@@ -524,7 +581,7 @@ function drawPage() {
   const [name, ...rest] = place().page;
   const now = JSON.stringify([place().page, trail.length, c.id, c.name, computers.length, NEEDS[name](...rest).map(([op, params]) => fact(c, op, params)),
     ["home", "open", "pc", "projects", "project"].includes(name) && [[...seen].map(([id, s]) => [id, s.rows, s.error]), saved.get(c.id), opening], trouble,
-    localStorage.theme, night.matches, name === "settings" && [watcher, changing, localStorage.fontSize, !!update]]);
+    name === "projects" && place().lead && fact(c, "chapter", { id: place().lead, name: MAP }), name === "chapter" && fact(c, "project", { id: rest[0] }), localStorage.theme, night.matches, name === "settings" && [watcher, changing, localStorage.fontSize, !!update]]);
   const step = place(), news = computers.filter(o => o.id !== c.id).reduce((sum, o) => sum + waiting(o), 0);
   $("update").hidden = !update || name !== "home";
   $("open-new").hidden = name !== "home" || !seen.get(c.id)?.rows;
@@ -548,17 +605,20 @@ function drawPage() {
   const at = drawPage.step === step ? $("page").scrollTop : step.at, focus = drawPage.step === step ? focused() : null;
   painted = now;
   drawPage.step = step;
-  const [title, body] = PAGES[name](c, ...rest);
+  const [title, body, dock = []] = PAGES[name](c, ...rest);
   $("where").textContent = title;
   $("list").querySelector(".back").hidden = trail.length < 2;
   $("page").replaceChildren(...body);
+  $("dock").replaceChildren(...dock);
+  $("dock").hidden = !dock.length;
+  $("list").classList.toggle("staged", !!$("page").querySelector(".stage"));
   $("page").scrollTop = at;
   focus?.();
 }
 /** What takes the focus back to the same control after a redraw: they are told apart by their name. */
 function focused() {
-  const was = document.activeElement, all = () => [...$("page").querySelectorAll("button, input, summary")], label = e => (e.querySelector("b, span") ?? e).textContent;
-  if (!$("page").contains(was)) return null;
+  const was = document.activeElement, all = () => [...$("list").querySelectorAll("#page :is(button, input, summary), #dock button")], label = e => (e.querySelector("b, span") ?? e).textContent;
+  if (!$("list").contains(was)) return null;
   const twin = all().filter(e => label(e) === label(was)).indexOf(was), name = label(was), at = was.selectionStart;
   return () => {
     const now = all().filter(e => label(e) === name)[twin];
@@ -566,6 +626,8 @@ function focused() {
     if (at != null) now?.setSelectionRange(at, at);
   };
 }
+// Over its drawing a project already has its name: the one above shows when that one is gone.
+$("page").onscroll = () => $("list").classList.toggle("past", $("page").scrollTop > 200);
 $("device").onclick = () => visit("pc");
 $("open-new").onclick = () => visit("open");
 

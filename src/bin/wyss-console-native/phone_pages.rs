@@ -36,6 +36,9 @@ pub fn root(launch: &Launch) -> Option<std::path::PathBuf> {
     detect(launch, &std::env::var("HOME").unwrap_or_default()).map(|p| p.root)
 }
 
+/// The chapter whose first drawing stands for the project in the phone.
+const MAP: &str = "architecture";
+
 fn written(chapters: &[kept::Chapter]) -> Option<u64> {
     chapters.iter().map(|c| c.written_at).max()
 }
@@ -45,9 +48,15 @@ fn chapters(project: &Project) -> Vec<kept::Chapter> {
 }
 
 pub fn projects() -> Value {
-    all().iter().map(|(l, p)| json!({
-        "id": l.id, "name": l.name, "root": p.root, "written_at": written(&chapters(p)),
-    })).collect()
+    all().iter().map(|(l, p)| {
+        let chapters = chapters(p);
+        json!({
+            "id": l.id, "name": l.name, "root": p.root, "written_at": written(&chapters),
+            // How many chapters quote code that is not as it was, and whether there is a drawing of the project.
+            "changed": kept::changed(p, &chapters).iter().filter(|files| !files.is_empty()).count(),
+            "map": chapters.iter().any(|c| c.name == MAP && c.blocks.iter().any(|b| matches!(b, Block::Graph(_)))),
+        })
+    }).collect()
 }
 
 fn find(id: &str) -> Result<(Launch, Project), Value> {

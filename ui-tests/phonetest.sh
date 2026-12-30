@@ -68,6 +68,7 @@ printf 'name = "App"\ndirectory = "~/app"\n[session]\nagent = "claude_code"\n' >
 printf '%s' '{"blocks":[{"type":"text","title":"Qué es","points":[{"text":"La cuota es mensual","cite":{"file":"LEEME.md","text":"La cuota es por mes."}}]}]}' |
     (cd "$HOME/app" && "$B" panel report set overview) >/dev/null
 [[ $(call projects '{}' | get ok 0 name) == App ]] || fail "no llegó el proyecto: $(call projects '{}')"
+[[ $(call projects '{}' | get ok 0 changed) == 0 && $(call projects '{}' | get ok 0 map) == false ]] || fail "el estado del informe no llegó: $(call projects '{}')"
 [[ $(call project '{"id":"app"}' | get ok chapters 0 name) == "Visión general" ]] || fail "no llegó el informe"
 [[ $(call chapter '{"id":"app","name":"overview"}' | get ok blocks 0 points 0 cite) == LEEME.md:1 ]] || fail "no llegó el capítulo"
 [[ $(call chapter '{"id":"app","name":"../overview"}' | get err code) == bad_request ]] || fail "aceptó una ruta como capítulo"
