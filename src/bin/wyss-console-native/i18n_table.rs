@@ -18,6 +18,7 @@ pub const ES: &[(&str, &str)] = &[
     ("Accept", "Aceptar"),
     ("Accept edits", "Aceptar ediciones"),
     ("Accept {name} from {host}", "Aceptar {name} desde {host}"),
+    ("Accepts the licences of the programs and of their source, and installs without windows. Without it, each program may ask.", "Acepta las licencias de los programas y de su origen, e instala sin ventanas. Sin esto, cada programa puede preguntar."),
     ("Account connectors", "Conectores de tu cuenta"),
     ("Add a key", "Agregar una clave"),
     ("Add a phone", "Agregar un celular"),

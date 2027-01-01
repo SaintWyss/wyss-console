@@ -326,10 +326,62 @@ fn rollout_name(file: &Path, sessions: &Path) -> Option<Uuid> {
     .then_some(thread)
 }
 
-/// Windows does not say which files another process has open.
+/// The rollout that the PTY's process, or the Codex it started, has open. Two at once are nobody's.
 #[cfg(windows)]
-fn open_rollout(_: u32, _: &Path, _: &Path) -> Option<(File, Uuid)> {
-    None
+fn open_rollout(pid: u32, home: &Path, _: &Path) -> Option<(File, Uuid)> {
+    use nix::port::process::{holders, tree};
+    use std::{sync::Mutex, time::{Duration, Instant}};
+    type Known = HashMap<(u32, PathBuf), (Instant, Option<PathBuf>)>;
+    /// Asking Windows is slow next to the one look each second.
+    const KEEP: Duration = Duration::from_secs(5);
+    static KNOWN: Mutex<Option<Known>> = Mutex::new(None);
+    let sessions = nix::port::fs::canonicalize(home.join("sessions")).ok()?;
+    let mut known = KNOWN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let known = known.get_or_insert_default();
+    known.retain(|_, (at, _)| at.elapsed() < KEEP);
+    let file = known.entry((pid, sessions.clone())).or_insert_with(|| {
+        let file = tree(pid).and_then(|ours| {
+            only_held(&recent_rollouts(&sessions), &|files| holders(files).iter().any(|p| ours.contains(p)))
+        });
+        (Instant::now(), file)
+    }).1.clone()?;
+    let thread = rollout_name(&file, &sessions)?;
+    let opened = OpenOptions::new().read(true).custom_flags(nix::libc::O_NOFOLLOW).open(&file).ok()?;
+    let m = nix::port::fs::fmeta(&opened).ok()?;
+    (m.is_file() && m.uid() == nix::unistd::geteuid().as_raw()).then_some((opened, thread))
+}
+
+/// The one file of the list that is held, with few questions; `None` when there is not exactly one.
+#[cfg(any(windows, test))]
+fn only_held(files: &[PathBuf], held: &dyn Fn(&[PathBuf]) -> bool) -> Option<PathBuf> {
+    if files.is_empty() || !held(files) {
+        return None;
+    }
+    let (mut from, mut to) = (0, files.len());
+    while to - from > 1 {
+        let middle = from + (to - from) / 2;
+        match (held(&files[from..middle]), held(&files[middle..to])) {
+            (true, false) => to = middle,
+            (false, true) => from = middle,
+            _ => return None,
+        }
+    }
+    Some(files[from].clone())
+}
+
+/// The last rollouts started.
+// ponytail: a conversation resumed from before the last 64 shows no context on Windows; widen it
+// if somebody misses that.
+#[cfg(any(windows, test))]
+fn recent_rollouts(sessions: &Path) -> Vec<PathBuf> {
+    const MOST: usize = 64;
+    let inside = |dir: &Path| {
+        let mut all: Vec<PathBuf> = fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).collect();
+        all.sort_unstable_by(|a, b| b.cmp(a));
+        all
+    };
+    inside(sessions).iter().flat_map(|year| inside(year)).flat_map(|month| inside(&month)).flat_map(|day| inside(&day))
+        .filter(|file| rollout_name(file, sessions).is_some()).take(MOST).collect()
 }
 
 /// Only an open, append-mode rollout of the PTY's process may bind it to a provider thread.

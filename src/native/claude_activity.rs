@@ -95,6 +95,61 @@ fn command(exe: &Path, dir: &Path, channel: &str) -> Option<String> {
     Some(format!("powershell -NoProfile -Command \"& {quoted}\""))
 }
 
+/// The owner's own status line, as written in their settings: it never goes through our quoting.
+#[cfg(windows)]
+const THEIRS: &str = "status-line";
+
+/// Keeps our reading, then runs the owner's own status line on the same input, in the shell Claude
+/// chose for this one.
+#[cfg(windows)]
+pub fn status(args: &[OsString], stdin: impl Read, out: &mut impl io::Write) -> io::Result<()> {
+    use nix::port::process::{program, quiet, running};
+    let Some(dir) = args.first().map(Path::new).filter(|dir| private(dir)) else { return Ok(()) };
+    let mut data = Vec::new();
+    stdin.take(MAX_INPUT + 1).read_to_end(&mut data)?;
+    receive(&[dir.into(), "usage".into()], &data[..]);
+    let Some(theirs) = store::read_bounded(&dir.join(THEIRS), MAX_INPUT).and_then(|b| String::from_utf8(b).ok()) else { return Ok(()) };
+    let all = running();
+    let above = outer_shell(std::process::id(), |pid| all.get(&pid).map(|p| (p.parent, p.name.as_str())));
+    let (shell, posix) = above.and_then(|(pid, posix)| Some((program(pid)?, posix)))
+        .or_else(|| git_bash(std::env::var_os("CLAUDE_CODE_GIT_BASH_PATH"), crate::project::git::program()).map(|bash| (bash, true)))
+        .unwrap_or(("powershell.exe".into(), false));
+    let mut line = Command::new(shell);
+    if posix { line.arg("-c") } else { line.args(["-NoProfile", "-Command"]) };
+    let mut child = quiet(line.arg(theirs)).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn()?;
+    let mut input = child.stdin.take().expect("piped stdin");
+    let writer = std::thread::spawn(move || { let _ = io::Write::write_all(&mut input, &data); });
+    io::copy(&mut child.stdout.take().expect("piped stdout"), out)?;
+    let _ = writer.join();
+    child.wait().map(drop)
+}
+
+/// Where Claude finds Git Bash. A bash that starts one program may give it its place and leave no
+/// trace above it: then the rule of Claude decides, Git Bash when it is there and PowerShell if not.
+#[cfg(any(windows, test))]
+fn git_bash(named: Option<OsString>, git: Option<PathBuf>) -> Option<PathBuf> {
+    let beside = || Some(git?.parent()?.parent()?.join("bin").join("bash.exe"));
+    named.map(PathBuf::from).filter(|p| p.is_file()).or_else(|| beside().filter(|p| p.is_file()))
+}
+
+/// The last shell going up from `pid` before a program that is not one, and whether it is a POSIX
+/// shell. Ours may have put a PowerShell of its own in between.
+#[cfg(any(windows, test))]
+fn outer_shell<'a>(pid: u32, process: impl Fn(u32) -> Option<(u32, &'a str)>) -> Option<(u32, bool)> {
+    let (mut at, mut found) = (process(pid)?.0, None);
+    for _ in 0..8 {
+        let Some((parent, name)) = process(at) else { break };
+        let posix = match name.to_ascii_lowercase().trim_end_matches(".exe") {
+            "bash" | "sh" => true,
+            "powershell" | "pwsh" => false,
+            _ => break,
+        };
+        found = Some((at, posix));
+        at = parent;
+    }
+    found
+}
+
 /// A hook: on Windows its program is started directly, with no shell between.
 #[cfg(windows)]
 fn callback(exe: &Path, dir: &Path) -> Option<Value> {
@@ -152,7 +207,7 @@ enum Owner {
     /// No status line anywhere: ours is the only one.
     None,
     /// Their own, from their user settings: run after ours.
-    Line(#[cfg_attr(windows, allow(dead_code))] Value),
+    Line(Value),
     /// One we must not take the place of or copy.
     Keep,
 }
@@ -298,9 +353,12 @@ pub(super) fn prepare(
     let status = match owned {
         Owner::Keep => None,
         Owner::None => Some(json!({ "type": "command", "command": command(exe, dir, "usage")? })),
-        // ponytail: on Windows an owner's own status line stays alone, so usage is not read from it.
         #[cfg(windows)]
-        Owner::Line(_) => None,
+        Owner::Line(mut line) => {
+            store::write_atomic(&dir.join(THEIRS), line["command"].as_str()?.as_bytes()).ok()?;
+            line["command"] = command(exe, dir, "status")?.into();
+            Some(line)
+        }
         #[cfg(unix)]
         Owner::Line(mut line) => {
             line["command"] = chain(exe, dir, line["command"].as_str()?)?.into();
@@ -462,6 +520,32 @@ pub fn receive(args: &[OsString], stdin: impl Read) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn git_bash_is_the_one_named_or_the_one_beside_git() {
+        let root = std::env::temp_dir().join(format!("wyss-bash-{}", Uuid::new_v4()));
+        for dir in ["cmd", "bin"] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        let (git, bash, named) = (root.join("cmd").join("git.exe"), root.join("bin").join("bash.exe"), root.join("named.exe"));
+        assert_eq!(git_bash(None, Some(git.clone())), None);
+        std::fs::write(&bash, b"").unwrap();
+        assert_eq!(git_bash(Some(named.clone().into()), Some(git.clone())), Some(bash));
+        std::fs::write(&named, b"").unwrap();
+        assert_eq!(git_bash(Some(named.clone().into()), Some(git)), Some(named));
+        assert_eq!(git_bash(None, None), None);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn the_shell_of_a_status_line_is_the_outermost_one() {
+        let all = [(9, (8, "wyss-host.exe")), (8, (7, "powershell.exe")), (7, (6, "bash.exe")), (6, (5, "claude.exe")), (5, (1, "pwsh.exe")),
+            (19, (18, "wyss-host.exe")), (18, (6, "PowerShell.EXE")), (29, (6, "wyss-host.exe"))];
+        let find = |pid: u32| all.iter().find(|p| p.0 == pid).map(|p| p.1);
+        assert_eq!(outer_shell(9, find), Some((7, true)));
+        assert_eq!(outer_shell(19, find), Some((18, false)));
+        assert_eq!(outer_shell(29, find), None);
+    }
 
     #[test]
     #[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]

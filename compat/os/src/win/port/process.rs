@@ -45,7 +45,13 @@ pub fn quiet(command: &mut Command) -> &mut Command {
 
 /// Starts `command` so that it outlives this process and its console. It is not given a process
 /// group of its own: that turns Ctrl+C off in everything it starts later.
+///
+/// Nor is it given what this process writes to: whoever reads that waits until every copy closes.
 pub fn spawn_detached(command: &mut Command) -> io::Result<std::process::Child> {
+    for own in [io::stdin().as_raw_handle(), io::stdout().as_raw_handle(), io::stderr().as_raw_handle()] {
+        // SAFETY: a handle of this process, or none, which is refused.
+        unsafe { SetHandleInformation(own.cast(), HANDLE_FLAG_INHERIT, 0) };
+    }
     command
         .creation_flags(DETACHED_PROCESS | CREATE_BREAKAWAY_FROM_JOB)
         .spawn()
@@ -434,6 +440,56 @@ fn query<T>(pid: u32, ask: impl FnOnce(HANDLE) -> Option<T>) -> Option<T> {
     ask(process.0)
 }
 
+/// The program a process runs.
+pub fn program(pid: u32) -> Option<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::Threading::QueryFullProcessImageNameW;
+    query(pid, |h| {
+        let (mut path, mut size) = ([0_u16; 1024], 1024);
+        // SAFETY: a local buffer and its length.
+        let ok = unsafe { QueryFullProcessImageNameW(h, 0, path.as_mut_ptr(), &mut size) } != 0;
+        ok.then(|| std::ffi::OsString::from_wide(&path[..size as usize]).into())
+    })
+}
+
+/// The processes that have any of `files` open, as the Restart Manager of Windows tells them.
+pub fn holders(files: &[PathBuf]) -> Vec<u32> {
+    use windows_sys::Win32::{
+        Foundation::ERROR_MORE_DATA,
+        System::RestartManager::{CCH_RM_SESSION_KEY, RM_PROCESS_INFO, RmEndSession, RmGetList, RmRegisterResources, RmStartSession},
+    };
+    let names: Vec<Vec<u16>> = files.iter().map(wide).collect();
+    let names: Vec<*const u16> = names.iter().map(|n| n.as_ptr()).collect();
+    let (mut session, mut key) = (0, [0_u16; CCH_RM_SESSION_KEY as usize + 1]);
+    let mut found: Vec<RM_PROCESS_INFO> = Vec::new();
+    // SAFETY: texts ended in zero that outlive the calls, local buffers of the sizes passed, and a
+    // session that is always ended. Nothing is asked to close.
+    unsafe {
+        if RmStartSession(&mut session, 0, key.as_mut_ptr()) != 0 {
+            return Vec::new();
+        }
+        if RmRegisterResources(session, names.len() as u32, names.as_ptr(), 0, null(), 0, null()) == 0 {
+            // Another look when somebody else opened one in between.
+            for _ in 0..4 {
+                let (mut needed, mut count, mut reasons) = (0, found.len() as u32, 0);
+                match RmGetList(session, &mut needed, &mut count, found.as_mut_ptr(), &mut reasons) {
+                    0 => {
+                        found.truncate(count as usize);
+                        break;
+                    }
+                    ERROR_MORE_DATA => found = vec![std::mem::zeroed(); needed as usize + 4],
+                    _ => {
+                        found.clear();
+                        break;
+                    }
+                }
+            }
+        }
+        RmEndSession(session);
+    }
+    found.iter().map(|p| p.Process.dwProcessId).filter(|pid| *pid != 0).collect()
+}
+
 /// (created, processor time used), in 100 ns units.
 pub fn times(pid: u32) -> Option<(u64, u64)> {
     use windows_sys::Win32::{Foundation::FILETIME, System::Threading::GetProcessTimes};
@@ -548,6 +604,21 @@ mod tests {
         assert_eq!(shim_target(exe).unwrap(), Path::new(r"pkg\tool.exe"));
         for other in ["echo %*", "\"%dp0%\\run.cmd\" %*", "\"C:\\x\\a.js\" %*", "\"%dp0%\\%X%.js\" %*", ""] {
             assert_eq!(shim_target(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn an_open_file_names_who_has_it() {
+        let path = |n: u32| std::env::temp_dir().join(format!("wyss-held-{}-{n}", std::process::id()));
+        let held = std::fs::File::create(path(0)).unwrap();
+        std::fs::write(path(1), b"x").unwrap();
+        let me = std::process::id();
+        assert!(holders(&[path(1), path(0)]).contains(&me));
+        assert!(!holders(&[path(1)]).contains(&me));
+        drop(held);
+        assert!(!holders(&[path(0)]).contains(&me));
+        for n in 0..2 {
+            std::fs::remove_file(path(n)).unwrap();
         }
     }
 

@@ -12,7 +12,13 @@ fn main() {
             std::process::exit(126);
         }
         Some(claude::RECEIVE) => {
-            claude::receive(&args.collect::<Vec<_>>(), std::io::stdin().lock());
+            let args = args.collect::<Vec<_>>();
+            #[cfg(windows)]
+            if args.get(1).is_some_and(|channel| channel == "status") {
+                let _ = claude::status(&args, std::io::stdin().lock(), &mut std::io::stdout().lock());
+                return;
+            }
+            claude::receive(&args, std::io::stdin().lock());
             return;
         }
         _ => {}

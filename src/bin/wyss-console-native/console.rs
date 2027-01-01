@@ -2223,8 +2223,6 @@ pub fn build(
             page.upcast()
         }
     });
-    // The program that serves phones is not built for Windows.
-    #[cfg(unix)]
     settings_sections.add(crate::icons::Icon::Phone, t!("Phones"), crate::phones::build);
     if cfg.host.is_some() && std::env::var_os("WYSS_CONSOLE_HOST").is_none() { crate::phones::start(); }
     settings_sections.add(crate::icons::Icon::Key, t!("Credentials"), || crate::credentials::build().upcast());

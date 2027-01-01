@@ -316,6 +316,7 @@
     "Next match": "Coincidencia siguiente",
     "No approvals and no sandbox, with your account’s permissions.": "Sin aprobaciones ni sandbox, con los permisos de tu cuenta.",
     "No confirmation": "Sin confirmar",
+    "Accepts the licences of the programs and of their source, and installs without windows. Without it, each program may ask.": "Acepta las licencias de los programas y de su origen, e instala sin ventanas. Sin esto, cada programa puede preguntar.",
     "No context at start. To add one, ask Claude.": "No ocupan contexto al iniciar. Para agregar uno, pedíselo a Claude.",
     "The system's key store is not available, so nothing was kept. A key is never kept unsealed.": "El almacén de claves del sistema no está disponible, así que no se guardó nada. Una clave nunca se guarda sin sellar.",
     "No keys yet": "Todavía no hay claves",

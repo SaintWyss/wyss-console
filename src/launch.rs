@@ -232,11 +232,6 @@ impl Places {
     }
 }
 
-/// The ones written on this system: the update commands that ship are of Linux distributions.
-fn defaults() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
-    DEFAULTS.iter().filter(|(_, text)| cfg!(unix) || *text != SYSTEM_UPDATE)
-}
-
 /// The launches that ship, written once when the folder does not exist yet. The owner edits or
 /// deletes them; a folder that exists is never written again.
 pub const DEFAULTS: [(&str, &str); 3] = [
@@ -265,7 +260,20 @@ agent = "codex"
     ),
 ];
 
+/// The shipped system update, edited in Workspace.
+#[cfg(windows)]
+pub const SYSTEM_UPDATE: &str = r#"# Opens a new terminal in `directory` and updates the programs that winget knows.
+# It is edited in Workspace; `options` are the switches it was built from.
+name = "Actualizar sistema"
+directory = "~"
+template = "system-update"
+
+[distro.windows]
+commands = ["winget upgrade --all"]
+"#;
+
 /// The shipped system update: one variant per distribution, edited in Workspace.
+#[cfg(unix)]
 pub const SYSTEM_UPDATE: &str = r#"# Opens a new terminal in `directory` and types the commands of this computer's distribution.
 # Each [distro.<os-release ID>] is edited in Workspace; `options` are the switches it was built from.
 name = "Actualizar sistema"
@@ -513,7 +521,7 @@ fn seed(folder: &Path) -> std::io::Result<()> {
         .recursive(true)
         .mode(0o700)
         .create(folder)?;
-    for &(name, text) in defaults() {
+    for &(name, text) in &DEFAULTS {
         let mut file = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -526,7 +534,7 @@ fn seed(folder: &Path) -> std::io::Result<()> {
 
 /// Approves the shipped launches as they were written in `folder` (their folder is the home).
 fn approve_seeded(places: &Places) {
-    for &(name, text) in defaults() {
+    for &(name, text) in &DEFAULTS {
         let id = name.trim_end_matches(".toml");
         if let Ok(written) = read_one(&places.folder.join(name))
             && written == text

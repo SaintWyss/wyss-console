@@ -1,7 +1,7 @@
 //! The computer's side: lets linked phones make a closed list of requests to the terminal host.
 use crate::{
     CODE_SECONDS, LINK, MAX_ANSWER, MAX_REQUEST, NOT_LINKED, PAIR, SECRET, clean_name, encode_code,
-    store::{MAX_PHONES, Phone, State, Store, me, now},
+    store::{MAX_PHONES, Phone, State, Store, now},
     unhex,
 };
 use anyhow::{Context, Result, ensure};
@@ -10,17 +10,17 @@ use iroh::{
     Endpoint, EndpointId, RelayMode, SecretKey,
     endpoint::{Connection, Incoming, QuicTransportConfig, presets},
 };
+use nix::port::net::{UnixListener, UnixStream, peer_is_me, wait_connection};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
+    io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::{UnixListener, UnixStream},
-    sync::{Notify, Semaphore, oneshot, watch},
+    sync::{Notify, Semaphore, mpsc, oneshot, watch},
     time::timeout,
 };
 
@@ -39,6 +39,8 @@ const WATCH_STEP: Duration = Duration::from_secs(3);
 const LAUNCH: Duration = Duration::from_secs(300);
 /// One piece of the app: small enough to arrive in time over a slow network.
 const PIECE: u64 = 128 * 1024;
+/// How long the host has for one answer.
+const HOST: Duration = Duration::from_secs(12);
 
 /// Which of a phone's two keys a connection was made with.
 #[derive(Clone, Copy, PartialEq)]
@@ -149,6 +151,7 @@ impl Daemon {
 
     /// Accepts phones until access is turned off or there is nobody left to wait for.
     pub async fn run(self: &Arc<Self>, control: UnixListener) {
+        let mut control = listen(control);
         let mut tick = tokio::time::interval(TICK);
         let mut idle = 0;
         loop {
@@ -163,11 +166,9 @@ impl Daemon {
                     let daemon = self.clone();
                     tokio::spawn(async move { daemon.incoming(incoming, permit).await; });
                 }
-                stream = control.accept() => {
-                    if let Ok((stream, _)) = stream {
-                        let daemon = self.clone();
-                        tokio::spawn(async move { daemon.local(stream).await; });
-                    }
+                Some(stream) = control.recv() => {
+                    let daemon = self.clone();
+                    tokio::spawn(async move { daemon.local(stream).await; });
                 }
                 _ = tick.tick() => {
                     self.expire().await;
@@ -374,12 +375,12 @@ impl Daemon {
     }
 
     fn app_read(&self, params: &Value) -> Option<Value> {
-        use std::os::unix::fs::FileExt;
-        let file = std::fs::File::open(self.app.join("wyss-console.apk")).ok()?;
+        let mut file = std::fs::File::open(self.app.join("wyss-console.apk")).ok()?;
         let from = params["from"].as_u64()?;
         let left = file.metadata().ok()?.len().checked_sub(from).filter(|left| *left > 0)?;
         let mut piece = vec![0; left.min(PIECE) as usize];
-        file.read_exact_at(&mut piece, from).ok()?;
+        file.seek(SeekFrom::Start(from)).ok()?;
+        file.read_exact(&mut piece).ok()?;
         Some(json!({"ok": base64::engine::general_purpose::STANDARD.encode(piece)}))
     }
 
@@ -480,28 +481,12 @@ impl Daemon {
 
     /// One frame each way, as the window does. The host must be this user's.
     async fn host(&self, op: &str, params: Value) -> Value {
-        let call = async {
-            let mut s = UnixStream::connect(&self.host).await.map_err(|_| "host_unavailable")?;
-            if s.peer_cred().map(|c| c.uid()).ok() != Some(me()) {
-                return Err("host_unavailable");
-            }
-            let body = json!({"op": op, "params": params}).to_string();
-            let mut frame = (body.len() as u32).to_be_bytes().to_vec();
-            frame.extend_from_slice(body.as_bytes());
-            s.write_all(&frame).await.map_err(|_| "host_unavailable")?;
-            let mut answer = Vec::new();
-            let length = s.read_u32().await.map_err(|_| "outcome_unknown")? as usize;
-            if length > MAX_ANSWER {
-                return Err("outcome_unknown");
-            }
-            answer.resize(length, 0);
-            s.read_exact(&mut answer).await.map_err(|_| "outcome_unknown")?;
-            serde_json::from_slice(&answer).map_err(|_| "outcome_unknown")
-        };
-        match timeout(Duration::from_secs(12), call).await {
-            Ok(Ok(value)) => value,
-            Ok(Err(code)) => error(code),
-            Err(_) => error("outcome_unknown"),
+        let (path, body) = (self.host.clone(), json!({"op": op, "params": params}).to_string());
+        let call = tokio::task::spawn_blocking(move || exchange(&path, body.as_bytes()));
+        match timeout(HOST, call).await {
+            Ok(Ok(Ok(value))) => value,
+            Ok(Ok(Err(code))) => error(code),
+            _ => error("outcome_unknown"),
         }
     }
 
@@ -580,20 +565,12 @@ impl Daemon {
         self.revoked.send_replace(());
     }
 
-    async fn local(self: Arc<Self>, mut stream: UnixStream) {
-        if stream.peer_cred().map(|c| c.uid()).ok() != Some(me()) {
-            return;
-        }
-        let mut body = Vec::new();
-        let mut limited = (&mut stream).take(4096);
-        let read = limited.read_to_end(&mut body);
-        if !matches!(timeout(Duration::from_secs(5), read).await, Ok(Ok(_))) {
-            return;
-        }
+    async fn local(self: Arc<Self>, stream: UnixStream) {
+        let Ok(Some((mut stream, body))) = tokio::task::spawn_blocking(move || question(stream)).await else { return };
         let request: Value = serde_json::from_slice(&body).unwrap_or_default();
         let answer = self.command(request["op"].as_str().unwrap_or_default(), request["arg"].as_str().unwrap_or_default()).await;
         let answer = answer.map_or_else(|e| json!({"err": {"code": e.to_string()}}), |ok| json!({"ok": ok}));
-        let _ = stream.write_all(answer.to_string().as_bytes()).await;
+        let _ = tokio::task::spawn_blocking(move || stream.write_all(answer.to_string().as_bytes())).await;
     }
 
     /// Puts a new code in place of any other.
@@ -705,14 +682,67 @@ pub fn view(state: &State, connected: impl Fn(&EndpointId) -> bool) -> Value {
 }
 
 pub fn computer() -> String {
-    clean_name(&std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default())
+    clean_name(&nix::port::hostname())
+}
+
+/// The host's answer to one request. Windows has no asynchronous local sockets: both systems use
+/// these, on a thread, with a limit for each wait.
+fn exchange(path: &Path, body: &[u8]) -> Result<Value, &'static str> {
+    let mut s = UnixStream::connect(path).map_err(|_| "host_unavailable")?;
+    if !peer_is_me(&s) {
+        return Err("host_unavailable");
+    }
+    s.set_read_timeout(Some(HOST)).and_then(|()| s.set_write_timeout(Some(HOST))).map_err(|_| "host_unavailable")?;
+    let mut frame = (body.len() as u32).to_be_bytes().to_vec();
+    frame.extend_from_slice(body);
+    s.write_all(&frame).map_err(|_| "host_unavailable")?;
+    let mut length = [0; 4];
+    s.read_exact(&mut length).map_err(|_| "outcome_unknown")?;
+    let length = u32::from_be_bytes(length) as usize;
+    if length > MAX_ANSWER {
+        return Err("outcome_unknown");
+    }
+    let mut answer = vec![0; length];
+    s.read_exact(&mut answer).map_err(|_| "outcome_unknown")?;
+    serde_json::from_slice(&answer).map_err(|_| "outcome_unknown")
+}
+
+/// What a program of this user asks through the control socket; nobody else is heard.
+fn question(mut stream: UnixStream) -> Option<(UnixStream, Vec<u8>)> {
+    const WAIT: Duration = Duration::from_secs(5);
+    if !peer_is_me(&stream) {
+        return None;
+    }
+    // Windows hands over the connection as the listener is: without waiting.
+    stream.set_nonblocking(false).ok()?;
+    stream.set_read_timeout(Some(WAIT)).ok()?;
+    stream.set_write_timeout(Some(WAIT)).ok()?;
+    let mut body = Vec::new();
+    (&mut stream).take(4096).read_to_end(&mut body).ok()?;
+    Some((stream, body))
+}
+
+/// Takes the connections of the control socket until nobody receives them.
+fn listen(control: UnixListener) -> mpsc::Receiver<UnixStream> {
+    let (send, receive) = mpsc::channel(8);
+    std::thread::spawn(move || {
+        while !send.is_closed() {
+            wait_connection(&control, 250);
+            if let Ok((stream, _)) = control.accept() && send.blocking_send(stream).is_err() {
+                break;
+            }
+        }
+    });
+    receive
 }
 
 /// Binds the private control socket. The caller holds the lock, so a file left there is stale.
 pub fn control(path: &Path) -> Result<UnixListener> {
-    use std::os::unix::fs::PermissionsExt;
     let _ = std::fs::remove_file(path);
     let listener = UnixListener::bind(path)?;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    // On Windows its folder is the one that is closed.
+    #[cfg(unix)]
+    nix::port::fs::set_mode(path, 0o600)?;
+    listener.set_nonblocking(true)?;
     Ok(listener)
 }

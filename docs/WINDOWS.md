@@ -20,13 +20,15 @@ El código de Linux y el de Windows es el mismo. Lo que el sistema da distinto e
 | Una sola ventana | Socket `window.sock`; `wyss-console …` abre una pestaña en la que ya está. |
 | Enlaces a carpetas | Uniones (junctions). Los secretos de los agentes nunca se copian ni se enlazan de otra forma. |
 | Hooks de los agentes | Programa y argumentos, sin shell. La línea de uso pasa por PowerShell solo si la ruta tiene espacios o tildes. |
+| `statusLine` propio | Se lee el uso y después corre el del dueño, con la misma entrada y en la shell que eligió Claude Code (Git Bash o PowerShell). |
+| Actividad de Codex | El Administrador de reinicio de Windows dice qué conversación tiene abierta cada Codex. Mira las últimas 64. |
+| Celulares | `wyss-remote.exe`, el mismo programa que en Linux. Habla con el host por su socket y cada extremo comprueba el usuario del otro. La clave y la lista quedan en `.local/state/wyss-console/remote`, cerrada a otras cuentas. El Firewall de Windows puede preguntar la primera vez. |
+| Actualizar sistema | `winget upgrade --all`. Se crea en instalaciones nuevas: una carpeta de lanzamientos que ya existe no se toca. |
 
 ## Qué no está
 
-- El acceso desde celulares (`remote/`).
-- Las órdenes de Sistema por distribución de Linux.
-- Si el dueño ya tiene su `statusLine` en Claude Code, se respeta y no hay lectura de uso.
-- Actualización automática: se instala la versión nueva encima.
+- La sugerencia para dividir las instrucciones de un proyecto: usa Landlock de Linux para que el CLI no pueda escribir.
+- Seguir con las terminales abiertas después de cerrar la sesión: Windows termina todos los programas de la cuenta.
 - Firma digital: SmartScreen avisa «editor desconocido» al abrir el instalador.
 
 Las funciones de Git piden Git instalado.
@@ -41,7 +43,8 @@ Las funciones de Git piden Git instalado.
    zig build -Demit-lib-vt -Doptimize=ReleaseFast -Dtarget=x86_64-windows-gnu -Dcpu=baseline -Dstrip=true -Dversion-string=1.4.0 --prefix CARPETA
    ```
 
-4. Con bash:
+4. La app de los celulares, con `mobile/build.sh`, o su carpeta en `WYSS_APP`.
+5. Con bash:
 
    ```sh
    export WYSS_ZIG=… WYSS_WIN_SYSROOT=… WYSS_WIN_GHOSTTY=CARPETA/bin/ghostty-vt.dll
@@ -50,7 +53,7 @@ Las funciones de Git piden Git instalado.
    tools/windows/package.sh SALIDA
    ```
 
-`SALIDA` queda con `bin/`, `share/`, `licenses/` y el instalador. La primera vez, `tools/windows/setup` necesita `windows-sys` en la caché de Cargo, la misma versión que usa el resto.
+`SALIDA` queda con `bin/`, `share/`, `app/`, `licenses/` y el instalador. La primera vez, `tools/windows/setup` necesita `windows-sys` en la caché de Cargo, la misma versión que usa el resto.
 
 ## Instalar
 
@@ -60,4 +63,4 @@ Por usuario y sin administrador, en `%LOCALAPPDATA%\Programs\WyssConsole\<versi�
 
 `cargo test --no-run --target x86_64-pc-windows-gnullvm` arma los ejecutables, que se copian a una PC con Windows con las bibliotecas de `bin/`, `wyss-screen.exe` y `wyss-host.exe` al lado. Para los casos que crean enlaces a archivos hace falta una consola de administrador o el modo de desarrollador. Los casos con guiones de shell, rutas POSIX o bits de permisos están marcados y corren solo en Linux.
 
-En modo debug hay que agregar `--config profile.dev.package.libsqlite3-sys.opt-level=2`: zig no trae las bibliotecas de sus comprobaciones para Windows.
+Las pruebas de `remote/` se arman igual desde su carpeta, con `--release`: en debug iroh pasa el límite de símbolos de una DLL. Las que crean guiones de shell corren solo en Linux.

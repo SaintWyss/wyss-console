@@ -1,16 +1,27 @@
 //! `wyss-remote serve` keeps the link; `wyss-remote ctl OP [ARG]` prints one JSON answer for Settings.
 use anyhow::{Context, Result, ensure};
+#[cfg(unix)]
+use nix::port::fs::MetadataExt;
+use nix::port::{fs::OpenOptionsExt, net::UnixStream, process::spawn_detached};
 use serde_json::{Value, json};
 use std::{
     fs::{File, OpenOptions},
     io::{Read, Write},
-    os::unix::{fs::{MetadataExt, OpenOptionsExt}, net::UnixStream, process::CommandExt},
     path::PathBuf,
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
 use wyss_remote::{daemon, store::{Store, private_dir}};
 
+/// The folder of the host's socket: `wyss_console::host::server::socket_path`.
+#[cfg(windows)]
+fn runtime() -> Result<PathBuf> {
+    let dir = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).filter(|p| p.is_absolute()).context("no LOCALAPPDATA")?;
+    let dir = dir.join("wyss-console").join("run");
+    private_dir(&dir)?;
+    Ok(dir)
+}
+#[cfg(unix)]
 fn runtime() -> Result<PathBuf> {
     let dir = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|p| p.is_absolute()).context("no XDG_RUNTIME_DIR")?;
     let dir = dir.join("wyss-console");
@@ -39,7 +50,11 @@ fn ask(op: &str, arg: &str) -> Result<Value> {
 
 /// The build a running process was started from: an update replaces the file.
 fn build() -> Result<String> {
-    let meta = std::fs::metadata("/proc/self/exe")?;
+    #[cfg(unix)]
+    let program = "/proc/self/exe";
+    #[cfg(windows)]
+    let program = std::env::current_exe()?;
+    let meta = nix::port::fs::meta(program)?;
     Ok(format!("{}:{}", meta.dev(), meta.ino()))
 }
 
@@ -55,10 +70,9 @@ fn ensure_running(store: &Store) -> Result<()> {
         ensure!(start.elapsed() < Duration::from_secs(10), "busy");
         std::thread::sleep(Duration::from_millis(50));
     }
-    Command::new(std::env::current_exe()?)
-        .arg("serve").current_dir("/").process_group(0)
-        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
-        .spawn()?;
+    spawn_detached(Command::new(std::env::current_exe()?)
+        .arg("serve").current_dir("/")
+        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()))?;
     while ask("status", "").is_err() {
         ensure!(start.elapsed() < Duration::from_secs(15), "not_started");
         std::thread::sleep(Duration::from_millis(50));
@@ -113,12 +127,13 @@ async fn serve() -> Result<()> {
     let endpoint = daemon::bind(store.key()?, store.state()?.relay.as_deref()).await?;
     let socket = runtime.join("remote.sock");
     let control = daemon::control(&socket)?;
-    daemon::Daemon::new(endpoint, store, runtime.join("host.sock"), std::env::current_exe()?.with_file_name("wyss-console"))?.run(control).await;
+    daemon::Daemon::new(endpoint, store, runtime.join("host.sock"), std::env::current_exe()?.with_file_name(format!("wyss-console{}", std::env::consts::EXE_SUFFIX)))?.run(control).await;
     let _ = std::fs::remove_file(socket);
     Ok(())
 }
 
 fn main() -> Result<()> {
+    nix::port::init();
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         ["serve"] => serve(),

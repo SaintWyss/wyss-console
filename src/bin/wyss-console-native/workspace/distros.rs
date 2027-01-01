@@ -122,6 +122,20 @@ const OPENSUSE_YES: OptionSpec = OptionSpec {
     flags: &[("dup", "-y"), ("flatpak", "-y")],
 };
 
+#[cfg(windows)]
+pub const DISTROS: &[Distro] = &[Distro {
+    id: "windows",
+    label: "Windows",
+    lines: &[Line("winget", "winget upgrade --all", None)],
+    options: &[OptionSpec {
+        id: "yes",
+        label: t!("No confirmation"),
+        flag: "--silent",
+        hint: t!("Accepts the licences of the programs and of their source, and installs without windows. Without it, each program may ask."),
+        flags: &[("winget", "--silent --accept-package-agreements --accept-source-agreements")],
+    }],
+}];
+#[cfg(unix)]
 pub const DISTROS: &[Distro] = &[
     Distro {
         id: "cachyos",
@@ -245,7 +259,7 @@ pub fn command_lines(text: &str) -> Vec<String> {
         .collect()
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

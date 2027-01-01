@@ -145,6 +145,10 @@ test("a link stops at a character that could disguise its address", () => {
 test("a project has the terminals of its folder and of those inside, not of one with a longer name", () => {
   const all = ["/p/agro", "/p/agro/apps", "/p/agro-visitas", ""].map((cwd, id) => ({ id, cwd }));
   assert.deepEqual(ofProject(all, "/p/agro").map(r => r.id), [0, 1]);
+  const windows = ["C:\\p\\agro", "C:\\p\\agro\\apps", "C:\\p\\agro-visitas"].map((cwd, id) => ({ id, cwd }));
+  assert.deepEqual(ofProject(windows, "C:\\p\\agro").map(r => r.id), [0, 1]);
+  const [row] = rows([{ terminal: { terminal_id: "t", state: "running", cwd: "C:\\p\\agro", shell: "C:\\x\\powershell.exe" } }]);
+  assert.deepEqual([row.name, row.folder], ["powershell", "agro"]);
   assert.equal(rows([{ terminal: { terminal_id: "t", state: "running" } }])[0].cwd, "");
 });
 

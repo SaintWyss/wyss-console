@@ -297,6 +297,8 @@ fn report_says_which_chapters_quote_files_that_changed() {
     let mut shown = Vec::new();
     show(&case.project, &case.dir, "overview", &mut shown).unwrap();
     save(&case.dir, &case.project, "overview", &mut &shown[..]).unwrap();
+    let marked = [b"\xef\xbb\xbf", &shown[..]].concat();
+    save(&case.dir, &case.project, "overview", &mut &marked[..]).unwrap();
     assert_eq!(stale()[0], Vec::<String>::new());
     assert!(show(&case.project, &case.dir, "api", &mut Vec::new()).is_err());
 

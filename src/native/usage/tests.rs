@@ -261,3 +261,34 @@ fn a_rollout_says_when_its_turn_starts_and_ends() {
     assert_eq!(after("turn_aborted"), Some(Signal::Quiet));
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn the_only_rollout_held_is_found_and_two_are_nobodys() {
+    let files: Vec<PathBuf> = (0..7).map(|n| PathBuf::from(n.to_string())).collect();
+    let find = |open: &[usize]| only_held(&files, &|some| open.iter().any(|n| some.contains(&files[*n])));
+    for (n, file) in files.iter().enumerate() {
+        assert_eq!(find(&[n]).as_ref(), Some(file));
+    }
+    assert_eq!(find(&[]), None);
+    assert_eq!(find(&[2, 3]), None);
+    assert_eq!(find(&[0, 6]), None);
+    assert_eq!(only_held(&[], &|_| true), None);
+}
+
+#[test]
+fn the_last_rollouts_come_first_and_other_files_do_not_come() {
+    let sessions = std::env::temp_dir().join(format!("wyss-recent-{}", Uuid::new_v4()));
+    let mut all = Vec::new();
+    for day in ["2026/11/30", "2026/12/01"] {
+        let dir = day.split('/').fold(sessions.clone(), |dir, part| dir.join(part));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("notes.txt"), b"x").unwrap();
+        for hour in ["09", "10"] {
+            all.push(dir.join(format!("rollout-{}T{hour}-00-00-{}.jsonl", day.replace('/', "-"), Uuid::new_v4())));
+            fs::write(all.last().unwrap(), b"").unwrap();
+        }
+    }
+    all.reverse();
+    assert_eq!(recent_rollouts(&sessions), all);
+    fs::remove_dir_all(sessions).unwrap();
+}

@@ -4,7 +4,7 @@ members = ["compat/os"]
 [package]
 license-file = "LICENSE"
 name = "wyss-console"
-version = "0.2.0"
+version = "0.3.0"
 description = "Wyss Console para Linux, con GTK4"
 edition = "2024"
 rust-version = "1.92"

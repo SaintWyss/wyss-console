@@ -28,7 +28,7 @@ fn program() -> Option<PathBuf> {
 }
 /// Git for Windows where its installer leaves it, for everybody or for this account.
 #[cfg(windows)]
-fn program() -> Option<PathBuf> {
+pub(crate) fn program() -> Option<PathBuf> {
     static FOUND: std::sync::LazyLock<Option<PathBuf>> = std::sync::LazyLock::new(|| {
         let places = [("ProgramFiles", r"Git\cmd\git.exe"), ("LOCALAPPDATA", r"Programs\Git\cmd\git.exe")];
         let on_path = std::env::var_os("PATH").unwrap_or_default();

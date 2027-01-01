@@ -531,7 +531,7 @@ fn save(dir: &Path, project: &Project, name: &str, input: &mut impl Read) -> io:
         return Err(invalid("a chapter takes up to 64 KiB"));
     }
     let unreadable = |e: serde_json::Error| io::Error::new(io::ErrorKind::InvalidInput, format!("not a chapter: {}", super::short(&e.to_string())));
-    let value: serde_json::Value = serde_json::from_slice(&data).map_err(unreadable)?;
+    let value: serde_json::Value = serde_json::from_slice(data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&data)).map_err(unreadable)?; // PowerShell marks UTF-8
     let mut draft: Draft = Draft::deserialize(&value).map_err(unreadable)?;
     let mut files = BTreeSet::new();
     quoted(&value, &mut files);

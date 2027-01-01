@@ -19,7 +19,6 @@ mod layout;
 mod native;
 mod palette;
 mod personalization;
-#[cfg_attr(windows, allow(dead_code))]
 mod phone_pages;
 mod phones;
 mod prefs;

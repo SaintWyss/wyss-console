@@ -1,4 +1,7 @@
 // What can be decided without a phone: tested with `pnpm test`.
+/** Between folders: the computer may have Linux or Windows. */
+const SEPARATOR = /[\\/]/;
+
 export const CHUNK = 4096;
 
 /** Two rows of six, with the place of Copiar at the start of the second: every key in sight and the
@@ -47,8 +50,8 @@ export function rows(terminals, sessions) {
   const signals = new Map((sessions ?? []).map(s => [s.terminal_id, s.turn?.signal ?? s.signal]));
   return terminals.filter(t => t.terminal.state === "running" || t.terminal.state === "starting").map(t => {
     const id = t.terminal.terminal_id, [kind, text] = SIGNALS[signals.get(id)] ?? ["", ""];
-    const folder = (t.terminal.cwd ?? "").split("/").filter(Boolean).at(-1) ?? "/";
-    const name = t.title || t.native?.agent_name || (t.terminal.shell ?? "").split("/").at(-1) || "Terminal";
+    const folder = (t.terminal.cwd ?? "").split(SEPARATOR).filter(Boolean).at(-1) ?? "/";
+    const name = t.title || t.native?.agent_name || (t.terminal.shell ?? "").split(SEPARATOR).at(-1).replace(/\.exe$/i, "") || "Terminal";
     return { id, name, folder: t.native?.project || folder, cwd: t.terminal.cwd ?? "", kind, text };
   });
 }
@@ -156,7 +159,7 @@ export const FAILURES = {
 export const failure = code => FAILURES[code] ?? "No se pudo completar. Probá de nuevo.";
 
 /** The terminals that are in the folder of a project or inside it. */
-export const ofProject = (rows, root) => rows.filter(r => r.cwd === root || r.cwd.startsWith(`${root}/`));
+export const ofProject = (rows, root) => rows.filter(r => r.cwd === root || r.cwd.startsWith(root) && SEPARATOR.test(r.cwd[root.length]));
 
 const plain = text => (text ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 /** The entries of Arsenal with every word, whatever its accents; first those that have it in the name. */

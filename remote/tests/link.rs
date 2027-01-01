@@ -1,12 +1,13 @@
 //! Two real endpoints on this machine, without relays, against a fake terminal host.
 use iroh::{Endpoint, EndpointAddr, RelayMode, SecretKey, endpoint::presets};
+use nix::port::net::UnixListener;
 use serde_json::{Value, json};
 use std::{
+    io::{Read, Write},
     path::PathBuf,
     sync::{Arc, Mutex},
     time::Duration,
 };
-use tokio::{io::{AsyncReadExt, AsyncWriteExt}, net::UnixListener};
 use wyss_remote::{LINK, PAIR, client::Client, daemon::{self, Daemon}, decode_code, store::Store};
 
 type Seen = Arc<Mutex<Vec<(String, Value)>>>;
@@ -38,12 +39,14 @@ async fn with_key(key: SecretKey) -> Endpoint {
         .bind().await.unwrap()
 }
 
-async fn host(path: PathBuf, seen: Seen, size: Arc<Mutex<Value>>, activity: Arc<Mutex<Value>>) {
+fn host(path: PathBuf, seen: Seen, size: Arc<Mutex<Value>>, activity: Arc<Mutex<Value>>) {
     let listener = UnixListener::bind(path).unwrap();
     loop {
-        let (mut s, _) = listener.accept().await.unwrap();
-        let mut body = vec![0; s.read_u32().await.unwrap() as usize];
-        s.read_exact(&mut body).await.unwrap();
+        let (mut s, _) = listener.accept().unwrap();
+        let mut length = [0; 4];
+        s.read_exact(&mut length).unwrap();
+        let mut body = vec![0; u32::from_be_bytes(length) as usize];
+        s.read_exact(&mut body).unwrap();
         let request: Value = serde_json::from_slice(&body).unwrap();
         let (op, params) = (request["op"].as_str().unwrap().to_owned(), request["params"].clone());
         let ok = match op.as_str() {
@@ -58,8 +61,8 @@ async fn host(path: PathBuf, seen: Seen, size: Arc<Mutex<Value>>, activity: Arc<
         };
         seen.lock().unwrap().push((op, params));
         let answer = json!({"ok": ok}).to_string();
-        s.write_all(&(answer.len() as u32).to_be_bytes()).await.unwrap();
-        s.write_all(answer.as_bytes()).await.unwrap();
+        s.write_all(&(answer.len() as u32).to_be_bytes()).unwrap();
+        s.write_all(answer.as_bytes()).unwrap();
     }
 }
 
@@ -73,7 +76,8 @@ async fn rig() -> Rig {
     store.save(&state).unwrap();
     let activity = Arc::new(Mutex::new(json!({"sessions": []})));
     let (seen, size) = (Seen::default(), Arc::new(Mutex::new(json!({"rows": 50, "cols": 200}))));
-    tokio::spawn(host(dir.join("host.sock"), seen.clone(), size.clone(), activity.clone()));
+    let fake = (dir.join("host.sock"), seen.clone(), size.clone(), activity.clone());
+    std::thread::spawn(move || host(fake.0, fake.1, fake.2, fake.3));
     let ep = endpoint().await;
     let addr = ep.addr();
     std::fs::create_dir(dir.join("bin")).unwrap();
@@ -221,6 +225,7 @@ async fn turning_access_off_ends_everything_and_a_damaged_list_lets_nobody_in() 
     assert!(store.state().is_err());
 }
 
+#[cfg(unix)] // its console is a shell script
 #[tokio::test(flavor = "multi_thread")]
 async fn a_new_terminal_takes_only_a_size_and_launches_go_through_the_window_program() {
     use std::os::unix::fs::PermissionsExt;
@@ -287,6 +292,7 @@ async fn the_second_key_only_hears_the_news_and_goes_with_its_phone() {
     assert_eq!(code_of(&watcher.call(rig.addr.clone(), "watch", json!({})).await), "not_linked");
 }
 
+#[cfg(unix)] // its console is a shell script
 #[tokio::test(flavor = "multi_thread")]
 async fn only_one_launch_runs_at_a_time_and_none_waits_in_line() {
     use std::os::unix::fs::PermissionsExt;
@@ -357,6 +363,7 @@ async fn a_second_key_cannot_be_linked_as_a_phone() {
     assert_eq!(rig.status().await["phones"].as_array().unwrap().len(), 1);
 }
 
+#[cfg(unix)] // its console is a shell script
 #[tokio::test(flavor = "multi_thread")]
 async fn a_launch_or_a_setting_under_way_stops_when_its_phone_is_removed() {
     use std::os::unix::fs::PermissionsExt;

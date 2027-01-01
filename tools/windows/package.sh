@@ -19,10 +19,14 @@ export WYSS_WIN_RESOURCES="$work/app.res"
 # No path of the computer that builds.
 flags="CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_RUSTFLAGS"
 export "$flags=${!flags:-} --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=$PWD=/wyss"
+app=${WYSS_APP:-mobile/build/arm64-v8a} # Linked phones update themselves from the computer: see mobile/build.sh.
+[[ -f $app/version && -f $app/wyss-console.apk ]] || { echo "package.sh: run mobile/build.sh first" >&2; exit 1; }
 cargo build --release --offline --locked --bins --target "$target"
+cargo build --release --offline --locked --manifest-path remote/Cargo.toml --target-dir "${CARGO_TARGET_DIR:-target}" --target "$target"
 [[ ! -e $out ]] || { echo "package.sh: $out already exists" >&2; exit 1; }
-mkdir -p -- "$out/bin" "$out/share/glib-2.0"
-cp -- "${CARGO_TARGET_DIR:-target}/$target/release/"wyss-{console,host,screen}.exe "$WYSS_WIN_GHOSTTY" "$out/bin/"
+mkdir -p -- "$out/bin" "$out/share/glib-2.0" "$out/app"
+cp -- "$app/wyss-console.apk" "$app/version" "$out/app/"
+cp -- "${CARGO_TARGET_DIR:-target}/$target/release/"wyss-{console,host,screen,remote}.exe "$WYSS_WIN_GHOSTTY" "$out/bin/"
 # The panel command: the same program under the name agents type (see src/bin/wyss-host.rs).
 cp -- "$out/bin/wyss-host.exe" "$out/bin/wyss-panel.exe"
 # Every library they need, and what those need, unless Windows has it.
@@ -50,9 +54,12 @@ mkdir -- "$out/licenses"
 cp -- LICENSE THIRD-PARTY.md "$out/licenses/"
 cp -- "$WYSS_GHOSTTY_LICENSE" "$out/licenses/ghostty.txt"
 cp -r -- "$WYSS_WIN_SYSROOT/clang64/share/licenses" "$out/licenses/libraries"
-cargo metadata --offline --locked --format-version 1 --filter-platform "$target" | python3 -I tools/crate-licenses.py "$out/licenses/rust"
+for manifest in Cargo.toml remote/Cargo.toml; do
+    cargo metadata --offline --locked --format-version 1 --filter-platform "$target" --manifest-path "$manifest" |
+        python3 -I tools/crate-licenses.py "$out/licenses/rust"
+done
 # The installer, with the folder inside.
-tar --sort=name --owner=0 --group=0 --mtime=@0 -C "$out" -cf - bin share licenses | gzip -9n > "$work/payload.tar.gz"
+tar --sort=name --owner=0 --group=0 --mtime=@0 -C "$out" -cf - bin share app licenses | gzip -9n > "$work/payload.tar.gz"
 print=$(sha256sum "$work/payload.tar.gz")
 WYSS_PAYLOAD="$work/payload.tar.gz" WYSS_VERSION="$version" WYSS_BUILD="$version-${print:0:8}" \
     cargo build --release --offline --locked --target "$target" --manifest-path tools/windows/setup/Cargo.toml

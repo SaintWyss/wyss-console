@@ -22,7 +22,8 @@ ln -sfn -- "$(dirname -- "$(dirname -- "$WYSS_WIN_GHOSTTY")")/lib/ghostty-vt.lib
 cat > "$_work/cc" <<EOF
 #!/bin/bash
 a=(); for x in "\$@"; do case \$x in --target=*) ;; *) a+=("\$x");; esac; done
-exec "$WYSS_ZIG" cc -target x86_64-windows-gnu "\${a[@]}"
+# The checks zig adds to C without optimization need libraries it does not have for Windows.
+exec "$WYSS_ZIG" cc -target x86_64-windows-gnu "\${a[@]}" -fno-sanitize=undefined -fno-stack-protector
 EOF
 cat > "$_work/ar" <<EOF
 #!/bin/bash
@@ -35,6 +36,7 @@ cat > "$_work/linker" <<EOF
 a=()
 for x in "\$@"; do case \$x in
     -Wl,-Bdynamic|-Wl,-Bstatic|-lmsvcrt|-L*/clang64/lib) ;;
+    -Wl,*.def) a+=("\${x#-Wl,}");; # zig takes the list of exports as one more file
     @*) sed -i -E '/-Wl,-B(dynamic|static)|-lmsvcrt|clang64\/lib"?\$/d' "\${x#@}"; a+=("\$x");;
     *) a+=("\$x");;
 esac; done

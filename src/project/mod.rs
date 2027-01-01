@@ -1,5 +1,5 @@
 //! Read-only project information and the agent's local panel channel.
-mod git;
+pub(crate) mod git;
 mod manifests;
 pub mod map;
 mod markdown;

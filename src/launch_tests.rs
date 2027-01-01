@@ -590,6 +590,15 @@ fn system(id: &str, like: &[&str]) -> System {
     }
 }
 
+#[cfg(windows)]
+#[test]
+fn windows_ships_its_own_update() {
+    let launch = parse("u", SYSTEM_UPDATE, &places().home, &System::here()).unwrap();
+    let Kind::Commands { commands, active, .. } = launch.kind else { panic!() };
+    assert_eq!((active.as_deref(), &commands[..]), (Some("windows"), &["winget upgrade --all".to_owned()][..]));
+}
+
+#[cfg(unix)]
 #[test]
 fn a_distribution_without_its_own_variant_takes_the_one_it_is_like() {
     let places = places();

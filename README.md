@@ -64,7 +64,7 @@ Guardá cómo arranca cada agente, en qué carpeta y con qué permisos. Después
 
 ## Seguilo desde el celular
 
-La misma terminal en tu Android: ves qué agente terminó, cuál trabaja y cuál te espera, y le contestás desde ahí. Por ahora, con una PC con Linux.
+La misma terminal en tu Android: ves qué agente terminó, cuál trabaja y cuál te espera, y le contestás desde ahí.
 
 <div align="center">
 <img src="docs/portada/celular.png" width="100%" alt="Una terminal en la PC y la misma en el celular, con el menú que muestra el estado de cada agente.">
@@ -90,9 +90,9 @@ cd wyss-console-*-linux-x86_64
 
 Queda en el menú como **Wyss Console**. `./install.sh uninstall` la quita.
 
-**Windows (de prueba).** Es la primera versión para Windows y todavía no pasó una revisión de seguridad. Abrí `WyssConsole-setup.exe`. No pide administrador. El programa no tiene firma digital, así que Windows avisa «editor desconocido»: **Más información → Ejecutar de todas formas**. Queda en Inicio y se quita desde Aplicaciones. [Qué cambia en Windows](docs/WINDOWS.md).
+**Windows (de prueba).** Tiene las funciones de la de Linux. Lo que suma la 0.3.0, como el acceso desde el celular, todavía no se probó en una PC con Windows, y falta una revisión de seguridad externa. Abrí `WyssConsole-setup.exe`. No pide administrador. El programa no tiene firma digital, así que Windows avisa «editor desconocido»: **Más información → Ejecutar de todas formas**. Queda en Inicio y se quita desde Aplicaciones. [Qué cambia en Windows](docs/WINDOWS.md).
 
-**Android.** Android 8 o posterior, de 64 bits (ARM). Abrí el archivo en el celular y permití instalar aplicaciones de ese origen. La app maneja las terminales de una PC **con Linux**: se vincula desde Ajustes → Celulares. Todavía no se conecta a una PC con Windows.
+**Android.** Android 8 o posterior, de 64 bits (ARM). Abrí el archivo en el celular y permití instalar aplicaciones de ese origen. La app maneja las terminales de tu PC, con Linux o con Windows: se vincula desde Ajustes → Celulares.
 
 `SHA256SUMS`, en la [página de versiones](https://github.com/SaintWyss/wyss-console/releases), sirve para comprobar las descargas.
 
