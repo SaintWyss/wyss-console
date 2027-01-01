@@ -192,6 +192,16 @@ test("a list is not a question, and one that is ticked says so", () => {
   for (const unread of [["❯ 1. a", "❯ 2. b"], ["❯ 1. sola"], ["  1. a", "❯ 2. b", ...Array(9).fill("más abajo")]]) assert.ok(asks(unread).hard, "a marked option it cannot read is left to the terminal");
   assert.ok(!asks(["1. uno", "2. dos", "❯ "]).hard);
 });
+test("what scrolled away is read but never offered as a question", () => {
+  const old = [" Proceed?", "❯ 1. Yes", "  2. No"];
+  const gone = asks([...old, "listo", "❯ "], 3);
+  assert.deepEqual([gone.options, gone.hard], [[], false], "an answered menu is only text");
+  const cut = asks([...old, "  3. Otra"], 2);
+  assert.deepEqual([cut.options, cut.hard], [[], true], "one that does not fit is left to the terminal");
+  const long = asks([" Bash command", "   rm -rf ~", ...Array(30).fill("   echo"), ...old], 25);
+  assert.equal(long.options.length, 2);
+  assert.ok(long.text.includes("   rm -rf ~"), "the start of the command is in what scrolled away");
+});
 test("a text is found on the screen wherever it was cut", () => {
   assert.equal(shows(["❯ probá con la otra ba", "  se de datos"], "probá con la otra base de datos"), 1);
   assert.equal(shows(["❯ "], "hola"), 0);

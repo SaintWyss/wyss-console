@@ -138,6 +138,8 @@ export function asks(screen, top = 0) {
   const lines = screen.map(line => line.replace(/^\s*[│┃]/, " ").replace(/[│┃]\s*$/, "").trimEnd());
   const text = (from, to) => lines.slice(from, to).filter(line => line && !FRAME.test(line));
   const first = lines.findLastIndex(line => line.match(OPTION)?.[2] === "1"), options = [];
+  // One that starts above the screen was answered already, or does not fit in it: never offered.
+  if (first >= 0 && first < top) return { text: text(0), options, hard: lines.slice(top).some(line => OPTION.test(line)) };
   let below = 0, close = false;
   for (const line of first < 0 ? [] : lines.slice(first)) {
     const [, mark, number, name] = line.match(OPTION) ?? [];
