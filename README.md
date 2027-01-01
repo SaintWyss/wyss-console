@@ -11,7 +11,7 @@
 ## Cerrás la ventana, el trabajo sigue
 
 <div align="center">
-<img src="docs/portada/terminales-vivas.gif" width="100%" alt="Una terminal cuenta segundos, la ventana se cierra en el 6 y al reabrirla la cuenta va por el 13.">
+<img src="docs/portada/terminales-vivas.gif" width="100%" alt="Una terminal cuenta segundos, la ventana se cierra en el 7 y al reabrirla la cuenta va por el 12.">
 </div>
 
 ## Te avisa cuando termina
@@ -27,7 +27,7 @@ Cada pestaña muestra en qué anda su agente: gira mientras trabaja, **!** verde
 Cada skill con su grupo y su ficha: qué hace, dónde está instalada y cómo se pide. En **Por tarea** ves qué herramienta sirve para cada cosa y, si hay varias, elegís cuál usa el agente. Cuando instalás una skill propia, Claude Code escribe su ficha. Y en **Por uso**, nuevo en la 0.5.0, ves cuáles hace más de 30 días que no usás y las sacás de ahí; **Deshacer** las devuelve.
 
 <div align="center">
-<img src="docs/portada/arsenal.gif" width="100%" alt="Se abre un grupo de skills, la ficha de una y la tabla por tarea, donde se elige qué herramienta usar.">
+<img src="docs/portada/arsenal.gif" width="100%" alt="Se abre un grupo de skills, la ficha de una, la tabla por tarea, donde se elige qué herramienta usar, y Por uso, de donde se sacan dos que no se usan.">
 </div>
 
 ## Un preset para cada trabajo
@@ -44,6 +44,14 @@ Dividí la pantalla con **Ctrl+Shift+D** o **Ctrl+Shift+E** y corré una cosa en
 
 <div align="center">
 <img src="docs/portada/dividir.gif" width="100%" alt="La ventana se divide en tres paneles: historial de cambios, código y pruebas.">
+</div>
+
+## Tu proyecto en un mapa
+
+En el **Explorador** cada parte del proyecto es una caja: la abrís y ves sus archivos, qué usa y quién la usa. En amarillo, lo que cambió; en verde, lo nuevo. Lo arma leyendo el código, sin gastar en agentes.
+
+<div align="center">
+<img src="docs/portada/explorador.gif" width="100%" alt="El mapa de un proyecto. Se abre una caja con sus archivos y después se marca otra con todo lo que se conecta con ella.">
 </div>
 
 ## Encontralo al toque
