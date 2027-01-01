@@ -6,6 +6,9 @@
 <a href="https://github.com/SaintWyss/wyss-console/releases/latest/download/WyssConsole-setup.exe"><img src="docs/portada/windows.png" width="32%" alt="Descargar para Windows"></a>
 <a href="https://github.com/SaintWyss/wyss-console/releases/latest/download/wyss-console-android.apk"><img src="docs/portada/android.png" width="32%" alt="Descargar para Android"></a>
 
+Los botones bajan la versión estable, 0.4.0. Para mandar fotos, archivos y audios desde el celular, probá la **0.5.0**:<br>
+[Windows](https://github.com/SaintWyss/wyss-console/releases/download/v0.5.0/WyssConsole-setup.exe) · [Android](https://github.com/SaintWyss/wyss-console/releases/download/v0.5.0/wyss-console-android.apk) · [Linux](https://github.com/SaintWyss/wyss-console/releases/download/v0.5.0/wyss-console-linux-x86_64.tar.gz) · [qué trae](https://github.com/SaintWyss/wyss-console/releases/tag/v0.5.0)
+
 </div>
 
 ## Cerrás la ventana, el trabajo sigue
