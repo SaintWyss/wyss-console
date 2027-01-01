@@ -15,7 +15,7 @@ crate-type = ["rlib", "cdylib"]
 
 [features]
 default = ["server"]
-server = ["tokio/process", "dep:nix", "dep:qrcode", "dep:base64"]
+server = ["tokio/process", "dep:nix", "dep:qrcode", "dep:base64", "dep:reqwest", "dep:sha2"]
 
 [[bin]]
 name = "wyss-remote"
@@ -36,6 +36,9 @@ getrandom = "0.3"
 nix = { package = "wyss-os", path = "../compat/os", optional = true }
 qrcode = { version = "0.14", default-features = false, optional = true }
 base64 = { version = "0.22", optional = true }
+# What iroh already brings, for `update`.
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"], optional = true }
+sha2 = { version = "0.11", optional = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"

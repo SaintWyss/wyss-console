@@ -40,6 +40,7 @@ mod settings;
 mod single;
 mod term;
 mod theme;
+mod updates;
 mod view;
 mod wheel;
 mod workspace;

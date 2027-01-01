@@ -90,9 +90,11 @@ cd wyss-console-*-linux-x86_64
 
 Queda en el menú como **Wyss Console**. `./install.sh uninstall` la quita.
 
-**Windows (de prueba).** Tiene las funciones de la de Linux. Lo que suma la 0.3.0, como el acceso desde el celular, todavía no se probó en una PC con Windows, y falta una revisión de seguridad externa. Abrí `WyssConsole-setup.exe`. No pide administrador. El programa no tiene firma digital, así que Windows avisa «editor desconocido»: **Más información → Ejecutar de todas formas**. Queda en Inicio y se quita desde Aplicaciones. [Qué cambia en Windows](docs/WINDOWS.md).
+**Windows (de prueba).** Tiene las funciones de la de Linux. Lo que se sumó desde la 0.3.0, como el acceso desde el celular y el botón para actualizar, todavía no se probó en una PC con Windows, y falta una revisión de seguridad externa. Abrí `WyssConsole-setup.exe`. No pide administrador. El programa no tiene firma digital, así que Windows avisa «editor desconocido»: **Más información → Ejecutar de todas formas**. Queda en Inicio y se quita desde Aplicaciones. [Qué cambia en Windows](docs/WINDOWS.md).
 
 **Android.** Android 8 o posterior, de 64 bits (ARM). Abrí el archivo en el celular y permití instalar aplicaciones de ese origen. La app maneja las terminales de tu PC, con Linux o con Windows: se vincula desde Ajustes → Celulares.
+
+**Actualizar.** En la PC, **Ajustes → Acerca de → Buscar actualizaciones**: si hay una versión nueva, el mismo botón la descarga, comprueba que llegó entera y la instala. Los celulares vinculados reciben la app desde la PC. Las versiones 0.2.0 y 0.3.0 no tienen ese botón: la siguiente se instala a mano, encima.
 
 `SHA256SUMS`, en la [página de versiones](https://github.com/SaintWyss/wyss-console/releases), sirve para comprobar las descargas.
 
@@ -177,7 +179,7 @@ La compilación offline requiere que las dependencias del lockfile estén en la 
 
 La instalación es por usuario. El comando del menú se llama **Wyss Console** y el lanzador de terminal es `~/.local/bin/wyss-console-native`. El instalador copia los tres ejecutables y `libghostty-vt`, y comprueba que la app cargue esa copia. `rollback` intercambia las dos versiones instaladas. `uninstall` retira los archivos administrados y deja el host activo hasta que termine su ciclo normal.
 
-`tools/package-linux.sh CARPETA` arma el paquete de Linux que se publica, `tools/windows/package.sh` el de Windows ([cómo](docs/WINDOWS.md)) y `mobile/build.sh` la app de Android.
+`tools/package-linux.sh CARPETA` arma el paquete de Linux que se publica, `tools/windows/package.sh` el de Windows ([cómo](docs/WINDOWS.md)) y `mobile/build.sh` la app de Android. Al publicar, la etiqueta es `v` y la versión de `Cargo.toml`, y los archivos se llaman `wyss-console-linux-x86_64.tar.gz` y `WyssConsole-setup.exe`: los programas instalados buscan la actualización con esos nombres.
 
 Consultá [Pruebas](docs/TESTING.md) para correr la suite con un entorno aislado.
 

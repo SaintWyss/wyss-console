@@ -840,6 +840,21 @@
     "Write in the terminal": "Escribir en la terminal",
     "Write {count} marked in the terminal": "Escribir {count} marcados en la terminal",
     "{count} files": "{count} archivos",
-    "All of them": "Todas"
+    "All of them": "Todas",
+    "Check for updates": "Buscar actualizaciones",
+    "Updates": "Actualizaciones",
+    "Update": "Actualizar",
+    "The new version could not be read. Try again later.": "No se pudo leer la versión nueva. Probá más tarde.",
+    "The download arrived damaged. Nothing was installed.": "La descarga llegó dañada. No se instaló nada.",
+    "The download could not be saved. Check the free space.": "No se pudo guardar la descarga. Revisá el espacio libre.",
+    "Another update is in progress.": "Ya hay otra actualización en curso.",
+    "There is a newer version installed. Close this window and open it again.": "Ya hay una versión más nueva instalada. Cerrá esta ventana y volvé a abrirla.",
+    "This copy was not put here by the installer. Update it the way you got it.": "Esta copia no se puso con el instalador. Actualizala de la misma forma en que la conseguiste.",
+    "The update could not be installed. This version stays.": "No se pudo instalar la actualización. Queda esta versión.",
+    "Downloading and installing… It can take a few minutes.": "Descargando e instalando… Puede tardar unos minutos.",
+    "Looking for a new version…": "Buscando una versión nueva…",
+    "Version {version} is installed. Close this window and open it again to use it; your terminals stay open.": "Quedó instalada la versión {version}. Cerrá esta ventana y volvé a abrirla para usarla. Tus terminales siguen abiertas.",
+    "Version {version} is available.": "Hay una versión nueva: {version}.",
+    "You have the latest version.": "Tenés la última versión."
   }
 }

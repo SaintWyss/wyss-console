@@ -27,6 +27,7 @@ ui-tests/arsenaltest.sh "$R" "$B"
 ui-tests/livetest.sh "$R" "$B"
 ui-tests/arrivalstest.sh "$R" "$B" "$R/capturas"
 ui-tests/settingstest.sh "$R" "$B" "$R/capturas"
+ui-tests/updatetest.sh "$R" "$B" "$R/capturas"
 ui-tests/nest-down.sh "$R"
 ```
 

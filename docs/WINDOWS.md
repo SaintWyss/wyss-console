@@ -23,6 +23,7 @@ El código de Linux y el de Windows es el mismo. Lo que el sistema da distinto e
 | `statusLine` propio | Se lee el uso y después corre el del dueño, con la misma entrada y en la shell que eligió Claude Code (Git Bash o PowerShell). |
 | Actividad de Codex | El Administrador de reinicio de Windows dice qué conversación tiene abierta cada Codex. Mira las últimas 64. |
 | Celulares | `wyss-remote.exe`, el mismo programa que en Linux. Habla con el host por su socket y cada extremo comprueba el usuario del otro. La clave y la lista quedan en `.local/state/wyss-console/remote`, cerrada a otras cuentas. El Firewall de Windows puede preguntar la primera vez. |
+| Actualizar Wyss Console | El mismo botón de Ajustes, Acerca de. Descarga `WyssConsole-setup.exe`, comprueba su suma y lo corre con `--quiet`. Sin probar en una PC con Windows. |
 | Actualizar sistema | `winget upgrade --all`. Se crea en instalaciones nuevas: una carpeta de lanzamientos que ya existe no se toca. |
 
 ## Qué no está

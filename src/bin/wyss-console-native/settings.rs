@@ -905,6 +905,7 @@ pub(super) fn build(
         value.set_max_width_chars(24);
         facts_widths.add_widget(&field(&about, name, &value, None));
     }
+    crate::updates::build(&about, view.about.version);
 
     let reset = button(t!("Reset preferences…"), "danger");
     reset.set_halign(gtk::Align::Start);

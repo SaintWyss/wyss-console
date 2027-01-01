@@ -1,4 +1,5 @@
-//! `wyss-remote serve` keeps the link; `wyss-remote ctl OP [ARG]` prints one JSON answer for Settings.
+//! `wyss-remote serve` keeps the link; `wyss-remote ctl OP [ARG]` and `wyss-remote update check|install
+//! VERSION`, with the version of the window, print one JSON answer for Settings.
 use anyhow::{Context, Result, ensure};
 #[cfg(unix)]
 use nix::port::fs::MetadataExt;
@@ -11,7 +12,7 @@ use std::{
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
-use wyss_remote::{daemon, store::{Store, private_dir}};
+use wyss_remote::{daemon, store::{Store, private_dir}, update};
 
 /// The folder of the host's socket: `wyss_console::host::server::socket_path`.
 #[cfg(windows)]
@@ -142,6 +143,11 @@ fn main() -> Result<()> {
             println!("{answer}");
             Ok(())
         }
-        _ => anyhow::bail!("wyss-remote serve | ctl OP [ARG]"),
+        ["update", op @ ("check" | "install"), current] => {
+            let done = if *op == "check" { update::check(current) } else { update::install(current).map(Some) };
+            println!("{}", done.map_or_else(|e| json!({"err": {"code": e.to_string()}}), |version| json!({"ok": {"version": version}})));
+            Ok(())
+        }
+        _ => anyhow::bail!("wyss-remote serve | ctl OP [ARG] | update check|install VERSION"),
     }
 }

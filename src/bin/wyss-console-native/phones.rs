@@ -16,12 +16,16 @@ use crate::t;
 
 const POLL: Duration = Duration::from_secs(1);
 
-/// One call to the program installed next to this one.
 fn ctl(op: &str, arg: &str) -> Result<Value, String> {
+    remote(&["ctl", op, arg])
+}
+
+/// One call to `wyss-remote`, the program installed next to this one that uses the network.
+pub fn remote(args: &[&str]) -> Result<Value, String> {
     let program = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name(format!("wyss-remote{}", std::env::consts::EXE_SUFFIX));
     let verified = wyss_console::screen::locate::verify(&program, nix::unistd::getuid().as_raw()).map_err(str::to_owned)?;
     let output = nix::port::process::quiet(&mut Command::new(verified.exec_path()))
-        .args(["ctl", op, arg])
+        .args(args)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()

@@ -7,6 +7,8 @@ pub mod client;
 pub mod daemon;
 #[cfg(feature = "server")]
 pub mod store;
+#[cfg(feature = "server")]
+pub mod update;
 
 use iroh::EndpointId;
 
