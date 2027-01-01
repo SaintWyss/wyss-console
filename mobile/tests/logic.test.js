@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { asks, choice, words, sameQuestion, shows, CHUNK, KEYS, MORE, copied, wav, bytes, chunks, control, failure, groups, joined, pieces, keyBytes, links, newer, pasted, rows, usage, whole, matching, ofProject, rich } from "../web/logic.js";
+import { asks, choice, words, sameQuestion, shows, CHUNK, KEYS, MORE, copied, wav, bytes, chunks, control, failure, groups, joined, pieces, quoted, keyBytes, links, newer, pasted, rows, usage, whole, matching, ofProject, rich } from "../web/logic.js";
 
 test("keys", () => {
   assert.equal(keyBytes("A", false), "\x1b[A");
@@ -321,6 +321,11 @@ test("what a program copies reaches the phone, and nobody reads what it has", ()
   assert.equal(copied(`c;${data("línea 1\nlínea 2")}`), "línea 1\nlínea 2");
   assert.equal(copied(`;${data("a")}`), "a");
   for (const no of ["c;?", "c;", "", "c;a b", "c;a"]) assert.equal(copied(no), null);
+});
+
+test("a path is one word of the message", () => {
+  for (const path of ["/home/ana/inbox/0A-año_1.csv", "C:\\Users\\Ana\\0A.jpg"]) assert.equal(quoted(path), path);
+  for (const path of ["C:\\Users\\Ana Paz\\0A.jpg", "C:\\Users\\A&B\\0A.jpg"]) assert.equal(quoted(path), `"${path}"`);
 });
 
 test("a voice goes as the speech program reads it", () => {

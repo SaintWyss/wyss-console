@@ -59,6 +59,9 @@ export function pieces(base64, size = 60_000) {
   return all;
 }
 
+/** A path as one word of a message: a user of Windows may have a space or an & in their name. */
+export const quoted = path => /[^\p{L}\p{N}_.~:/\\-]/u.test(path) ? `"${path}"` : path;
+
 /** What was being written and what was said after it. */
 export const joined = (before, said) => before && said ? `${before.trimEnd()} ${said}` : before || said;
 

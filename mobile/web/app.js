@@ -1,5 +1,5 @@
 import { THEMES } from "./themes.js";
-import { KEYS, MORE, asks, choice, words, bytes, chunks, control, copied, failure, groups, joined, keyBytes, links, matching, newer, ofProject, pasted, pieces, rich, rows, usage, wav, whole } from "./logic.js";
+import { KEYS, MORE, asks, choice, words, bytes, chunks, control, copied, failure, groups, joined, keyBytes, links, matching, newer, ofProject, pasted, pieces, quoted, rich, rows, usage, wav, whole } from "./logic.js";
 
 const $ = id => document.getElementById(id);
 const sleep = ms => new Promise(done => setTimeout(done, ms));
@@ -948,7 +948,7 @@ function send(t, text) {
     t.sent = Date.now();
     for (const data of chunks(text)) {
       try { await call(t.computer.id, "term_write", { terminal_id: t.row.id, data }); }
-      catch (e) { t.live = false; t.unsure = e.code === "outcome_unknown"; if (current === t) status(failure(e.code), true); return false; }
+      catch (e) { t.live = false; t.unsure = e.code === "outcome_unknown"; if (current === t) status(failure(e.code), true); t.sent = 0; return false; }
     }
     return true;
   });
@@ -981,7 +981,8 @@ for (const [place, keys] of [["rest", KEYS], ["take", MORE]]) for (const [name, 
   if (drawing) { key.append(icon(drawing)); key.setAttribute("aria-label", name); }
   if (sequence === null) { key.id = "ctrl"; key.setAttribute("aria-pressed", "false"); key.onclick = () => { setCtrl(!ctrl); if (ctrl) $("text").focus(); }; }
   else {
-    const act = () => edit(action) || current && send(current, keyBytes(sequence, current.term.modes.applicationCursorKeysMode));
+    // Not between two attachments of a message: an Enter there would send half of it.
+    const act = () => edit(action) || current && !current.pasting && send(current, keyBytes(sequence, current.term.modes.applicationCursorKeysMode));
     if (action) press(key, act); else key.onclick = act;
   }
   $(place).before(key);
@@ -1008,39 +1009,47 @@ $("write").onsubmit = async event => {
   t.term.scrollToBottom();
   t.busy = true;
   try {
-    if (!await sendPhotos(t)) return;
-    const text = $("text").value;
+    // What is written from here on is for the next message.
+    const text = $("text").value, attached = !!photos.get(t.row.id)?.length;
     $("text").value = "";
     // Enter goes apart: together, some programs take it as part of a paste.
-    const sent = !text || await send(t, pasted(text, t.term.modes.bracketedPasteMode));
-    if (sent) await send(t, "\r");
-    else if (current === t && !$("text").value) $("text").value = text;
+    const sent = await sendPhotos(t) && (!text || await send(t, pasted(text, t.term.modes.bracketedPasteMode)));
+    if (!sent) putBack(t.row.id, text);
+    // PowerShell, which takes no pastes, would run the file: there Enter is for the owner to press.
+    else if (!attached || t.term.modes.bracketedPasteMode) await send(t, "\r");
   } finally { t.busy = false; }
 };
 
+/** What could not be sent goes before what was written meanwhile, also when its terminal is not the one in sight. */
+function putBack(id, text) {
+  if (current?.row.id === id) $("text").value = joined(text, $("text").value);
+  else drafts.set(id, joined(text, drafts.get(id) ?? ""));
+}
+
 // Photos and voice: they go to a folder of the computer.
-const upload = async (c, kind, base64, name) => {
+const upload = async (c, kind, base64, name, wanted = () => true) => {
   let kept = { id: null };
-  for (const [from, data] of pieces(base64)) kept = await call(c.id, "send", { kind, id: kept.id, name, from, data });
+  for (const [from, data] of pieces(base64)) if (wanted()) kept = await call(c.id, "send", { kind, id: kept.id, name, from, data });
   return kept;
 };
-const MANY = 5;
-let shooting = null; // the terminal the photo or the file is for
+const MANY = 5, HEAVY = 28_000_000; // in one message: how many, and how much: 20 MB in base64, all of it in memory
 $("photo").onclick = () => {
-  const id = current.row.id, from = act => () => { $("choices").close(); shooting = id; act(); };
+  const id = current.row.id, from = act => () => { $("choices").close(); act(); };
   if (photos.get(id)?.length >= MANY) return notice(`Van hasta ${MANY} por mensaje.`);
   $("choices-title").textContent = "Mandar";
   $("choices-note").hidden = true;
-  $("options").replaceChildren(line("camera-shot", "Sacar una foto", "", "", from(() => Phone.photo(true))), line("picture-file", "Elegir de la galería", "", "", from(() => Phone.photo(false))), line("file", "Elegir un archivo", "", "", from(() => Phone.file())));
+  $("options").replaceChildren(line("camera-shot", "Sacar una foto", "", "", from(() => Phone.photo(true, id))), line("picture-file", "Elegir de la galería", "", "", from(() => Phone.photo(false, id))), line("file", "Elegir un archivo", "", "", from(() => Phone.file(id))));
   $("choices").showModal();
 };
 const PHOTO = { refused: "Permitile la cámara a Wyss Console en los ajustes de Android.", none: "No hay una app para eso en el celular.", unreadable: "No se pudo leer.", too_big: "Ese archivo es muy grande: van hasta 20 MB.", empty: "Ese archivo está vacío." };
-function arrived(photo, file) {
-  const list = photos.get(shooting) ?? [];
+/** `detail`: the terminal it was chosen for, which may no longer be the one in sight, a line break and what came. */
+function arrived(detail, file) {
+  const end = detail.indexOf("\n"), id = detail.slice(0, end), photo = detail.slice(end + 1), list = photos.get(id) ?? [];
   if (PHOTO[photo]) { if (current) notice(PHOTO[photo]); return; }
-  if (!shooting || list.length >= MANY) return;
+  if (list.length >= MANY) return;
+  if (list.reduce((sum, p) => sum + p.data.length, photo.length) > HEAVY) { if (current) notice("Van hasta 20 MB por mensaje."); return; }
   const cut = photo.indexOf("\n");
-  photos.set(shooting, [...list, file ? { name: photo.slice(0, cut) || "archivo", data: photo.slice(cut + 1) } : { data: photo }]);
+  photos.set(id, [...list, file ? { name: photo.slice(0, cut) || "archivo", data: photo.slice(cut + 1) } : { data: photo }]);
   drawPhotos();
 }
 function drawPhotos() {
@@ -1071,16 +1080,15 @@ async function sendPhotos(t) {
   } catch (e) { if (current === t) notice(`No se mandó. ${failure(e.code)}`); return false; }
   if (current !== t || !t.live) return false;
   status("Conectado");
-  while (list.length) {
-    // A user of Windows may have a space in their name.
-    const path = list[0].path.includes(" ") ? `"${list[0].path}"` : list[0].path;
-    if (!await send(t, pasted(path, t.term.modes.bracketedPasteMode, true)) || !await send(t, " ")) return false;
+  t.pasting = true;
+  try { while (list.length) {
+    if (!await send(t, pasted(quoted(list[0].path), t.term.modes.bracketedPasteMode, true)) || !await send(t, " ")) return false;
     list.shift();
     drawPhotos();
     // Claude Code numbers them as it finishes reading each one: without a pause the second may be the third.
     // ponytail: nothing says when it finished; if a big one ever gets ahead, wait for the screen to change.
     await sleep(600);
-  }
+  } } finally { t.pasting = false; }
   return current === t;
 }
 
@@ -1094,16 +1102,19 @@ $("speak").onclick = async () => {
   catch { if (voice === mine) voice = null; return notice("Permitile el micrófono a Wyss Console en los ajustes de Android."); }
   // Its terminal was closed while Android asked.
   if (voice !== mine) { for (const track of stream.getTracks()) track.stop(); return; }
-  const parts = [], recorder = mine.recorder = new MediaRecorder(stream, { mimeType: "audio/webm;codecs=opus", audioBitsPerSecond: 24_000 });
+  const parts = [], off = () => { for (const track of stream.getTracks()) track.stop(); };
+  let recorder;
+  try { (recorder = new MediaRecorder(stream, { mimeType: "audio/webm;codecs=opus", audioBitsPerSecond: 24_000 })).start(); }
+  catch { off(); voice = null; return notice("No se pudo grabar en este celular."); }
+  mine.recorder = recorder;
   recorder.ondataavailable = event => parts.push(event.data);
   recorder.onstop = () => {
-    for (const track of stream.getTracks()) track.stop();
+    off();
     clearInterval(mine.clock);
     if (voice !== mine) return;
     mine.sound = new Blob(parts);
     hear(mine);
   };
-  recorder.start();
   mine.since = performance.now();
   mine.clock = setInterval(() => { if (performance.now() - mine.since >= LONGEST * 1000) hush(); drawVoice(); }, 500);
   // Gone to another terminal, or out of the app, while Android asked.
@@ -1130,7 +1141,7 @@ async function hear(mine) {
     if (voice !== mine) return;
     mine.base64 ??= await plain(mine.sound);
     if (voice !== mine) return;
-    const { id } = await upload(mine.computer, "voice", mine.base64);
+    const { id } = await upload(mine.computer, "voice", mine.base64, undefined, () => voice === mine);
     if (voice !== mine) return;
     const said = await call(mine.computer.id, "voice", { id });
     if (voice !== mine) return;

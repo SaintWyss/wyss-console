@@ -42,6 +42,7 @@ import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.security.UnrecoverableKeyException;
@@ -81,6 +82,8 @@ public final class Main extends Activity {
     private String go;
     /** The camera or the microphone, for the page. */
     private PermissionRequest media;
+    /** The terminal what is being chosen is for: Android shows one chooser at a time. */
+    private String aim = "";
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -250,7 +253,7 @@ public final class Main extends Activity {
     @Override public void onRequestPermissionsResult(int request, String[] names, int[] results) {
         if (request == NOTICES) { notices(); return; }
         boolean yes = results.length == 1 && results[0] == PackageManager.PERMISSION_GRANTED;
-        if (request == SHOOT) { if (yes) shoot(); else tell("photo", "refused"); return; }
+        if (request == SHOOT) { if (yes) shoot(); else tell("photo", aim + "\nrefused"); return; }
         if (request != MEDIA || media == null) return;
         if (yes) media.grant(media.getResources()); else media.deny();
         media = null;
@@ -268,13 +271,17 @@ public final class Main extends Activity {
     }
 
     private void outside(Intent intent, int request) {
-        try { startActivityForResult(intent, request); } catch (ActivityNotFoundException none) { tell("photo", "none"); }
+        try { startActivityForResult(intent, request); } catch (ActivityNotFoundException none) { tell("photo", aim + "\nnone"); }
     }
 
     /** What was chosen, for the page: a photo reduced, a file as it is after its name and a line break. */
     private void photos(int request, int result, Intent data) {
+        String target = aim;
         List<Uri> chosen = new ArrayList<>();
-        if (result == RESULT_OK && request == SHOOT) chosen.add(Shot.PLACE);
+        // With a name of its own: another shot may begin before this one is read.
+        File shot = new File(getCacheDir(), "shot-" + System.nanoTime() + ".jpg");
+        if (request == SHOOT && result != RESULT_OK) Shot.file(this).delete();
+        else if (request == SHOOT) chosen.add(Shot.file(this).renameTo(shot) ? Uri.fromFile(shot) : Shot.PLACE);
         else if (result == RESULT_OK && data != null) {
             ClipData several = data.getClipData();
             for (int i = 0; several != null && i < several.getItemCount(); i++) chosen.add(several.getItemAt(i).getUri());
@@ -286,9 +293,9 @@ public final class Main extends Activity {
                 // Another app answers here: it may only hand over what is its own, never a file of this one.
                 boolean own = request == SHOOT, foreign = "content".equals(uri.getScheme()) && !Shot.PLACE.getAuthority().equals(uri.getAuthority());
                 if (own || foreign) try { sent = request == FILES ? whole(uri) : reduced(uri); } catch (Exception | OutOfMemoryError bad) { /* said below */ }
-                tell(request == FILES ? "file" : "photo", sent);
+                tell(request == FILES ? "file" : "photo", target + "\n" + sent);
             }
-            if (request == SHOOT) Shot.file(this).delete();
+            shot.delete();
         });
     }
 
@@ -392,12 +399,13 @@ public final class Main extends Activity {
         @JavascriptInterface public void update(int number, String id, double size) {
             answer(number, () -> Update.fetch(getApplicationContext(), id, (long) size, done -> tell("update", String.valueOf(done))));
         }
-        @JavascriptInterface public void file() {
-            main.post(() -> outside(new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true), FILES));
+        @JavascriptInterface public void file(String terminal) {
+            main.post(() -> { aim = terminal; outside(new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true), FILES); });
         }
         /** Each photo comes back as an event, also after another unlock: the camera may take its time. */
-        @JavascriptInterface public void photo(boolean camera) {
+        @JavascriptInterface public void photo(boolean camera, String terminal) {
             main.post(() -> {
+                aim = terminal;
                 if (camera) shoot();
                 else outside(new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true), GALLERY);
             });
