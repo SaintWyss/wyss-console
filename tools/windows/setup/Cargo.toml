@@ -9,6 +9,7 @@ publish = false
 description = "Installs and removes Wyss Console for one user of Windows"
 
 [target.'cfg(windows)'.dependencies]
+sha2 = "0.10.9"
 nix = { package = "wyss-os", path = "../../../compat/os" }
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",

@@ -265,7 +265,7 @@ export const FAILURES = {
   too_big: "Es demasiado grande para verlo en el celular.",
   hearing: "La PC está pasando otro audio a texto. Probá en un momento.",
   no_handy: "Falta Handy en la PC: es el programa que pasa la voz a texto.",
-  voice_failed: "La PC no pudo pasar el audio a texto.",
+  voice_failed: "La PC no pudo pasar el audio a texto. Fijate que Handy tenga un modelo de voz elegido.",
   not_saved: "La PC no pudo guardarlo. Mirá si tiene espacio.",
   moved: "En la PC ese lanzamiento ahora abre otro proyecto. Volvé a entrar a Proyectos.",
 };

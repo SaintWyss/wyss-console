@@ -90,7 +90,7 @@ cd wyss-console-*-linux-x86_64
 
 Queda en el menú como **Wyss Console**. `./install.sh uninstall` la quita.
 
-**Windows (de prueba).** Tiene las funciones de la de Linux. Lo que se sumó desde la 0.3.0, como el acceso desde el celular y el botón para actualizar, todavía no se probó en una PC con Windows, y falta una revisión de seguridad externa. Abrí `WyssConsole-setup.exe`. No pide administrador. El programa no tiene firma digital, así que Windows avisa «editor desconocido»: **Más información → Ejecutar de todas formas**. Queda en Inicio y se quita desde Aplicaciones. [Qué cambia en Windows](docs/WINDOWS.md).
+**Windows (de prueba).** Tiene las funciones de la de Linux. Lo que se sumó desde la 0.3.0, como el acceso desde el celular, Handy y el botón para actualizar, todavía no se probó en una PC con Windows, y falta una revisión de seguridad externa. Abrí `WyssConsole-setup.exe`. No pide administrador. El programa no tiene firma digital, así que Windows avisa «editor desconocido»: **Más información → Ejecutar de todas formas**. Queda en Inicio y se quita desde Aplicaciones. Desde la 0.5.0 ofrece instalar [Handy](https://github.com/cjpais/Handy), que pasa a texto los audios del celular. [Qué cambia en Windows](docs/WINDOWS.md).
 
 **Android.** Android 8 o posterior, de 64 bits (ARM). Abrí el archivo en el celular y permití instalar aplicaciones de ese origen. La app maneja las terminales de tu PC, con Linux o con Windows: se vincula desde Ajustes → Celulares.
 

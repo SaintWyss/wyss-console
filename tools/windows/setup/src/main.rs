@@ -33,6 +33,7 @@ mod setup {
         process::Command,
         ptr::{null, null_mut},
     };
+    use sha2::{Digest, Sha256};
     use windows_sys::{
         Win32::{
             Foundation::{CloseHandle, INVALID_HANDLE_VALUE},
@@ -48,7 +49,7 @@ mod setup {
                 },
             },
             UI::{
-                Shell::{FOLDERID_LocalAppData, FOLDERID_Profile, FOLDERID_Programs, SHGetKnownFolderPath},
+                Shell::{FOLDERID_LocalAppData, FOLDERID_Profile, FOLDERID_ProgramFiles, FOLDERID_Programs, SHGetKnownFolderPath},
                 WindowsAndMessaging::{IDYES, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONQUESTION, MB_SETFOREGROUND, MB_YESNO, MessageBoxW},
             },
         },
@@ -64,6 +65,10 @@ mod setup {
     /// Without a space: agents get paths in here inside command lines.
     const FOLDER: &str = "WyssConsole";
     const KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\WyssConsole";
+    /// The installer of Handy, which turns into text the voice a phone sends, and its sum: what is
+    /// downloaded is that one or nothing. Both change together.
+    const HANDY: &str = "https://github.com/cjpais/Handy/releases/download/v0.10.3/Handy_0.10.3_x64-setup.exe";
+    const HANDY_SUM: &str = "aefe94ed92b2caa89813827fbc08e230b2809edda9c381a0f7e576353d7d437a";
     const NO_WINDOW: u32 = 0x0800_0000;
 
     type Result<T> = std::result::Result<T, String>;
@@ -157,6 +162,13 @@ mod setup {
         if quiet {
             return Ok(());
         }
+        // Wyss Console is already in its place: nothing of this takes it away.
+        if let Err(error) = handy(&base) {
+            say(
+                &format!("{}\n\n{error}", text("Handy could not be installed. The rest works without it; you can get it at handy.computer.", "No se pudo instalar Handy. Lo demás anda igual; podés bajarlo de handy.computer.")),
+                Kind::Error,
+            );
+        }
         if running(&base).iter().any(|(_, exe)| exe.ends_with(r"\wyss-console.exe")) {
             say(
                 text(
@@ -169,6 +181,50 @@ mod setup {
             at(&program, Command::new(&program).current_dir(folder(&FOLDERID_Profile)?).spawn())?;
         }
         Ok(())
+    }
+
+    /// Offers the speech program when there is none: see `inbox::handy` in `remote/`, which looks in the same places.
+    fn handy(base: &Path) -> Result<()> {
+        let own = folder(&FOLDERID_LocalAppData)?.join("Handy").join("handy.exe");
+        if own.is_file() || folder(&FOLDERID_ProgramFiles)?.join("Handy").join("handy.exe").is_file() {
+            return Ok(());
+        }
+        let question = text(
+            "Install Handy too?\n\nIt is a free program that turns into text, on this computer, the voice you send from your phone. Photos and files do not need it.\n\n17 MB are downloaded now, and the voice model you choose afterwards.",
+            "¿Instalar también Handy?\n\nEs un programa gratis que pasa a texto, en esta PC, los audios que mandás desde el celular. Las fotos y los archivos no lo necesitan.\n\nSe descargan 17 MB ahora, y después el modelo de voz que elijas.",
+        );
+        if !say(question, Kind::Ask) {
+            return Ok(());
+        }
+        // In the folder only this user changes, so nobody puts another in its place once checked.
+        let file = base.join("handy-setup.exe");
+        let done = fetch(&file).and_then(|()| {
+            let code = at(&file, Command::new(&file).arg("/S").status())?;
+            if code.success() && own.is_file() { Ok(()) } else { Err(format!("Handy: {code}")) }
+        });
+        let _ = fs::remove_file(&file);
+        done?;
+        say(
+            text(
+                "Handy is installed and opens now. Choose a voice model there and wait for it to download: without one, voice does not work.",
+                "Handy quedó instalado y se abre ahora. Elegí ahí un modelo de voz que entienda español y esperá a que se descargue: sin modelo, los audios no andan.",
+            ),
+            Kind::Info,
+        );
+        at(&own, Command::new(&own).current_dir(folder(&FOLDERID_Profile)?).spawn())?;
+        Ok(())
+    }
+
+    fn fetch(file: &Path) -> Result<()> {
+        let system = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+        let curl = Path::new(&system).join(r"System32\curl.exe");
+        // With its window: it shows how much is left. Without the owner's settings for it (-q).
+        let code = at(&curl, Command::new(&curl).args(["-q", "-fL", "--proto", "=https", "--progress-bar", "--connect-timeout", "20", "--max-time", "900", "-o"]).arg(file).arg(HANDY).status())?;
+        if !code.success() {
+            return Err(format!("curl: {code}"));
+        }
+        let sum: String = Sha256::digest(at(file, fs::read(file))?).iter().map(|b| format!("{b:02x}")).collect();
+        if sum == HANDY_SUM { Ok(()) } else { Err(text("What was downloaded is not the file expected.", "Lo que se descargó no es el archivo esperado.").into()) }
     }
 
     /// Leaves this build in its folder, whole or not at all, and says where its window is.

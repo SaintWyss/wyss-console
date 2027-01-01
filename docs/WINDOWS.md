@@ -60,6 +60,8 @@ Las funciones de Git piden Git instalado.
 
 Por usuario y sin administrador, en `%LOCALAPPDATA%\Programs\WyssConsole\<versión>-<huella>`. Windows no deja reemplazar un programa abierto, así que cada versión tiene su carpeta; la anterior se borra cuando nada de ella corre. Deja el acceso en Inicio y la entrada en Aplicaciones. Desinstalar cierra sus terminales y conserva ajustes y credenciales. `--quiet` no pregunta nada.
 
+Si falta [Handy](https://github.com/cjpais/Handy) (licencia MIT), que pasa a texto los audios del celular, el instalador lo ofrece. Con un sí, descarga con `curl` de Windows la versión fijada en `tools/windows/setup/src/main.rs`, comprueba su suma SHA-256, la instala en silencio y lo abre para elegir el modelo de voz. Si algo de eso falla, Wyss Console queda instalada igual. `--quiet`, que es como se actualiza, no lo ofrece. Desinstalar Wyss Console no quita Handy. Sin probar en una PC con Windows.
+
 ## Probar
 
 `cargo test --no-run --target x86_64-pc-windows-gnullvm` arma los ejecutables, que se copian a una PC con Windows con las bibliotecas de `bin/`, `wyss-screen.exe` y `wyss-host.exe` al lado. Para los casos que crean enlaces a archivos hace falta una consola de administrador o el modo de desarrollador. Los casos con guiones de shell, rutas POSIX o bits de permisos están marcados y corren solo en Linux.
