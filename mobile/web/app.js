@@ -1,5 +1,5 @@
 import { THEMES } from "./themes.js";
-import { KEYS, bytes, chunks, control, failure, groups, keyBytes, links, matching, newer, ofProject, pasted, rich, rows, usage, whole } from "./logic.js";
+import { KEYS, asks, choice, words, bytes, chunks, control, failure, groups, keyBytes, links, matching, newer, ofProject, pasted, rich, rows, usage, whole } from "./logic.js";
 
 const $ = id => document.getElementById(id);
 const sleep = ms => new Promise(done => setTimeout(done, ms));
@@ -1127,6 +1127,73 @@ $("screen").addEventListener("touchcancel", lift);
 let settle;
 new ResizeObserver(() => { clearTimeout(settle); settle = setTimeout(() => { if (current?.live) claim(current).catch(() => {}); }, 250); }).observe($("screen"));
 
+// Reply: what the terminal of a notification asks, answered without going into it.
+let reply = null; // { computer, row, last, busy }
+/** The screen of a terminal as text, without taking its size. */
+async function peek(c, id) {
+  const s = await call(c.id, "term_screen", { terminal_id: id, scrollback_lines: 0 });
+  if (!s.available) throw Object.assign(new Error("no_screen"), { code: "no_screen" });
+  const term = new Terminal({ rows: Math.min(s.size.rows, MOST), cols: Math.min(s.size.cols, MOST), scrollback: 0 });
+  await new Promise(done => term.write(bytes(s.repaint), done));
+  const buffer = term.buffer.active, lines = Array.from({ length: term.rows }, (_, i) => buffer.getLine(buffer.baseY + i)?.translateToString(true) ?? "");
+  const { applicationCursorKeysMode: cursor, bracketedPasteMode: paste } = term.modes;
+  term.dispose();
+  return { lines, cursor, paste, ...asks(lines) };
+}
+const type = async (r, text) => { for (const data of chunks(text)) await call(r.computer.id, "term_write", { terminal_id: r.row.id, data }); };
+async function openReply(computer, row) {
+  const mine = reply = { computer, row, last: null, next: null, busy: false, look: () => peek(computer, row.id), type: text => type(mine, text), wait: () => sleep(250) };
+  $("reply-name").textContent = row.name;
+  $("reply-field").value = "";
+  $("reply-text").textContent = "";
+  drawReply("Leyendo…");
+  $("reply").showModal();
+  try { mine.last = await mine.look(); } catch (e) { if (reply === mine) drawReply(e.code === "no_screen" ? "No se pudo leer. Mirá la terminal." : failure(e.code), true); return; }
+  if (reply === mine) drawReply(row.text);
+}
+function drawReply(state, wrong) {
+  const { last, busy } = reply, options = last && !last.hard ? last.options : [];
+  $("reply-state").textContent = state;
+  $("reply-state").classList.toggle("error", !!wrong);
+  $("reply-text").hidden = !last;
+  if (last) $("reply-text").textContent = last.text.join("\n");
+  $("answers").replaceChildren(...options.map((o, i) => {
+    const b = el("button", o.on ? "primary" : "secondary");
+    b.append(el("b", "", o.name), ...o.about ? [el("span", "", o.about)] : []);
+    b.onclick = () => answering(r => choice(r, i));
+    b.disabled = busy;
+    return b;
+  }));
+  $("reply-write").hidden = !last || last.hard;
+  for (const e of $("reply-write").elements) e.disabled = busy;
+  $("reply-text").scrollTop = $("reply-text").scrollHeight;
+}
+/** One answer at a time. What could not be confirmed is never sent again by itself. */
+async function answering(act) {
+  const r = reply;
+  if (!r?.last || r.busy) return;
+  r.busy = true;
+  drawReply("Enviando…");
+  let trouble;
+  try { trouble = await act(r); } catch (e) { trouble = e.code === "outcome_unknown" ? "La PC no confirmó. Mirá la terminal antes de repetir." : failure(e.code); }
+  if (reply !== r) return;
+  r.busy = false;
+  if (trouble) return drawReply(trouble, true);
+  if (r.next) { r.last = r.next; r.next = null; $("reply-field").value = ""; return drawReply("Te pregunta algo más"); }
+  closeReply();
+  tellList("Enviado.");
+  Phone.leave();
+}
+function closeReply() { reply = null; $("reply").close(); }
+$("reply").addEventListener("close", () => { reply = null; });
+$("reply-close").onclick = closeReply;
+$("reply-open").onclick = () => { const { computer, row } = reply; closeReply(); go(computer, row); };
+$("reply-write").onsubmit = event => {
+  event.preventDefault();
+  const text = $("reply-field").value.trim();
+  if (text) answering(r => words(r, text));
+};
+
 async function close(c, r) {
   if (!await sure(`¿Cerrar ${r.name}?`, "Se corta lo que esté corriendo ahí.", "Cerrar")) return;
   try {
@@ -1155,7 +1222,7 @@ function back() {
   if (menu.open && picking) { pick(false); return true; }
   if (menu.open) { closeMenu(); return true; }
   if (screen === "terminal" && !$("copying").hidden) { closeCopy(); return true; }
-  for (const d of [$("zoom"), $("choices")]) if (d.open) { d.close(); return true; }
+  for (const d of [$("reply"), $("zoom"), $("choices")]) if (d.open) { d.close(); return true; }
   // To the page it was opened from, and from there up to the start.
   if (screen === "terminal") { drop(); show("list"); return true; }
   if (screen === "link" && computers.length) { show("list"); return true; }
@@ -1177,19 +1244,19 @@ function lockedScreen(text, button) {
 }
 let touched = 0;
 async function follows() {
-  const { computer, terminal } = going, c = computers.find(c => c.id === computer);
+  const { computer, terminal, reply: answer } = going, c = computers.find(c => c.id === computer);
   const mine = ++touched;
   going = null;
   if (!c) return;
   // What was open is of the page left behind, maybe of another computer.
   const clear = () => { closeMenu(); for (const d of document.querySelectorAll("dialog[open]:not(#menu)")) d.close(); };
-  if (current?.row.id === terminal && current.computer.id === c.id) return clear();
-  const list = await call(c.id, "term_list").catch(() => null);
-  const row = list && rows(list).find(r => r.id === terminal);
+  if (!answer && current?.row.id === terminal && current.computer.id === c.id) return clear();
+  const [list, activity] = await Promise.all([call(c.id, "term_list").catch(() => null), answer && call(c.id, "native_activity", { sample: false }).catch(() => null)]);
+  const row = list && rows(list, activity?.sessions).find(r => r.id === terminal);
   // Another notification touched meanwhile is the one that counts.
   if (!open || screen === "locked" || mine !== touched || !row) return;
   clear();
-  go(c, row);
+  if (answer) openReply(c, row); else go(c, row);
 }
 const home = () => computers.length ? "list" : "link";
 window.app = {

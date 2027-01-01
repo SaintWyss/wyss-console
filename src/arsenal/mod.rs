@@ -1,6 +1,7 @@
 //! Arsenal: the capability library. It is offline. It reads the account's skill folders through
 //! the configuration engine's reader, copies what the owner imports into its own private database,
-//! and starts nothing. Import, presets and selections never change a provider's files or a session.
+//! and starts nothing. Import, presets and selections never change a provider's files or a session;
+//! only [`retire`] does, when the owner takes a skill out.
 
 pub mod analysis;
 pub mod cases;
@@ -14,6 +15,7 @@ pub mod sheet;
 pub mod project_instructions;
 pub mod role_instructions;
 pub mod suggestion;
+pub mod retire;
 pub mod roles;
 pub mod seen;
 pub mod store;

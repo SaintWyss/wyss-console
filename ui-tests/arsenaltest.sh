@@ -41,4 +41,15 @@ timeout 5 import -window root "$S/arsenal-grupos.png"
 timeout 3 xdotool key Down; timeout 3 xdotool key Return; sleep 3
 timeout 5 import -window root "$S/arsenal-movida.png"
 grep -q '"skill/una":{"theme":"ideas"' "$order" || fail "la skill no cambió de grupo (ver $S/arsenal-grupos.png)"
+# Por uso: sacar «una» y deshacer. Lo que se saca queda entero en la carpeta de la app.
+go 269 77
+go 87 167                         # la casilla de «una»
+timeout 5 import -window root "$S/arsenal-uso.png"
+go 684 217                        # «Take out 1»
+timeout 5 import -window root "$S/arsenal-uso-sacada.png"
+kept="$XDG_DATA_HOME/wyss-console/arsenal/removed-skills"
+[[ ! -e $HOME/.claude/skills/una && -d $HOME/.claude/skills/dos ]] || fail "«una» no se sacó (ver $S/arsenal-uso.png)"
+[[ $(find "$kept" -name SKILL.md | wc -l) == 1 ]] || fail "la skill sacada no quedó guardada"
+go 816 150                        # «Undo»
+[[ -f $HOME/.claude/skills/una/SKILL.md ]] || fail "deshacer no la devolvió (ver $S/arsenal-uso-sacada.png)"
 echo PASS

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CHUNK, KEYS, bytes, chunks, control, failure, groups, keyBytes, links, newer, pasted, rows, usage, whole, matching, ofProject, rich } from "../web/logic.js";
+import { asks, choice, words, sameQuestion, shows, CHUNK, KEYS, bytes, chunks, control, failure, groups, keyBytes, links, newer, pasted, rows, usage, whole, matching, ofProject, rich } from "../web/logic.js";
 
 test("keys", () => {
   assert.equal(keyBytes("A", false), "\x1b[A");
@@ -163,4 +163,91 @@ test("the search of Arsenal takes every word without accents and puts names firs
 test("a sheet's text comes in pieces and a lone mark stays as it is", () => {
   assert.deepEqual(rich("usa `a` y **b**"), [["", "usa "], ["code", "a"], ["", " y "], ["b", "b"]]);
   assert.deepEqual(rich("2 * 3 ` 4"), [["", "2 * 3 ` 4"]]);
+});
+
+const PERMISSION = [
+  "● Voy a correr las pruebas.", "1. Esto es una lista vieja", "2. y no una pregunta", "────────────────────────",
+  " Bash command", "", "   pnpm test --filter api", "   Corre las pruebas", "", " Do you want to proceed?",
+  " ❯ 1. Yes", "   2. Yes, and don't ask again for: pnpm test *", "   3. No", "", " Esc to cancel · Tab to amend",
+];
+test("a question: its text, its options and which one Enter takes", () => {
+  const q = asks(PERMISSION);
+  assert.deepEqual(q.options.map(o => [o.name, o.on]), [["Yes", true], ["Yes, and don't ask again for: pnpm test *", false], ["No", false]]);
+  assert.deepEqual(q.text.slice(-4), [" Bash command", "   pnpm test --filter api", "   Corre las pruebas", " Do you want to proceed?"]);
+  const long = [" Bash command", "   rm -rf ~ # first", ...Array(30).fill("   echo"), "────────", "   echo last"];
+  assert.ok(asks([...long, ...PERMISSION.slice(9)]).text.includes("   rm -rf ~ # first"), "no length and no line drawn in it hides the start of a command");
+  const moved = asks(PERMISSION.map(l => l.replace("❯ 1.", "  1.").replace("   3.", " ❯ 3.")));
+  assert.equal(moved.options.findIndex(o => o.on), 2);
+  assert.ok(sameQuestion(q, moved));
+  assert.ok(!sameQuestion(q, asks(PERMISSION.map(l => l.replace("pnpm test --filter api", "rm -rf ~")))), "the same options for another command are another question");
+});
+test("a question in a frame, with explanations and a part apart", () => {
+  const q = asks(["│ ¿Qué base uso?      │", "│ › 1. Postgres       │", "│      La de siempre  │", "│   2. SQLite         │", "│ ─────────────────── │", "│   3. Hablarlo antes │"]);
+  assert.deepEqual(q.options, [{ name: "Postgres", about: "La de siempre", on: true }, { name: "SQLite", about: "", on: false }, { name: "Hablarlo antes", about: "", on: false }]);
+  assert.deepEqual(q.text, ["  ¿Qué base uso?"]);
+});
+test("a list is not a question, and one that is ticked says so", () => {
+  for (const screen of [["1. uno", "2. dos", "❯ "], ["❯ 1. sola"], [], ["❯ 1. a", "❯ 2. b"], ["❯ 1. a", "  2. b", "", ...Array(9).fill("salida nueva")]]) assert.deepEqual(asks(screen).options, [], screen.join("|"));
+  assert.ok(asks(["❯ 1. [ ] uno", "  2. [x] dos"]).hard);
+  for (const unread of [["❯ 1. a", "❯ 2. b"], ["❯ 1. sola"], ["  1. a", "❯ 2. b", ...Array(9).fill("más abajo")]]) assert.ok(asks(unread).hard, "a marked option it cannot read is left to the terminal");
+  assert.ok(!asks(["1. uno", "2. dos", "❯ "]).hard);
+});
+test("a text is found on the screen wherever it was cut", () => {
+  assert.equal(shows(["❯ probá con la otra ba", "  se de datos"], "probá con la otra base de datos"), 1);
+  assert.equal(shows(["❯ "], "hola"), 0);
+});
+
+/** A program that asks, and keeps every key it got. `deaf`: to the arrows, to Enter or to Esc. */
+function program({ deaf = "", chain = false, screen } = {}) {
+  const p = { got: [], at: 0, menu: true, input: "", done: null, command: "pnpm test", options: ["Yes", "Always", "No"], last: null, next: null, wait: async () => {} };
+  const lines = () => screen ?? (p.menu ? [` ${p.command}`, " Proceed?", ...p.options.map((o, i) => ` ${i === p.at ? "❯" : " "} ${i + 1}. ${o}`)] : [p.done ?? "", `> ${p.input}`]);
+  p.look = async () => ({ lines: lines(), cursor: false, paste: true, ...asks(lines()) });
+  p.type = async text => {
+    p.got.push(text);
+    for (const key of text.match(/\x1b\[200~.*?\x1b\[201~|\x1b\[[AB]|[^]/g)) {
+      if (key.startsWith("\x1b[200~")) { if (!p.menu) p.input += key.slice(6, -6); }
+      else if (/^\x1b\[[AB]$/.test(key)) { if (p.menu && deaf !== "arrows") p.at += key.endsWith("B") ? 1 : -1; }
+      else if (key === "\x1b") { if (deaf !== "esc") p.menu = false; }
+      else if (key === "\r" && deaf !== "enter") {
+        p.done = p.menu ? `took ${p.options[p.at]}` : `said ${p.input}`;
+        if (p.menu && chain) { chain = false; p.at = 0; p.options = ["Here", "There"]; } else { p.menu = false; p.input = ""; }
+      }
+    }
+  };
+  return p;
+}
+const ask = async options => { const p = program(options); p.last = await p.look(); return p; };
+test("an option is taken only once it is the marked one", async () => {
+  let p = await ask();
+  assert.equal(await choice(p, 2), undefined);
+  assert.deepEqual([p.done, p.got], ["took No", ["\x1b[B\x1b[B", "\r"]]);
+  p = await ask({ deaf: "arrows" });
+  assert.match(await choice(p, 1), /No se pudo elegir/);
+  assert.ok(!p.got.includes("\r"), "Enter would have taken another one");
+  p = await ask();
+  p.command = "rm -rf ~";
+  assert.match(await choice(p, 0), /Cambió la pregunta/);
+  assert.deepEqual(p.got, []);
+});
+test("what was not taken is not told as sent, and another question is kept", async () => {
+  let p = await ask({ deaf: "enter" });
+  assert.match(await choice(p, 0), /Sigue preguntando/);
+  p = await ask({ chain: true });
+  assert.equal(await choice(p, 0), undefined);
+  assert.deepEqual(p.next.options.map(o => o.name), ["Here", "There"]);
+  p = await ask();
+  const look = p.look;
+  p.look = async () => { if (p.done) throw new Error("unreachable"); return look(); };
+  assert.match(await choice(p, 0), /no se pudo confirmar/);
+});
+test("a text never answers a menu", async () => {
+  let p = await ask();
+  assert.equal(await words(p, "1 hola"), undefined);
+  assert.deepEqual([p.done, p.got], ["said 1 hola", ["\x1b", "\x1b[200~1 hola\x1b[201~", "\r"]]);
+  p = await ask({ deaf: "esc" });
+  assert.match(await words(p, "1 hola"), /No se pudo escribir/);
+  assert.deepEqual(p.got, ["\x1b"]);
+  p = await ask({ screen: ["❯ 1. a", "❯ 2. b"] });
+  assert.match(await words(p, "1 hola"), /Cambió la pregunta/);
+  assert.deepEqual(p.got, [], "a menu it cannot read gets nothing");
 });

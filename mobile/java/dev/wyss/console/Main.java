@@ -292,6 +292,8 @@ public final class Main extends Activity {
         @JavascriptInterface public void update(int number, String id, double size) {
             answer(number, () -> Update.fetch(getApplicationContext(), id, (long) size, done -> tell("update", String.valueOf(done))));
         }
+        /** Back to what the owner was doing before answering a notification. */
+        @JavascriptInterface public void leave() { main.post(() -> moveTaskToBack(true)); }
         @JavascriptInterface public void unlock() { main.post(Main.this::unlock); }
     }
 }

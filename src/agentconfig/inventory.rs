@@ -67,7 +67,7 @@ impl Environment {
         (cfg!(windows) && self.system == Path::new("/etc") && base.is_absolute()).then(|| base.join(folder))
     }
 
-    pub(super) fn claude_dir(&self) -> PathBuf {
+    pub(crate) fn claude_dir(&self) -> PathBuf {
         self.claude_config_dir
             .clone()
             .unwrap_or_else(|| self.home.join(".claude"))
@@ -80,11 +80,11 @@ impl Environment {
     }
 
     /// Where Codex looks for the account's own skills (not under `CODEX_HOME`).
-    pub(super) fn agents_skills_dir(&self) -> PathBuf {
+    pub(crate) fn agents_skills_dir(&self) -> PathBuf {
         self.home.join(".agents/skills")
     }
 
-    pub(super) fn codex_dir(&self) -> PathBuf {
+    pub(crate) fn codex_dir(&self) -> PathBuf {
         self.codex_home
             .clone()
             .unwrap_or_else(|| self.home.join(".codex"))

@@ -1,8 +1,12 @@
-//! When Claude Code last loaded each skill, from the counters it keeps in its own state files.
-//! Read-only. Codex keeps no such record.
+//! When each skill was last used. Claude Code keeps counters in its own state files; Codex keeps
+//! none, so its day is the last one a session of its opened the skill's file. Read-only.
 use crate::native::store;
 use serde::Deserialize;
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::{Path, PathBuf},
+    sync::{Mutex, PoisonError},
+};
 
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
 
@@ -36,6 +40,78 @@ pub fn read(home: &Path, base: &Path) -> BTreeMap<String, u64> {
     latest
 }
 
+/// A session longer than this is not read.
+const MAX_SESSION: u64 = 256 * 1024 * 1024;
+type Days = BTreeMap<String, u64>;
+/// What each session said when it had that length: they only grow, and most never change again.
+static SESSIONS: Mutex<Option<HashMap<PathBuf, (u64, Days)>>> = Mutex::new(None);
+
+/// Skill name to the last day a Codex session opened its `SKILL.md`, in days since the epoch.
+pub fn codex(env: &crate::agentconfig::Environment) -> Days {
+    read_codex(&env.codex_dir())
+}
+
+fn read_codex(codex: &Path) -> Days {
+    let mut kept = SESSIONS.lock().unwrap_or_else(PoisonError::into_inner);
+    let before = kept.take().unwrap_or_default();
+    let (mut now, mut latest) = (HashMap::new(), Days::new());
+    for (path, size) in sessions(&codex.join("sessions")) {
+        let days = match before.get(&path) {
+            Some((length, days)) if *length == size => days.clone(),
+            _ => std::fs::read(&path).map(|bytes| opened(&String::from_utf8_lossy(&bytes))).unwrap_or_default(),
+        };
+        for (name, day) in &days {
+            let entry = latest.entry(name.clone()).or_insert(*day);
+            *entry = (*day).max(*entry);
+        }
+        now.insert(path, (size, days));
+    }
+    *kept = Some(now);
+    latest
+}
+
+/// The session files, in folders by year, month and day.
+fn sessions(root: &Path) -> Vec<(PathBuf, u64)> {
+    let mut folders = vec![root.to_path_buf()];
+    for _ in 0..3 {
+        folders = folders.iter().flat_map(|dir| std::fs::read_dir(dir).into_iter().flatten().flatten())
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir())).map(|entry| entry.path()).collect();
+    }
+    folders.iter().flat_map(|dir| std::fs::read_dir(dir).into_iter().flatten().flatten())
+        .filter(|entry| entry.path().extension().is_some_and(|end| end == "jsonl"))
+        .filter_map(|entry| Some((entry.path(), entry.metadata().ok().filter(|meta| meta.is_file() && meta.len() <= MAX_SESSION)?.len())))
+        .collect()
+}
+
+/// The skills whose file a command of this session names. What a command printed, and the list of
+/// skills every session starts with, name them too and are not a use.
+fn opened(text: &str) -> Days {
+    let mut days = Days::new();
+    for (at, _) in text.match_indices("SKILL.md") {
+        let start = text[..at].rfind('\n').map_or(0, |end| end + 1);
+        let line = &text[start..text[at..].find('\n').map_or(text.len(), |end| at + end)];
+        if !["\"function_call\"", "\"custom_tool_call\"", "\"local_shell_call\""].iter().any(|kind| line.contains(&format!("\"type\":{kind}"))) { continue; }
+        let separator = ['/', '\\'];
+        let before = text[start..at].trim_end_matches(separator);
+        let Some((rest, name)) = before.rsplit_once(separator) else { continue };
+        if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.')) { continue; }
+        if !rest.trim_end_matches(separator).ends_with("skills") { continue; }
+        let Some(day) = line.split_once("\"timestamp\":\"").and_then(|(_, stamp)| day(stamp)) else { continue };
+        let entry = days.entry(name.to_owned()).or_insert(day);
+        *entry = day.max(*entry);
+    }
+    days
+}
+
+/// Days since the epoch of a text that starts with `2026-12-30`.
+fn day(stamp: &str) -> Option<u64> {
+    let (year, month, day) = (stamp.get(..4)?.parse::<u64>().ok()?, stamp.get(5..7)?.parse::<u64>().ok()?, stamp.get(8..10)?.parse::<u64>().ok()?);
+    if year < 1970 || !(1..=12).contains(&month) || !(1..=31).contains(&day) { return None; }
+    // The year starts in March: a leap day is then the last one.
+    let (year, month) = if month > 2 { (year, month - 3) } else { (year - 1, month + 9) };
+    (year * 365 + year / 4 - year / 100 + year / 400 + (month * 153 + 2) / 5 + day).checked_sub(719_469)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -53,5 +129,36 @@ mod tests {
         let used = read(&root, &root);
         std::fs::remove_dir_all(&root).unwrap();
         assert_eq!(used, BTreeMap::from([("p:y".to_owned(), 0), ("x".to_owned(), 10)]));
+    }
+
+    #[test]
+    fn a_date_becomes_its_day() {
+        for (text, days) in [("1970-01-01T00:00:00Z", 0), ("2000-02-29", 11_016), ("2000-03-01", 11_017), ("2026-12-30T10:00", 20_817)] {
+            assert_eq!(day(text), Some(days), "{text}");
+        }
+        for text in ["", "2026", "2026-13-01", "ayer, tarde"] { assert_eq!(day(text), None, "{text}"); }
+    }
+
+    #[test]
+    fn codex_used_what_a_command_opened_and_not_what_was_listed_or_printed() {
+        let root = std::env::temp_dir().join(format!("used-{}", uuid::Uuid::new_v4().simple()));
+        let folder = root.join("sessions/2026/12/30");
+        std::fs::create_dir_all(&folder).unwrap();
+        let line = |day: &str, kind: &str, text: &str| format!("{}\n", serde_json::json!({"timestamp": format!("{day}T10:00:00Z"), "type": "response_item", "payload": {"type": kind, "arguments": text}}));
+        let file = folder.join("rollout-a.jsonl");
+        std::fs::write(&file, [
+            line("2026-12-29", "message", "r0/listed/SKILL.md ~/.agents/skills/listed/SKILL.md"),
+            line("2026-12-29", "function_call_output", "/home/o/.agents/skills/printed/SKILL.md"),
+            line("2026-12-29", "function_call", r#"{"cmd":"cat /home/o/.agents/skills/find-bugs/SKILL.md"}"#),
+            line("2026-12-30", "custom_tool_call", r#"{"cmd":"cat ~/.agents/skills/find-bugs/SKILL.md docs/other/SKILL.md"}"#),
+            line("2026-12-28", "function_call", r#"{"cmd":"type C:\\Users\\o\\.agents\\skills\\pdf\\SKILL.md"}"#),
+        ].concat()).unwrap();
+        assert_eq!(read_codex(&root), BTreeMap::from([("find-bugs".to_owned(), 20_817), ("pdf".to_owned(), 20_815)]));
+        // It grew: read again.
+        let more = line("2026-12-30", "local_shell_call", "cat skills/later/SKILL.md");
+        std::io::Write::write_all(&mut std::fs::OpenOptions::new().append(true).open(&file).unwrap(), more.as_bytes()).unwrap();
+        assert!(read_codex(&root).contains_key("later"));
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(read_codex(&root).is_empty());
     }
 }

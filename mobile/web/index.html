@@ -94,6 +94,13 @@
   <div id="computers"></div>
 </dialog>
 <dialog id="choices" aria-labelledby="choices-title"><h2 id="choices-title"></h2><p id="choices-note" hidden></p><div id="options"></div></dialog>
+<dialog id="reply" aria-labelledby="reply-name">
+  <header><div><h2 id="reply-name" tabindex="-1" autofocus></h2><p id="reply-state" role="status"></p></div><button id="reply-close" class="icon" aria-label="Cerrar"><svg aria-hidden="true"><use href="#close"/></svg></button></header>
+  <pre id="reply-text" tabindex="0" aria-label="Lo último de la terminal"></pre>
+  <div id="answers"></div>
+  <form id="reply-write"><input id="reply-field" aria-label="Escribir otra cosa" placeholder="Escribir otra cosa" enterkeyhint="send" autocapitalize="sentences" autocomplete="off"><button class="primary icon" aria-label="Enviar"><svg aria-hidden="true"><use href="#send"/></svg></button></form>
+  <button id="reply-open">Ver la terminal</button>
+</dialog>
 <dialog id="zoom" aria-label="Dibujo"><button id="zoom-close" class="icon" aria-label="Cerrar el dibujo"><svg aria-hidden="true"><use href="#close"/></svg></button><div id="canvas"><img id="picture" alt=""></div></dialog>
 <script src="xterm.js"></script>
 <script src="addon-fit.js"></script>

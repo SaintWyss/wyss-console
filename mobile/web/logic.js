@@ -22,10 +22,10 @@ export function control(letter) {
   return letter.length === 1 && code >= 64 && code <= 95 ? String.fromCharCode(code - 64) : null;
 }
 
-/** Several lines go as one paste when the program understands it, so a line break does not run them one by one. */
-export function pasted(text, bracketed) {
+/** Several lines go as one paste when the program understands it, so a line break does not run them one by one; `always`, a single one too. */
+export function pasted(text, bracketed, always = false) {
   const clean = text.replaceAll("\x1b", "").replace(/\r?\n/g, "\r");
-  return bracketed && clean.includes("\r") ? `\x1b[200~${clean}\x1b[201~` : clean;
+  return bracketed && (always || clean.includes("\r")) ? `\x1b[200~${clean}\x1b[201~` : clean;
 }
 
 /** Bytes in requests of a bounded size. */
@@ -127,6 +127,79 @@ function trimmed(url) {
     else if (!/[.,;:!?*]/.test(last)) break;
   }
   return url.slice(0, end);
+}
+
+const FRAME = /^[\s─━═╌╍┄┅╭╮╰╯┌┐└┘├┤]+$/, OPTION = /^\s*(?:([❯›▸▶>])\s*)?(\d{1,2})[.)]\s+(\S.*)$/;
+const BELOW = 8;
+/** What a program is asking on its screen: all the text over it, so that no part of what is approved goes
+ * unseen, and its numbered options, one of them
+ * marked as the one that Enter takes. Without exactly one mark there are no options: an old list is
+ * only text. `hard`: only the terminal can answer it, be it ticked one by one or a menu this cannot read. */
+export function asks(screen) {
+  const lines = screen.map(line => line.replace(/^\s*[│┃]/, " ").replace(/[│┃]\s*$/, "").trimEnd());
+  const text = (from, to) => lines.slice(from, to).filter(line => line && !FRAME.test(line));
+  const first = lines.findLastIndex(line => line.match(OPTION)?.[2] === "1"), options = [];
+  let below = 0, close = false;
+  for (const line of first < 0 ? [] : lines.slice(first)) {
+    const [, mark, number, name] = line.match(OPTION) ?? [];
+    if (Number(number) === options.length + 1) { options.push({ name, about: "", on: !!mark }); below = 0; close = true; }
+    else if (!line || FRAME.test(line)) close = false;
+    else if (close && /^\s/.test(line)) options.at(-1).about += `${options.at(-1).about && " "}${line.trim()}`;
+    else { below++; close = false; }
+  }
+  if (options.length < 2 || below > BELOW || options.filter(o => o.on).length !== 1) return { text: text(0), options: [], hard: lines.some(line => line.match(OPTION)?.[1]) };
+  return { text: text(0, first), options, hard: options.some(o => /^(\[.?\]|[☐☑☒◯◉□■])/.test(o.name)) };
+}
+/** Whether it is still the same question, whatever option is marked. */
+export const sameQuestion = (a, b) => JSON.stringify([a.text, a.options.map(o => o.name)]) === JSON.stringify([b.text, b.options.map(o => o.name)]);
+const CHANGED = "Cambió la pregunta. Fijate de nuevo.";
+/** Looks until it is so; without it in time, nothing. `r`: what was `last` read, and how to `look`, `type` and `wait`. */
+async function until(r, test) {
+  for (let i = 0; i < 8; i++) {
+    await r.wait();
+    const now = await r.look();
+    if (test(now)) return now;
+  }
+  return null;
+}
+/** Goes to the option with the arrows and presses Enter only once the screen shows it marked. What went wrong, if anything. */
+export async function choice(r, wanted) {
+  const now = await r.look();
+  if (now.hard || !sameQuestion(now, r.last)) { r.last = now; return CHANGED; }
+  const steps = wanted - now.options.findIndex(o => o.on);
+  if (steps) {
+    await r.type(keyBytes(steps > 0 ? "B" : "A", now.cursor).repeat(Math.abs(steps)));
+    if (!await until(r, seen => sameQuestion(seen, now) && seen.options[wanted].on)) return "No se pudo elegir desde acá. Mirá la terminal.";
+  }
+  await r.type("\r");
+  return settled(r);
+}
+/** With options on the screen Enter would take one: Esc puts them away first. Enter goes only after the text is seen. */
+export async function words(r, text) {
+  let now = await r.look();
+  if (now.hard || !sameQuestion(now, r.last)) { r.last = now; return CHANGED; }
+  if (now.options.length) {
+    await r.type("\x1b");
+    now = await until(r, seen => !seen.options.length && !seen.hard);
+    if (!now) return "No se pudo escribir desde acá. Mirá la terminal.";
+  }
+  const before = shows(now.lines, text);
+  // Framed even in one line: a program that takes pastes never reads it as keys.
+  await r.type(pasted(text, now.paste, true));
+  if (!await until(r, seen => !seen.options.length && !seen.hard && shows(seen.lines, text) > before)) return "El texto quedó sin enviar. Mirá la terminal.";
+  await r.type("\r");
+  return settled(r);
+}
+/** Whether it was taken: the question is gone, or there is another one, left in `next`. */
+async function settled(r) {
+  let seen;
+  try { r.next = await until(r, now => { seen = now; return now.options.length && !sameQuestion(now, r.last); }); } catch { return "Se mandó, pero no se pudo confirmar. Mirá la terminal."; }
+  if (!r.next && r.last.options.length && sameQuestion(seen, r.last)) return "Sigue preguntando lo mismo. Mirá la terminal.";
+}
+/** How many times a screen shows the start of a text, wherever its lines break. */
+export function shows(screen, text) {
+  const flat = s => s.replace(/[\s│┃]/g, "");
+  return flat(screen.join("")).split(flat(text).slice(0, 24)).length - 1;
 }
 
 /** The links in those rows, the latest first. */

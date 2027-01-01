@@ -855,6 +855,26 @@
     "Looking for a new version…": "Buscando una versión nueva…",
     "Version {version} is installed. Close this window and open it again to use it; your terminals stay open.": "Quedó instalada la versión {version}. Cerrá esta ventana y volvé a abrirla para usarla. Tus terminales siguen abiertas.",
     "Version {version} is available.": "Hay una versión nueva: {version}.",
-    "You have the latest version.": "Tenés la última versión."
+    "You have the latest version.": "Tenés la última versión.",
+    "By use": "Por uso",
+    "Category": "Categoría",
+    "Date": "Fecha",
+    "today": "hoy",
+    "yesterday": "ayer",
+    "not used": "sin uso",
+    "not installed": "no instalada",
+    "Used this month": "Usadas este mes",
+    "More than a month ago": "Hace más de un mes",
+    "Installed today": "Instalada hoy",
+    "Installed {days} d ago": "Instalada hace {days} d",
+    "No skills of your own yet.": "Todavía no tenés skills propias.",
+    "Take out": "Sacar",
+    "Take out {count}": "Sacar {count}",
+    "Undo": "Deshacer",
+    "{count} skill was taken out": "Se sacó {count} skill",
+    "{count} skills were taken out": "Se sacaron {count} skills",
+    "They could not be taken out. Nothing changed.": "No se pudieron sacar. No cambió nada.",
+    "Something could not be put back: its place is taken.": "Algo no pudo volver: su lugar ya está ocupado.",
+    "Reading when each one was used…": "Leyendo cuándo se usó cada una…"
   }
 }

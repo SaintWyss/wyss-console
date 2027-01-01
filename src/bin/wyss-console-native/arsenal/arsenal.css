@@ -63,3 +63,15 @@
 .arsenal .group-fold .fold-title { color: @muted; font-weight: 500; font-size: 0.98em; }
 .arsenal .arsenal-controls button.action, .arsenal .library-bar button { margin-bottom: 6px; }
 .arsenal .order-status { margin: 0 32px; }
+/* By use: rows without boxes; yellow marks what no agent used in a month. */
+.arsenal .use { padding: 2px 10px 12px 0; }
+.arsenal .use-heading { margin-top: 14px; min-height: 32px; }
+.arsenal .use-heading:first-child { margin-top: 0; }
+.arsenal .use-row { min-height: 34px; border-radius: 8px; padding: 0 8px; margin: 0 -8px; }
+.arsenal .use-left { padding-top: 6px; padding-bottom: 6px; }
+.arsenal .use-row:hover { background: alpha(@text, 0.05); }
+.arsenal .use-row checkbutton { padding: 0; }
+.arsenal .use-row checkbutton > check { margin-right: 10px; }
+.arsenal .use-day, .arsenal .use-old { font-feature-settings: "tnum"; }
+.arsenal .use-old { color: @warn; }
+.arsenal .use-foot { margin-top: 18px; }

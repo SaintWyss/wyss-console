@@ -147,17 +147,25 @@ public final class News extends Service {
             terminals.add(terminal);
             if (known.contains(key) || first && !waits || Main.visible) continue;
             String text = waits ? "Te espera" : "Terminó";
-            String go = new JSONObject().put("computer", computer).put("terminal", terminal).toString();
+            JSONObject where = new JSONObject().put("computer", computer).put("terminal", terminal);
+            String go = where.toString();
             Notification hidden = new Notification.Builder(this, AGENTS).setSmallIcon(R.drawable.notice).setContentTitle("Wyss Console").setContentText(text).build();
-            notes.notify(terminal, 2, new Notification.Builder(this, AGENTS).setGroup(AGENTS).setSmallIcon(R.drawable.notice)
+            Notification.Builder note = new Notification.Builder(this, AGENTS).setGroup(AGENTS).setSmallIcon(R.drawable.notice)
                 .setContentTitle(item.optString("title", "Terminal")).setContentText(text).setAutoCancel(true)
-                .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(hidden).setContentIntent(open(go)).build());
+                .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(hidden).setContentIntent(open(go));
+            // This key can neither read the question nor answer it: the app does, after the fingerprint.
+            if (waits) note.addAction(action("Responder", where.put("reply", true).toString())).addAction(action("Abrir", go));
+            notes.notify(terminal, 2, note.build());
         }
         for (String key : known) {
             String terminal = key.substring(0, key.indexOf(':'));
             if (!terminals.contains(terminal)) notes.cancel(terminal, 2);
         }
         return now;
+    }
+
+    private Notification.Action action(String name, String go) {
+        return new Notification.Action.Builder(null, name, open(go)).build();
     }
 
     private PendingIntent open(String go) {

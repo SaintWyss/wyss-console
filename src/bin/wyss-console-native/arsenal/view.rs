@@ -32,6 +32,10 @@ use crate::{
     t,
 };
 
+/// What was used and when, and taking out what is not.
+#[path = "usage.rs"]
+mod usage;
+
 /// Lo que la pestaña muestra: si vuelve igual, no se dibuja de nuevo.
 #[derive(PartialEq)]
 struct Shown {
@@ -64,6 +68,9 @@ struct Data {
     chosen: RefCell<BTreeMap<String, Chosen>>,
     /// The last day each skill was used, by the name Claude Code gives it.
     used: BTreeMap<String, u64>,
+    /// The same for Codex, by the name of its folder. Its sessions are long, so only the page that
+    /// tells it reads them, and nothing waits for it.
+    used_codex: RefCell<Option<BTreeMap<String, u64>>>,
 }
 
 impl Data {
@@ -111,6 +118,7 @@ impl Data {
         let used = wyss_console::native::state_paths().map(|(base, home)| arsenal::used::read(&home, &base)).unwrap_or_default();
         let data = Self {
             used,
+            used_codex: RefCell::default(),
             sheets,
             cases: use_cases,
             chosen,
@@ -600,10 +608,20 @@ fn detail(parent: &gtk::Box, data: &Rc<Data>, content: &gtk::Box, selection: &Se
     }
 }
 
+#[derive(Default, Clone, Copy, PartialEq)]
+enum Page {
+    /// The library, by group.
+    #[default]
+    Everything,
+    /// The use cases and the entry chosen for each.
+    Tasks,
+    Usage,
+}
+
 #[derive(Default)]
 struct View {
-    /// The Arsenal: the use cases and the entry chosen for each, instead of the library.
-    arsenal: bool,
+    page: Page,
+    usage: usage::Choice,
     item: Option<String>,
     tool: Option<String>,
     open: BTreeSet<String>,
@@ -615,9 +633,11 @@ fn fill(content: &gtk::Box, data: &Rc<Data>, selection: &Selection) {
     clear(content);
     let Some((guide, _)) = &data.guide else { content.append(&label(&tr("The skills on disk could not be read."), "notice")); return; };
     if guide.truncated { content.append(&label(&tr("A folder holds more than is read: the lists are incomplete."), "notice")); }
-    if selection.borrow().arsenal {
-        content.append(&use_cases(data, selection));
-        return;
+    let page = selection.borrow().page;
+    match page {
+        Page::Everything => {}
+        Page::Tasks => { content.append(&use_cases(data, selection)); return; }
+        Page::Usage => { content.append(&usage::page(data, content, selection)); return; }
     }
     let tool = selection.borrow().tool.clone();
     let themes = Rc::new(rows(data, tool.as_deref()));
@@ -1313,25 +1333,32 @@ fn refresh(content: &glib::WeakRef<gtk::Box>, data: &Rc<Data>, selection: &Selec
 
 /// The page's top bar, like the terminal's: the title, and the window's buttons at the end. Dragging
 /// it moves the window.
-/// The two views of the Arsenal as tabs: everything by group, or what to use for each task.
-fn view_tabs(data: &Rc<Data>, content: &gtk::Box, selection: &Selection) -> gtk::Box {
+/// The views of the Arsenal as tabs: everything by group, what to use for each task, or what was
+/// used. `aside` is told which one is on.
+fn view_tabs(data: &Rc<Data>, content: &gtk::Box, selection: &Selection, aside: impl Fn(Page) + 'static) -> gtk::Box {
     let row = horizontal(0);
-    let by_task = selection.borrow().arsenal;
-    let everything = gtk::ToggleButton::with_label(&tr("Everything"));
-    let tasks = gtk::ToggleButton::with_label(&tr("By task"));
-    tasks.set_group(Some(&everything));
-    for tab in [&everything, &tasks] {
+    let current = selection.borrow().page;
+    let aside = Rc::new(aside);
+    aside(current);
+    let mut first: Option<gtk::ToggleButton> = None;
+    for (page, name) in [(Page::Everything, t!("Everything")), (Page::Tasks, t!("By task")), (Page::Usage, t!("By use"))] {
+        let tab = gtk::ToggleButton::with_label(&tr(name));
         tab.add_css_class("tab");
-        row.append(tab);
+        match &first {
+            Some(first) => tab.set_group(Some(first)),
+            None => first = Some(tab.clone()),
+        }
+        tab.set_active(page == current);
+        let (content, data, selection, aside) = (content.downgrade(), data.clone(), selection.clone(), aside.clone());
+        tab.connect_toggled(move |tab| {
+            if !tab.is_active() || selection.borrow().page == page { return; }
+            selection.borrow_mut().page = page;
+            data.used_codex.take(); // read again on entering
+            aside(page);
+            refresh(&content, &data, &selection);
+        });
+        row.append(&tab);
     }
-    tasks.set_active(by_task);
-    everything.set_active(!by_task);
-    let (content, data, selection) = (content.downgrade(), data.clone(), selection.clone());
-    tasks.connect_toggled(move |tab| {
-        if selection.borrow().arsenal == tab.is_active() { return; }
-        selection.borrow_mut().arsenal = tab.is_active();
-        refresh(&content, &data, &selection);
-    });
     row
 }
 
@@ -1404,15 +1431,26 @@ fn render_with(root: &gtk::Box, data: Data, selection: Selection) -> gtk::Box {
             *running.borrow_mut() = start_order(&root, &data_for_order, &status, button);
         }
     });
-    actions.append(&view_tabs(&data, &content, &selection));
-    actions.append(&library_bar(root, data.library.as_ref()));
-    order_button.set_halign(gtk::Align::End);
+    let library = library_bar(root, data.library.as_ref());
+    let order = usage::order(&data, &content, &selection);
     // Placed entries stay where they are: without new ones there is nothing to order.
     let pending = data.arsenal.themes.iter().any(|theme| theme.name == tree::UNSORTED
         && theme.bands.iter().flat_map(|band| &band.items).any(|&index| data.arsenal.items[index].kind == "skill"));
+    let sorts = pending || !data.has_order;
+    let sorting = horizontal(8);
+    let (bar, sort, switch) = (library.clone(), sorting.clone(), order.clone());
+    actions.append(&view_tabs(&data, &content, &selection, move |page| {
+        bar.set_visible(page != Page::Usage);
+        sort.set_visible(sorts && page != Page::Usage);
+        switch.set_visible(page == Page::Usage);
+    }));
+    actions.append(&library);
+    actions.append(&order);
+    order_button.set_halign(gtk::Align::End);
     order_button.set_visible(pending);
-    actions.append(&order_button);
-    if !data.has_order { actions.append(&single_line(&tr("Uses your agent."), "hint")); }
+    actions.append(&sorting);
+    sorting.append(&order_button);
+    if !data.has_order { sorting.append(&single_line(&tr("Uses your agent."), "hint")); }
     root.append(&actions);
     let inbox = vertical(0);
     if let Some(section) = received(root, &data.incoming, &data.device) {
@@ -1582,7 +1620,7 @@ mod tests {
                 data::Theme { name: "frontend".into(), bands: vec![band(vec![2, 3])] },
             ],
         };
-        let data = Data { device: String::new(), sync_generation: 0, incoming: Vec::new(), library: None, arsenal, guide: None, order_directory: None, sheets: BTreeMap::new(), cases: Vec::new(), chosen: RefCell::default(), used: BTreeMap::from([("a".into(), 7), ("p2".into(), 10)]), has_order: true };
+        let data = Data { device: String::new(), sync_generation: 0, incoming: Vec::new(), library: None, arsenal, guide: None, order_directory: None, sheets: BTreeMap::new(), cases: Vec::new(), chosen: RefCell::default(), used: BTreeMap::from([("a".into(), 7), ("p2".into(), 10)]), used_codex: RefCell::default(), has_order: true };
         let names = |tool| rows(&data, tool).into_iter().map(|(theme, list)| (theme, list.into_iter().map(|row| row.name).collect::<Vec<_>>())).collect::<Vec<_>>();
         assert_eq!(names(None), [("frontend".to_owned(), vec!["pack".to_owned()]), ("git".to_owned(), vec!["a".to_owned(), "b".to_owned()])]);
         assert_eq!(rows(&data, None)[0].1[0].members, [1, 2, 3]);
