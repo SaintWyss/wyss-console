@@ -1128,21 +1128,29 @@ let settle;
 new ResizeObserver(() => { clearTimeout(settle); settle = setTimeout(() => { if (current?.live) claim(current).catch(() => {}); }, 250); }).observe($("screen"));
 
 // Reply: what the terminal of a notification asks, answered without going into it.
+const PAST = 500;
 let reply = null; // { computer, row, last, busy }
-/** The screen of a terminal as text, without taking its size. */
+/** The screen of a terminal as text, with what scrolled away above it and without taking its size. */
 async function peek(c, id) {
-  const s = await call(c.id, "term_screen", { terminal_id: id, scrollback_lines: 0 });
-  if (!s.available) throw Object.assign(new Error("no_screen"), { code: "no_screen" });
-  const term = new Terminal({ rows: Math.min(s.size.rows, MOST), cols: Math.min(s.size.cols, MOST), scrollback: 0 });
+  const s = await call(c.id, "term_screen", { terminal_id: id, scrollback_lines: PAST });
+  if (s.available && s.input == null) throw Object.assign(new Error("not_allowed"), { code: "not_allowed" }); // an older computer
+  if (!s.available || s.parser?.fidelity !== "exact") throw Object.assign(new Error("no_screen"), { code: "no_screen" });
+  const term = new Terminal({ rows: Math.min(s.size.rows, MOST), cols: Math.min(s.size.cols, MOST), scrollback: PAST });
   await new Promise(done => term.write(bytes(s.repaint), done));
-  const buffer = term.buffer.active, lines = Array.from({ length: term.rows }, (_, i) => buffer.getLine(buffer.baseY + i)?.translateToString(true) ?? "");
+  const buffer = term.buffer.active, top = buffer.baseY, all = Array.from({ length: top + term.rows }, (_, i) => buffer.getLine(i)?.translateToString(true) ?? "");
   const { applicationCursorKeysMode: cursor, bracketedPasteMode: paste } = term.modes;
   term.dispose();
-  return { lines, cursor, paste, ...asks(lines) };
+  return { lines: all.slice(top), cursor, paste, seen: { at: s.at, input: s.input }, ...asks(all, top) };
 }
-const type = async (r, text) => { for (const data of chunks(text)) await call(r.computer.id, "term_write", { terminal_id: r.row.id, data }); };
+/** Only for the sheet on screen: closed, covered or changed for another one, nothing else is sent. */
+async function type(r, text, { seen }) {
+  for (const [i, data] of chunks(text).entries()) {
+    if (reply !== r || !open) throw Object.assign(new Error("closed"), { code: "closed" });
+    await call(r.computer.id, "term_write", { terminal_id: r.row.id, data, ...i ? {} : { seen } });
+  }
+}
 async function openReply(computer, row) {
-  const mine = reply = { computer, row, last: null, next: null, busy: false, look: () => peek(computer, row.id), type: text => type(mine, text), wait: () => sleep(250) };
+  const mine = reply = { computer, row, last: null, next: null, busy: false, look: () => peek(computer, row.id), type: (text, now) => type(mine, text, now), wait: () => sleep(250) };
   $("reply-name").textContent = row.name;
   $("reply-field").value = "";
   $("reply-text").textContent = "";
@@ -1181,11 +1189,12 @@ async function answering(act) {
   if (trouble) return drawReply(trouble, true);
   if (r.next) { r.last = r.next; r.next = null; $("reply-field").value = ""; return drawReply("Te pregunta algo más"); }
   closeReply();
-  tellList("Enviado.");
+  tellList("Enviado a la terminal.");
   Phone.leave();
 }
 function closeReply() { reply = null; $("reply").close(); }
-$("reply").addEventListener("close", () => { reply = null; });
+// It comes late: by then another notification may have opened it again.
+$("reply").addEventListener("close", () => { if (!$("reply").open) reply = null; });
 $("reply-close").onclick = closeReply;
 $("reply-open").onclick = () => { const { computer, row } = reply; closeReply(); go(computer, row); };
 $("reply-write").onsubmit = event => {

@@ -199,10 +199,13 @@ test("a text is found on the screen wherever it was cut", () => {
 
 /** A program that asks, and keeps every key it got. `deaf`: to the arrows, to Enter or to Esc. */
 function program({ deaf = "", chain = false, screen } = {}) {
-  const p = { got: [], at: 0, menu: true, input: "", done: null, command: "pnpm test", options: ["Yes", "Always", "No"], last: null, next: null, wait: async () => {} };
+  const p = { got: [], at: 0, menu: true, input: "", done: null, command: "pnpm test", rev: 0, meddle: null, options: ["Yes", "Always", "No"], last: null, next: null, wait: async () => {} };
   const lines = () => screen ?? (p.menu ? [` ${p.command}`, " Proceed?", ...p.options.map((o, i) => ` ${i === p.at ? "❯" : " "} ${i + 1}. ${o}`)] : [p.done ?? "", `> ${p.input}`]);
-  p.look = async () => ({ lines: lines(), cursor: false, paste: true, ...asks(lines()) });
-  p.type = async text => {
+  p.look = async () => ({ lines: lines(), cursor: false, paste: true, seen: p.rev, ...asks(lines()) });
+  p.type = async (text, now) => {
+    p.meddle?.(text);
+    if (now.seen !== p.rev) throw Object.assign(new Error(), { code: "screen_changed" });
+    p.rev++;
     p.got.push(text);
     for (const key of text.match(/\x1b\[200~.*?\x1b\[201~|\x1b\[[AB]|[^]/g)) {
       if (key.startsWith("\x1b[200~")) { if (!p.menu) p.input += key.slice(6, -6); }
@@ -229,6 +232,18 @@ test("an option is taken only once it is the marked one", async () => {
   assert.match(await choice(p, 0), /Cambió la pregunta/);
   assert.deepEqual(p.got, []);
 });
+test("whoever touches the terminal meanwhile does not change what Enter takes", async () => {
+  let p = await ask(), times = 0;
+  p.meddle = keys => { if (keys === "\r" && !times++) { p.at = 0; p.rev++; } };
+  assert.match(await choice(p, 2), /No se pudo elegir/);
+  assert.deepEqual([p.done, p.got], [null, ["\x1b[B\x1b[B"]]);
+  p = await ask(); times = 0;
+  p.meddle = () => { if (!times++) p.rev++; };
+  assert.equal(await choice(p, 2), undefined, "what changes nothing of it only makes it look again");
+  assert.equal(p.done, "took No");
+  const q = asks(["Base?", "❯ 1. A", "     borra todo", "  2. B"]);
+  assert.ok(!sameQuestion(q, asks(["Base?", "❯ 1. A", "     no toca nada", "  2. B"])), "nor is it the same with another explanation");
+});
 test("what was not taken is not told as sent, and another question is kept", async () => {
   let p = await ask({ deaf: "enter" });
   assert.match(await choice(p, 0), /Sigue preguntando/);
@@ -247,6 +262,14 @@ test("a text never answers a menu", async () => {
   p = await ask({ deaf: "esc" });
   assert.match(await words(p, "1 hola"), /No se pudo escribir/);
   assert.deepEqual(p.got, ["\x1b"]);
+  p = await ask({ screen: ["Elegí con un número", "  a", "  b"] });
+  const look = p.look;
+  p.look = async () => ({ ...await look(), paste: false });
+  assert.match(await words(p, "1 hola"), /No se pudo escribir/);
+  assert.deepEqual(p.got, [], "without pastes a number would be a key");
+  p = await ask({ deaf: "enter" });
+  p.menu = false; p.last = await p.look();
+  assert.match(await words(p, "hola"), /no reaccionó/);
   p = await ask({ screen: ["❯ 1. a", "❯ 2. b"] });
   assert.match(await words(p, "1 hola"), /Cambió la pregunta/);
   assert.deepEqual(p.got, [], "a menu it cannot read gets nothing");

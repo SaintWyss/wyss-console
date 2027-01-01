@@ -928,7 +928,7 @@ mod tests {
             }
         }
         // Codes of host operations this window never calls, or that only reach other clients.
-        let not_shown = ["delegation_unavailable", "handoff_target_unverified", "busy", "too_large"];
+        let not_shown = ["delegation_unavailable", "handoff_target_unverified", "busy", "too_large", "screen_changed"];
         let generic = failure_text("a_code_nobody_sends");
         for code in codes.iter().filter(|c| !not_shown.contains(&c.as_str())) {
             assert_ne!(failure_text(code).replace(code.as_str(), ""), generic.replace("a_code_nobody_sends", ""), "{code} has no message of its own");

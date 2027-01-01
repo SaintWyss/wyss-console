@@ -1,5 +1,6 @@
 //! When each skill was last used. Claude Code keeps counters in its own state files; Codex keeps
-//! none, so its day is the last one a session of its opened the skill's file. Read-only.
+//! none, so its day is the last one a command of a session of its named the skill's file. Read-only.
+//! Days are those of the owner's clock: `offset` is how many seconds it is ahead of UTC.
 use crate::native::store;
 use serde::Deserialize;
 use std::{
@@ -25,14 +26,14 @@ struct Usage {
 /// Skill name (`skill`, or `plugin:skill`) to the last day it was used, in days since the epoch.
 /// `base` holds the launch homes. A new home starts as a copy of the owner's file, so the latest
 /// date counts and the numbers of uses, which would repeat, are left out.
-pub fn read(home: &Path, base: &Path) -> BTreeMap<String, u64> {
+pub fn read(home: &Path, base: &Path, offset: i64) -> BTreeMap<String, u64> {
     let mut files = vec![home.join(".claude.json")];
     files.extend(std::fs::read_dir(base.join("launch-homes")).into_iter().flatten().flatten().map(|dir| dir.path().join(".claude.json")));
     let mut latest = BTreeMap::new();
     for file in files {
         let Some(state) = store::read_bounded(&file, MAX_BYTES).and_then(|bytes| serde_json::from_slice::<State>(&bytes).ok()) else { continue };
         for (name, usage) in state.skills {
-            let day = usage.last / 86_400_000;
+            let day = local_day(usage.last / 1000, offset);
             let entry = latest.entry(name).or_insert(day);
             *entry = day.max(*entry);
         }
@@ -40,15 +41,20 @@ pub fn read(home: &Path, base: &Path) -> BTreeMap<String, u64> {
     latest
 }
 
+/// The day it was at that second of UTC.
+pub fn local_day(second: u64, offset: i64) -> u64 {
+    second.saturating_add_signed(offset) / 86_400
+}
+
 /// A session longer than this is not read.
 const MAX_SESSION: u64 = 256 * 1024 * 1024;
 type Days = BTreeMap<String, u64>;
-/// What each session said when it had that length: they only grow, and most never change again.
+/// The seconds each session said when it had that length: they only grow, and most never change again.
 static SESSIONS: Mutex<Option<HashMap<PathBuf, (u64, Days)>>> = Mutex::new(None);
 
-/// Skill name to the last day a Codex session opened its `SKILL.md`, in days since the epoch.
-pub fn codex(env: &crate::agentconfig::Environment) -> Days {
-    read_codex(&env.codex_dir())
+/// Skill name to the last day a Codex session named its `SKILL.md` in a command, in days since the epoch.
+pub fn codex(env: &crate::agentconfig::Environment, offset: i64) -> Days {
+    read_codex(&env.codex_dir()).into_iter().map(|(name, second)| (name, local_day(second, offset))).collect()
 }
 
 fn read_codex(codex: &Path) -> Days {
@@ -96,11 +102,17 @@ fn opened(text: &str) -> Days {
         let Some((rest, name)) = before.rsplit_once(separator) else { continue };
         if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.')) { continue; }
         if !rest.trim_end_matches(separator).ends_with("skills") { continue; }
-        let Some(day) = line.split_once("\"timestamp\":\"").and_then(|(_, stamp)| day(stamp)) else { continue };
+        let Some(day) = line.split_once("\"timestamp\":\"").and_then(|(_, stamp)| second(stamp)) else { continue };
         let entry = days.entry(name.to_owned()).or_insert(day);
         *entry = day.max(*entry);
     }
     days
+}
+
+/// Seconds since the epoch of a text that starts with `2026-12-30T10:00`, in UTC.
+fn second(stamp: &str) -> Option<u64> {
+    let (hour, minute) = (stamp.get(11..13)?.parse::<u64>().ok()?, stamp.get(14..16)?.parse::<u64>().ok()?);
+    Some(day(stamp)? * 86_400 + hour * 3600 + minute * 60)
 }
 
 /// Days since the epoch of a text that starts with `2026-12-30`.
@@ -126,7 +138,7 @@ mod tests {
         write(".claude.json", r#"{"other":1,"skillUsage":{"x":{"usageCount":3,"lastUsedAt":86400000}}}"#);
         write("launch-homes/a/.claude.json", r#"{"skillUsage":{"x":{"usageCount":4,"lastUsedAt":864000001},"p:y":{"usageCount":1,"lastUsedAt":0}}}"#);
         write("launch-homes/b/.claude.json", "{");
-        let used = read(&root, &root);
+        let used = read(&root, &root, 0);
         std::fs::remove_dir_all(&root).unwrap();
         assert_eq!(used, BTreeMap::from([("p:y".to_owned(), 0), ("x".to_owned(), 10)]));
     }
@@ -153,7 +165,10 @@ mod tests {
             line("2026-12-30", "custom_tool_call", r#"{"cmd":"cat ~/.agents/skills/find-bugs/SKILL.md docs/other/SKILL.md"}"#),
             line("2026-12-28", "function_call", r#"{"cmd":"type C:\\Users\\o\\.agents\\skills\\pdf\\SKILL.md"}"#),
         ].concat()).unwrap();
-        assert_eq!(read_codex(&root), BTreeMap::from([("find-bugs".to_owned(), 20_817), ("pdf".to_owned(), 20_815)]));
+        let ten = |day: u64| day * 86_400 + 36_000;
+        assert_eq!(read_codex(&root), BTreeMap::from([("find-bugs".to_owned(), ten(20_817)), ("pdf".to_owned(), ten(20_815))]));
+        // Ten in the morning of UTC is still the day before eleven hours behind.
+        assert_eq!((local_day(ten(20_817), 0), local_day(ten(20_817), -11 * 3600)), (20_817, 20_816));
         // It grew: read again.
         let more = line("2026-12-30", "local_shell_call", "cat skills/later/SKILL.md");
         std::io::Write::write_all(&mut std::fs::OpenOptions::new().append(true).open(&file).unwrap(), more.as_bytes()).unwrap();

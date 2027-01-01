@@ -8,11 +8,14 @@ use super::*;
 pub struct Choice {
     by_date: bool,
     marked: BTreeSet<String>,
-    /// The last ones taken out, to put them back.
-    gone: Option<(usize, Vec<Moved>)>,
     failure: Option<&'static str>,
     /// What Codex used was read once: from then on it takes no time.
     read: bool,
+}
+
+thread_local! {
+    /// The last ones taken out, to put them back: however many times the page is drawn again.
+    static GONE: RefCell<Option<(usize, Vec<Moved>)>> = const { RefCell::new(None) };
 }
 
 /// Days without use after which a skill reads as left over.
@@ -51,7 +54,7 @@ fn skills(data: &Data, codex: &BTreeMap<String, u64>, env: &Environment, today: 
             let since = |day: Option<&u64>| day.map(|day| today.saturating_sub(*day));
             let installed = std::fs::symlink_metadata(place).ok()
                 .and_then(|meta| meta.created().or_else(|_| meta.modified()).ok())
-                .and_then(|at| at.duration_since(UNIX_EPOCH).ok()).map(|at| at.as_secs() / 86_400);
+                .and_then(|at| at.duration_since(UNIX_EPOCH).ok()).map(|at| arsenal::used::local_day(at.as_secs(), offset()));
             Some(Skill {
                 title: data.sheets.get(&item.key).map_or_else(|| short_description(item), |sheet| sheet.title.clone()),
                 claude: (since(item.recorded.iter().filter_map(|name| data.used.get(name)).max()), item.tools.contains("claude_code")),
@@ -245,7 +248,7 @@ pub fn page(data: &Rc<Data>, content: &gtk::Box, selection: &Selection) -> gtk::
 fn read(data: &Rc<Data>, content: &gtk::Box, selection: &Selection) {
     let (content, data, selection) = (content.downgrade(), data.clone(), selection.clone());
     glib::spawn_future_local(async move {
-        let days = gio::spawn_blocking(|| Environment::from_process(None).map(|env| arsenal::used::codex(&env))).await.ok().flatten().unwrap_or_default();
+        let days = gio::spawn_blocking(|| Environment::from_process(None).map(|env| arsenal::used::codex(&env, offset()))).await.ok().flatten().unwrap_or_default();
         *data.used_codex.borrow_mut() = Some(days);
         selection.borrow_mut().usage.read = true;
         if selection.borrow().page == Page::Usage { refresh(&content, &data, &selection); }
@@ -256,15 +259,15 @@ fn read(data: &Rc<Data>, content: &gtk::Box, selection: &Selection) {
 fn actions(foot: &gtk::Box, content: &glib::WeakRef<gtk::Box>, selection: &Selection) {
     clear(foot);
     let view = selection.borrow();
-    let (marked, gone) = (view.usage.marked.len(), view.usage.gone.as_ref().map(|(count, _)| *count));
+    let (marked, gone) = (view.usage.marked.len(), GONE.with_borrow(|gone| gone.as_ref().map(|(count, _)| *count)));
     if let Some(gone) = gone.filter(|_| marked == 0) {
         foot.append(&single_line(&count(gone, [t!("{count} skill was taken out"), t!("{count} skills were taken out")]), "hint"));
         let undo = button(t!("Undo"), "action");
         let (content, selection) = (content.clone(), selection.clone());
         undo.connect_clicked(move |button| {
             // It stays there until it worked: a failed one can be tried again.
-            let Some((_, moved)) = selection.borrow().usage.gone.clone() else { return };
-            act(button, &content, &selection, t!("Something could not be put back: its place is taken."), move || retire::restore(&moved).map(|()| None));
+            let Some((_, moved)) = GONE.with_borrow(Clone::clone) else { return };
+            act(button, &content, &selection, move || Done { left: retire::restore(&moved), ..Done::default() });
         });
         foot.append(&undo);
     } else {
@@ -276,11 +279,13 @@ fn actions(foot: &gtk::Box, content: &glib::WeakRef<gtk::Box>, selection: &Selec
         let (content, selection) = (content.clone(), selection.clone());
         remove.connect_clicked(move |button| {
             let names: Vec<String> = std::mem::take(&mut selection.borrow_mut().usage.marked).into_iter().collect();
-            act(button, &content, &selection, t!("They could not be taken out. Nothing changed."), move || {
-                let missing = || std::io::Error::from(std::io::ErrorKind::NotFound);
-                let env = Environment::from_process(None).ok_or_else(missing)?;
-                let kept = arsenal::environment::directory().ok_or_else(missing)?.join("removed-skills");
-                Ok(Some((names.len(), retire::retire(&env, &kept, &names)?)))
+            act(button, &content, &selection, move || {
+                let refused = Done { refused: true, ..Done::default() };
+                let (Some(env), Some(directory)) = (Environment::from_process(None), arsenal::environment::directory()) else { return refused };
+                match retire::retire(&env, &directory.join("removed-skills"), &names) {
+                    Ok(moved) => Done { taken: Some((names.len(), moved)), ..Done::default() },
+                    Err(left) => Done { left, ..refused },
+                }
             });
         });
         foot.append(&remove);
@@ -288,22 +293,33 @@ fn actions(foot: &gtk::Box, content: &glib::WeakRef<gtk::Box>, selection: &Selec
     if let Some(failure) = view.usage.failure { foot.append(&label(&tr(failure), "notice")); }
 }
 
+/// What taking out or putting back left.
+#[derive(Default)]
+struct Done {
+    taken: Option<(usize, Vec<Moved>)>,
+    /// Still away from their place, to try again.
+    left: Vec<Moved>,
+    refused: bool,
+}
+
 /// Does it off the main thread and draws the page again with what it left.
 fn act(
     button: &gtk::Button,
     content: &glib::WeakRef<gtk::Box>,
     selection: &Selection,
-    failure: &'static str,
-    work: impl FnOnce() -> std::io::Result<Option<(usize, Vec<Moved>)>> + Send + 'static,
+    work: impl FnOnce() -> Done + Send + 'static,
 ) {
     button.set_sensitive(false);
     let (content, selection) = (content.clone(), selection.clone());
     glib::spawn_future_local(async move {
-        let Ok((result, data)) = gio::spawn_blocking(move || (work(), Data::load())).await else { return };
+        let Ok((done, data)) = gio::spawn_blocking(move || (work(), Data::load())).await else { return };
         {
-            let mut view = selection.borrow_mut();
-            view.usage.failure = result.is_err().then_some(failure);
-            if let Ok(gone) = result { view.usage.gone = gone; }
+            selection.borrow_mut().usage.failure = if !done.left.is_empty() { Some(t!("Something could not be put back: its place is taken.")) }
+                else { done.refused.then_some(t!("They could not be taken out. Nothing changed.")) };
+            // One that was refused and changed nothing keeps the way back of the one before.
+            if done.taken.is_some() || !done.refused || !done.left.is_empty() {
+                GONE.set(done.taken.or_else(|| (!done.left.is_empty()).then_some((done.left.len(), done.left))));
+            }
         }
         let root = content.upgrade().and_then(|content| content.parent()).and_downcast::<gtk::Box>();
         if let Some(root) = root { render_with(&root, data, selection); }

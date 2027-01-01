@@ -115,7 +115,7 @@ impl Data {
         let sheets = order_directory.as_deref().map(|dir| sheet::read(dir, i18n::lang() == Lang::En)).unwrap_or_default();
         let use_cases = order_directory.as_deref().map(cases::read).unwrap_or_default();
         let chosen = RefCell::new(order_directory.as_deref().map(cases::chosen).unwrap_or_default());
-        let used = wyss_console::native::state_paths().map(|(base, home)| arsenal::used::read(&home, &base)).unwrap_or_default();
+        let used = wyss_console::native::state_paths().map(|(base, home)| arsenal::used::read(&home, &base, offset())).unwrap_or_default();
         let data = Self {
             used,
             used_codex: RefCell::default(),
@@ -266,8 +266,13 @@ fn last_used(data: &Data, row: &Row, today: u64) -> Option<String> {
     })
 }
 
+/// Seconds the owner's clock is ahead of UTC.
+fn offset() -> i64 {
+    glib::DateTime::now_local().map_or(0, |now| now.utc_offset().as_seconds())
+}
+
 fn today() -> u64 {
-    wyss_console::native::store::now() / 86_400
+    arsenal::used::local_day(wyss_console::native::store::now(), offset())
 }
 
 /// The same list for a linked phone.

@@ -215,6 +215,15 @@ struct Target {
 struct Write {
     terminal_id: String,
     data: Vec<u8>,
+    /// Written only if the terminal is still as that `term_screen` showed it.
+    #[serde(default)]
+    seen: Option<Seen>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Seen {
+    at: u64,
+    input: u64,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -494,6 +503,12 @@ impl HostCore {
                 let id = terminal_id(&request.terminal_id)?;
                 let entry = self.entry(&request.terminal_id).ok();
                 let mut revision = entry.as_ref().map(|entry| lock(&entry.input_revision));
+                // Nobody else writes while the revision is held, and what it printed since is in the ring.
+                if let Some(seen) = &request.seen
+                    && !entry.as_ref().zip(revision.as_deref()).is_some_and(|(entry, revision)| *revision == seen.input && lock(&entry.inner).ring.end() == seen.at)
+                {
+                    return Err(HostError::new("screen_changed"));
+                }
                 if let Some(revision) = revision.as_deref_mut() {
                     *revision = revision.saturating_add(1);
                 }
@@ -681,6 +696,8 @@ impl HostCore {
         };
         // Bounded: the answer travels in one protocol frame.
         let lines = request.scrollback_lines.unwrap_or(500).min(1000);
+        // Before the screen: a key typed meanwhile makes it out of date.
+        let input = *lock(&entry.input_revision);
         match link.snapshot(lines, Duration::from_secs(6)) {
             Ok(snap) if snap.body.repaint.len() <= 600 * 1024 => {
                 let b = &snap.body;
@@ -688,6 +705,7 @@ impl HostCore {
                 Ok(json!({
                     "available": true,
                     "at": snap.at,
+                    "input": input,
                     "size": {"rows": b.rows, "cols": b.cols},
                     "alt_active": b.alt_active,
                     "title": b.title,

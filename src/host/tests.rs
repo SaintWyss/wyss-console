@@ -634,6 +634,38 @@ mod screen {
         );
     }
 
+    #[test]
+    #[cfg_attr(windows, ignore = "a fixture of Linux: a shell script, a POSIX path or permission bits")]
+    fn what_answers_a_screen_is_not_written_once_it_changed() {
+        let host = Host::start(Duration::from_secs(600));
+        if !helper_there(&host) {
+            eprintln!("NOT_RUN: no wyss-screen next to the test binary");
+            return;
+        }
+        let client = host.client();
+        let made = client.call("term_create", json!({"size": size(), "title": "Work"})).unwrap();
+        let id = made["terminal_id"].as_str().unwrap().to_owned();
+        type_line(&client, &id, "printf 'ready-%s\\n' 41; cat >/dev/null");
+        read_until(&client, &id, "ready-41");
+        let settled = || {
+            let mut before = screen_of(&client, &id);
+            loop {
+                std::thread::sleep(Duration::from_millis(300));
+                let now = screen_of(&client, &id);
+                if now["at"] == before["at"] { return now; }
+                before = now;
+            }
+        };
+        let write = |screen: &Value, at: u64| client.call("term_write", json!({"terminal_id": id, "data": b"x", "seen": {"at": at, "input": screen["input"]}}));
+        let first = settled();
+        let at = first["at"].as_u64().unwrap();
+        assert!(write(&first, at - 1).is_err(), "it printed something since");
+        write(&first, at).unwrap();
+        assert!(write(&first, settled()["at"].as_u64().unwrap()).is_err(), "someone typed since");
+        let now = settled();
+        write(&now, now["at"].as_u64().unwrap()).unwrap();
+    }
+
     #[cfg(unix)]
     #[test]
     fn killing_the_parser_helper_does_not_touch_the_terminal_and_the_screen_comes_back() {

@@ -50,6 +50,9 @@ timeout 5 import -window root "$S/arsenal-uso-sacada.png"
 kept="$XDG_DATA_HOME/wyss-console/arsenal/removed-skills"
 [[ ! -e $HOME/.claude/skills/una && -d $HOME/.claude/skills/dos ]] || fail "«una» no se sacó (ver $S/arsenal-uso.png)"
 [[ $(find "$kept" -name SKILL.md | wc -l) == 1 ]] || fail "la skill sacada no quedó guardada"
+terminal; skill tres; arsenal     # un cambio en disco redibuja todo y no pierde el deshacer
+go 269 77
+timeout 5 import -window root "$S/arsenal-uso-vuelta.png"
 go 816 150                        # «Undo»
 [[ -f $HOME/.claude/skills/una/SKILL.md ]] || fail "deshacer no la devolvió (ver $S/arsenal-uso-sacada.png)"
 echo PASS

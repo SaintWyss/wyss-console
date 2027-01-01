@@ -56,7 +56,7 @@ public final class Main extends Activity {
     private Vault vault;
     private SharedPreferences store;
     /** Only while the app is open, and up to a minute after leaving it. */
-    private String key;
+    private volatile String key;
     /** When the owner left, on the clock that also runs while the phone sleeps: `forget` waits on one that stops. */
     private long left;
     private boolean asking, ready;
@@ -135,7 +135,12 @@ public final class Main extends Activity {
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         go = noticed(intent);
-        if (key != null && visible) connect();
+        // To answer, always the fingerprint, even within the minute the key is kept.
+        if (go != null && go.contains("\"reply\":true")) {
+            key = null;
+            order.execute(() -> Link.stop(Link.APP));
+            if (visible) unlock();
+        } else if (key != null && visible) connect();
     }
 
     private final class Pages extends WebViewClient {
@@ -255,7 +260,10 @@ public final class Main extends Activity {
                 main.post(() -> web.evaluateJavascript("app.answer(" + number + "," + JSONObject.quote(json) + ")", null));
             });
         }
-        @JavascriptInterface public void call(int number, String id, String op, String params) { answer(number, () -> Link.call(Link.APP, id, op, params)); }
+        @JavascriptInterface public void call(int number, String id, String op, String params) {
+            // Nothing is typed from behind the lock or another app.
+            answer(number, () -> "term_write".equals(op) && (key == null || !visible) ? "{\"err\":{\"code\":\"locked\"}}" : Link.call(Link.APP, id, op, params));
+        }
         @JavascriptInterface public void pair(int number, String code) { answer(number, () -> Link.pair(code, Build.MANUFACTURER + " " + Build.MODEL)); }
         /** What the computer shows of this phone's key, for the owner to compare. */
         @JavascriptInterface public String check() {
