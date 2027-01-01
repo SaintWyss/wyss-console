@@ -109,11 +109,14 @@ header > h1, header > div { flex: 1; }
 #links .row span { color: var(--text); white-space: normal; overflow-wrap: anywhere; }
 #links .row.done svg { color: var(--ok); }
 #copy-text { flex: 1; margin: 0; padding: 12px 16px; overflow-y: auto; font-family: monospace; line-height: 1.35; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
-#keys { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; padding: 6px 6px 0; background: var(--chrome); border-top: 1px solid var(--edge); }
-#keys button { display: grid; place-items: center; padding: 0 2px; border-radius: 12px; font-weight: 500; font-size: 0.875rem; line-height: 1.15; white-space: normal; touch-action: manipulation; user-select: none; }
-#keys button:active { background: var(--strong); }
-#keys button[aria-pressed=true] { background: var(--accent); color: var(--on-accent); }
-#take { grid-area: 2 / 1; }
+.keys { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; padding: 6px 6px 0; background: var(--chrome); border-top: 1px solid var(--edge); }
+.keys button { display: grid; place-items: center; padding: 0 2px; border-radius: 12px; font-weight: 500; font-size: 0.875rem; line-height: 1.15; white-space: normal; touch-action: manipulation; user-select: none; }
+.keys button:active { background: var(--strong); }
+.keys button[aria-pressed=true] { background: var(--accent); color: var(--on-accent); }
+.keys[hidden] { display: none; }
+#keys { grid-template-columns: repeat(7, 1fr); }
+.keys:not([hidden]) + #keys { border-top: 0; }
+.keys button[aria-expanded=true] { background: var(--strong); }
 #write { position: relative; gap: 6px; padding: 6px; background: var(--chrome); align-items: end; }
 #write .primary { background: var(--accent); }
 #write .primary svg { margin: auto; }

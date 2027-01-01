@@ -4,12 +4,18 @@ const SEPARATOR = /[\\/]/;
 
 export const CHUNK = 4096;
 
-/** Two rows of six, with the place of Copiar at the start of the second: every key in sight and the
- * arrows as in a keyboard. Name, bytes, what it does to the text being written and its icon. */
+/** The ones in sight and the ones behind Más. Name, bytes, what it does to the text being written and its icon. */
 export const KEYS = [
-  ["Esc", "\x1b"], ["Tab", "\t"], ["Ctrl", null], ["Borrar", "\x7f", "delete", "erase"], ["Arriba", "A", "backward line", "up"], ["Enter", "\r"],
-  ["Shift Tab", "\x1b[Z"], ["Ctrl C", "\x03"], ["Izquierda", "D", "backward character", "left"], ["Abajo", "B", "forward line", "down"], ["Derecha", "C", "forward character", "right"],
+  ["Tab", "\t"], ["Borrar", "\x7f", "delete", "erase"], ["Izquierda", "D", "backward character", "left"], ["Arriba", "A", "backward line", "up"], ["Abajo", "B", "forward line", "down"], ["Derecha", "C", "forward character", "right"],
 ];
+export const MORE = [["Esc", "\x1b"], ["Shift Tab", "\x1b[Z"], ["Ctrl", null], ["Ctrl C", "\x03"], ["Enter", "\r"]];
+
+/** The text a program asks its terminal to copy (OSC 52), or nothing: asking for what is copied gets no answer. */
+export function copied(data) {
+  const base64 = /^[^;]*;([A-Za-z0-9+/]+={0,2})$/.exec(data)?.[1];
+  if (!base64) return null;
+  try { return new TextDecoder().decode(bytes(base64)) || null; } catch { return null; }
+}
 
 /** Arrows change with the mode the program asked for. */
 export function keyBytes(sequence, applicationCursor) {

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { asks, choice, words, sameQuestion, shows, CHUNK, KEYS, bytes, chunks, control, failure, groups, joined, pieces, keyBytes, links, newer, pasted, rows, usage, whole, matching, ofProject, rich } from "../web/logic.js";
+import { asks, choice, words, sameQuestion, shows, CHUNK, KEYS, MORE, copied, bytes, chunks, control, failure, groups, joined, pieces, keyBytes, links, newer, pasted, rows, usage, whole, matching, ofProject, rich } from "../web/logic.js";
 
 test("keys", () => {
   assert.equal(keyBytes("A", false), "\x1b[A");
@@ -147,8 +147,8 @@ test("a link the computer cut is completed with the one seen before", () => {
 });
 
 test("every key fits in two rows of six with Copiar, and each arrow has its opposite", () => {
-  assert.equal(KEYS.length, 11);
-  const action = name => KEYS.find(key => key[0] === name)[2];
+  assert.equal(KEYS.length + MORE.length, 11);
+  const action = name => [...KEYS, ...MORE].find(key => key[0] === name)[2];
   assert.equal(action("Izquierda"), "backward character");
   assert.equal(action("Derecha"), "forward character");
 });
@@ -314,4 +314,11 @@ test("no two parts of the page share a name: a drawing once took that of the fie
 
 test("the page can be read: a name declared twice leaves the app blank", () => {
   execFileSync(process.execPath, ["--check", fileURLToPath(new URL("../web/app.js", import.meta.url))], { stdio: "pipe" });
+});
+
+test("what a program copies reaches the phone, and nobody reads what it has", () => {
+  const data = text => Buffer.from(text).toString("base64");
+  assert.equal(copied(`c;${data("línea 1\nlínea 2")}`), "línea 1\nlínea 2");
+  assert.equal(copied(`;${data("a")}`), "a");
+  for (const no of ["c;?", "c;", "", "c;a b", "c;a"]) assert.equal(copied(no), null);
 });

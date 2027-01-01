@@ -83,7 +83,8 @@
   <header class="bar"><button class="icon burger"><svg aria-hidden="true"><use href="#lines"/></svg><i hidden></i></button><div id="title"><h1 id="name"></h1><p id="about"></p><p id="usage" class="meters" hidden></p></div><button id="launch" class="icon" aria-label="Abrir otra"><svg aria-hidden="true"><use href="#plus"/></svg></button><p id="state" role="status"></p></header>
   <div id="screen"></div>
   <div class="above"><div id="photos" role="group" aria-label="Fotos para mandar" hidden></div></div>
-  <div id="keys" role="toolbar" aria-label="Teclas"><button id="take" type="button">Copiar</button></div>
+  <div id="more" class="keys" role="toolbar" aria-label="Más teclas" hidden><button id="take" type="button">Copiar</button></div>
+  <div id="keys" class="keys" role="toolbar" aria-label="Teclas"><button id="rest" type="button" aria-controls="more" aria-expanded="false">Más</button></div>
   <form id="write"><button id="photo" class="icon" type="button" aria-label="Mandar una foto"><svg aria-hidden="true"><use href="#camera-shot"/></svg></button><button id="speak" class="icon" type="button" aria-label="Grabar un audio"><svg aria-hidden="true"><use href="#mic"/></svg></button><textarea id="text" rows="1" aria-label="Texto para la terminal" placeholder="Escribir…" autocapitalize="off" autocomplete="off" spellcheck="false"></textarea><button class="primary icon" aria-label="Enviar"><svg aria-hidden="true"><use href="#send"/></svg></button>
     <div id="voice" hidden><button id="voice-cancel" class="icon" type="button" aria-label="Descartar el audio"><svg aria-hidden="true"><use href="#trash"/></svg></button><p id="voice-text" role="status"></p><output id="voice-time" aria-hidden="true"></output><button id="voice-done" class="primary icon" type="button"><svg aria-hidden="true"><use href="#done"/></svg></button></div></form>
   <div id="copying" role="dialog" aria-labelledby="copying-title" hidden>

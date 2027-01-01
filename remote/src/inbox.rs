@@ -71,9 +71,57 @@ impl Drop for Gone {
     }
 }
 
-async fn run(program: &str, args: &[&std::ffi::OsStr], missing: &'static str) -> Result<Vec<u8>, &'static str> {
+const HANDY: &str = "com.pais.handy";
+
+/// Handy with the owner's model and language but without their word list: given one, Whisper leaves
+/// out whole stretches of a long voice or makes them up. Theirs stays as it is; this is a copy.
+/// Nothing when there is no list, or its settings are not where Linux keeps them.
+#[cfg(unix)]
+fn plain_handy(dir: &Path, data: &Path) -> Option<PathBuf> {
+    fn clear(value: &mut Value) -> bool {
+        match value {
+            Value::Object(all) => all.iter_mut().fold(false, |found, (name, value)| {
+                let list = name == "custom_words" && value.as_array().is_some_and(|words| !words.is_empty());
+                if list { *value = Value::Array(Vec::new()) }
+                found | list | clear(value)
+            }),
+            _ => false,
+        }
+    }
+    let own = data.join(HANDY);
+    let mut settings: Value = serde_json::from_slice(&fs::read(own.join("settings_store.json")).ok()?).ok()?;
+    if !clear(&mut settings) {
+        return None;
+    }
+    let home = dir.join("handy");
+    let copy = home.join(HANDY);
+    private_dir(&home).ok()?;
+    private_dir(&copy).ok()?;
+    let models = copy.join("models");
+    let _ = fs::remove_file(&models);
+    std::os::unix::fs::symlink(own.join("models"), models).ok()?;
+    let store = copy.join("settings_store.json");
+    let _ = fs::remove_file(&store);
+    fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(store).ok()?.write_all(settings.to_string().as_bytes()).ok()?;
+    Some(home)
+}
+#[cfg(not(unix))]
+fn plain_handy(_: &Path, _: &Path) -> Option<PathBuf> {
+    None
+}
+
+/// Where the programs of this user keep their data.
+fn data() -> PathBuf {
+    let absolute = |name| std::env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute());
+    absolute("XDG_DATA_HOME").unwrap_or_else(|| absolute("HOME").unwrap_or_default().join(".local/share"))
+}
+
+async fn run(program: &str, args: &[&std::ffi::OsStr], home: Option<PathBuf>, missing: &'static str) -> Result<Vec<u8>, &'static str> {
     let mut command = tokio::process::Command::new(program);
     quiet(command.as_std_mut());
+    if let Some(home) = home {
+        command.env("XDG_DATA_HOME", home);
+    }
     let out = command.args(args).current_dir("/").stdin(Stdio::null()).stderr(Stdio::null()).kill_on_drop(true).output().await;
     match out {
         Ok(out) if out.status.success() => Ok(out.stdout),
@@ -91,8 +139,8 @@ pub async fn words(dir: &Path, id: &str, ffmpeg: &str, handy: &str) -> Result<St
         let o = std::ffi::OsStr::new;
         // The format is fixed and it can only open files: what arrives cannot make it read anything else.
         run(ffmpeg, &[o("-v"), o("error"), o("-y"), o("-protocol_whitelist"), o("file"), o("-f"), o("matroska"), o("-i"), voice.0.as_os_str(),
-            o("-vn"), o("-ac"), o("1"), o("-ar"), o("16000"), o("-c:a"), o("pcm_s16le"), o("-f"), o("wav"), wav.0.as_os_str()], "no_ffmpeg").await?;
-        let out = run(handy, &[o("--transcribe-file"), wav.0.as_os_str(), o("--json")], "no_handy").await?;
+            o("-vn"), o("-ac"), o("1"), o("-ar"), o("16000"), o("-c:a"), o("pcm_s16le"), o("-f"), o("wav"), wav.0.as_os_str()], None, "no_ffmpeg").await?;
+        let out = run(handy, &[o("--transcribe-file"), wav.0.as_os_str(), o("--json")], plain_handy(dir, &data()), "no_handy").await?;
         let said: Value = serde_json::from_slice(&out).map_err(|_| "voice_failed")?;
         Ok(said["text"].as_str().ok_or("voice_failed")?.trim().to_owned())
     };
@@ -135,6 +183,38 @@ mod tests {
         }
         add(&dir, "photo", None, 0, b"x").unwrap();
         assert!(!old.exists() && recent.exists() && !voice.exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn handy_runs_without_the_word_list_and_the_owners_stays() {
+        let dir = dir();
+        let own = dir.join("data").join(HANDY);
+        fs::create_dir_all(own.join("models")).unwrap();
+        fs::write(own.join("models/m.gguf"), "m").unwrap();
+        let with = r#"{"settings":{"custom_words":["Wyss"],"selected_language":"es"}}"#;
+        fs::write(own.join("settings_store.json"), with).unwrap();
+        // Twice: the second finds what the first left.
+        for _ in 0..2 {
+            let copy = plain_handy(&dir, &dir.join("data")).unwrap().join(HANDY);
+            let settings: Value = serde_json::from_slice(&fs::read(copy.join("settings_store.json")).unwrap()).unwrap();
+            assert_eq!(settings, serde_json::json!({"settings": {"custom_words": [], "selected_language": "es"}}));
+            assert!(copy.join("models/m.gguf").is_file());
+        }
+        assert_eq!(fs::read_to_string(own.join("settings_store.json")).unwrap(), with);
+        fs::write(own.join("settings_store.json"), r#"{"settings":{"custom_words":[]}}"#).unwrap();
+        assert!(plain_handy(&dir, &dir.join("data")).is_none() && plain_handy(&dir, &dir.join("no")).is_none());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// With the real programs and a voice of one's own: `WYSS_VOICE=voice.webm cargo test real_voice -- --ignored --nocapture`.
+    #[tokio::test]
+    #[ignore]
+    async fn real_voice() {
+        let dir = dir();
+        let (id, _) = add(&dir, "voice", None, 0, &fs::read(std::env::var("WYSS_VOICE").unwrap()).unwrap()).unwrap();
+        println!("{} palabras", words(&dir, &id, "ffmpeg", "handy").await.unwrap().split_whitespace().count());
         fs::remove_dir_all(dir).unwrap();
     }
 

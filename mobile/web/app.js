@@ -1,5 +1,5 @@
 import { THEMES } from "./themes.js";
-import { KEYS, asks, choice, words, bytes, chunks, control, failure, groups, joined, keyBytes, links, matching, newer, ofProject, pasted, pieces, rich, rows, usage, whole } from "./logic.js";
+import { KEYS, MORE, asks, choice, words, bytes, chunks, control, copied, failure, groups, joined, keyBytes, links, matching, newer, ofProject, pasted, pieces, rich, rows, usage, whole } from "./logic.js";
 
 const $ = id => document.getElementById(id);
 const sleep = ms => new Promise(done => setTimeout(done, ms));
@@ -829,23 +829,30 @@ function status(text, wrong) {
   $("state").classList.toggle("quiet", text === "Conectado");
   $("state").classList.toggle("error", !!wrong);
   const live = !!current?.live;
-  for (const e of document.querySelectorAll("#keys button:not(#take), #write > button, #text")) e.disabled = !live;
+  for (const e of document.querySelectorAll(".keys button:not(#take, #rest), #write > button, #text")) e.disabled = !live;
 }
 /** Something to know that does not stop the terminal: it goes away by itself. */
-function notice(text) {
-  status(text, true);
+function notice(text, wrong = true) {
+  status(text, wrong);
   setTimeout(() => { if (current?.live && $("state").textContent === text) status("Conectado"); }, 6000);
 }
 const drafts = new Map(), known = new Map(), photos = new Map(); // terminal id → what was being written; its links; the photos to send
 
 let ctrl = false;
 function setCtrl(on) { ctrl = on; $("ctrl").setAttribute("aria-pressed", on); }
+function setMore(on) { $("more").hidden = !on; $("rest").setAttribute("aria-expanded", on); setCtrl(false); }
 
 function enter(computer, row) {
   const term = new Terminal({ fontSize: Number(localStorage.fontSize) || 13, fontFamily: "monospace", scrollback: 1000, disableStdin: true, theme: { ...theme().terminal, overviewRulerBorder: "#00000000" }, linkHandler: { activate() {} }, cursorBlink: false, overviewRuler: { width: 6 } });
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
-  current = { computer, row, term, fit, live: false, over: false, size: null, widths: new Set(), sending: Promise.resolve() };
+  // Only right after something was sent from here: what runs by itself does not touch what the phone has copied.
+  term.parser.registerOscHandler(52, data => {
+    const text = copied(data);
+    if (text && current?.term === term && Date.now() - current.sent < 10000) { Phone.copy(text); notice("Copiado en el celular.", false); }
+    return true;
+  });
+  current = { computer, row, term, fit, live: false, over: false, size: null, widths: new Set(), sending: Promise.resolve(), sent: 0 };
   if (row.fresh) answerFor(current);
   closeCopy();
   $("text").value = drafts.get(row.id) ?? "";
@@ -854,7 +861,7 @@ function enter(computer, row) {
   $("screen").replaceChildren();
   show("terminal");
   refresh();
-  setCtrl(false);
+  setMore(false);
   $("screen").scrollLeft = 0;
   // ponytail: xterm's own keyboard and its answers to queries are not used; the computer already answers them.
   term.open($("screen"));
@@ -934,6 +941,7 @@ function send(t, text) {
     if (current !== t || !t.live) return false;
     if (t.unsure) { t.unsure = false; status("Conectado"); }
     if (t.size && t.own && (t.size.rows !== t.own.rows || t.size.cols !== t.own.cols)) await claim(t).catch(() => {});
+    t.sent = Date.now();
     for (const data of chunks(text)) {
       try { await call(t.computer.id, "term_write", { terminal_id: t.row.id, data }); }
       catch (e) { t.live = false; t.unsure = e.code === "outcome_unknown"; if (current === t) status(failure(e.code), true); return false; }
@@ -963,7 +971,7 @@ function press(key, act) {
   for (const end of ["pointerup", "pointercancel", "pointerleave"]) key.addEventListener(end, () => { finger++; });
   key.onclick = () => { if (!held) act(); held = false; };
 }
-for (const [name, sequence, action, drawing] of KEYS) {
+for (const [place, keys] of [["rest", KEYS], ["take", MORE]]) for (const [name, sequence, action, drawing] of keys) {
   const key = el("button", "", drawing ? undefined : name);
   key.type = "button";
   if (drawing) { key.append(icon(drawing)); key.setAttribute("aria-label", name); }
@@ -972,10 +980,11 @@ for (const [name, sequence, action, drawing] of KEYS) {
     const act = () => edit(action) || current && send(current, keyBytes(sequence, current.term.modes.applicationCursorKeysMode));
     if (action) press(key, act); else key.onclick = act;
   }
-  // Keeps the keyboard open while keys are pressed.
-  key.addEventListener("pointerdown", event => event.preventDefault());
-  $("keys").append(key);
+  $(place).before(key);
 }
+// Keeps the keyboard open while keys are pressed.
+for (const key of document.querySelectorAll(".keys button")) key.addEventListener("pointerdown", event => event.preventDefault());
+$("rest").onclick = () => setMore($("more").hidden);
 // With Ctrl on, the next letter is a key and not text. An Android keyboard composes and its input
 // cannot be cancelled: then the field is put back as it was.
 let restore = null;
