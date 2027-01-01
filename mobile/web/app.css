@@ -125,6 +125,9 @@ header > h1, header > div { flex: 1; }
 .above { position: relative; }
 #photos { position: absolute; z-index: 4; bottom: 0; left: 0; right: 0; display: flex; gap: 12px; padding: 12px; overflow-x: auto; background: var(--chrome); border-top: 1px solid var(--edge); }
 #photos div { position: relative; flex: none; width: 72px; height: 72px; }
+#photos .file { display: flex; flex-direction: column; justify-content: space-between; width: 128px; padding: 8px; border: 1px solid var(--rim); border-radius: 12px; }
+#photos .file > svg { width: 20px; height: 20px; color: var(--muted); }
+#photos span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: 0.75rem; line-height: 1.25; }
 #photos img { width: 100%; height: 100%; object-fit: cover; border: 1px solid var(--rim); border-radius: 12px; }
 #photos button { position: absolute; top: -8px; right: -8px; width: 44px; min-height: 44px; }
 #photos button svg { width: 24px; height: 24px; margin: -12px -12px 0 0; padding: 4px; border-radius: 50%; background: var(--text); color: var(--bg); stroke-width: 2.4; }

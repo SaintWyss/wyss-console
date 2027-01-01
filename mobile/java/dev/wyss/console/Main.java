@@ -11,6 +11,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.ImageDecoder;
@@ -23,6 +24,7 @@ import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.provider.MediaStore;
+import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.security.keystore.KeyPermanentlyInvalidatedException;
 import android.util.Base64;
@@ -52,9 +54,11 @@ import org.json.JSONObject;
 /** One page from the APK (web/) and the bridge it uses. Nothing here loads anything from the network. */
 public final class Main extends Activity {
     private static final String ORIGIN = "https://wyss.invalid/";
-    private static final int UNLOCK = 1, MEDIA = 2, NOTICES = 3, SHOOT = 4, GALLERY = 5;
+    private static final int UNLOCK = 1, MEDIA = 2, NOTICES = 3, SHOOT = 4, GALLERY = 5, FILES = 6;
     /** The longest side of a photo: what is written in a screenshot still reads. */
     private static final int SIDE = 2000;
+    /** The most the computer takes of one file. */
+    private static final int BIGGEST = 20 * 1024 * 1024;
     private static final long KEEP_MS = 60_000;
 
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -191,7 +195,7 @@ public final class Main extends Activity {
     }
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
-        if (request == SHOOT || request == GALLERY) { photos(request, result, data); return; }
+        if (request == SHOOT || request == GALLERY || request == FILES) { photos(request, result, data); return; }
         if (request != UNLOCK) return;
         asking = false;
         web.setVisibility(View.VISIBLE);
@@ -267,7 +271,7 @@ public final class Main extends Activity {
         try { startActivityForResult(intent, request); } catch (ActivityNotFoundException none) { tell("photo", "none"); }
     }
 
-    /** What the camera or the gallery left, reduced, for the page. */
+    /** What was chosen, for the page: a photo reduced, a file as it is after its name and a line break. */
     private void photos(int request, int result, Intent data) {
         List<Uri> chosen = new ArrayList<>();
         if (result == RESULT_OK && request == SHOOT) chosen.add(Shot.PLACE);
@@ -278,14 +282,28 @@ public final class Main extends Activity {
         }
         workers.execute(() -> {
             for (Uri uri : chosen.subList(0, Math.min(chosen.size(), 5))) {
-                String photo = "unreadable";
+                String sent = "unreadable";
                 // Another app answers here: it may only hand over what is its own, never a file of this one.
                 boolean own = request == SHOOT, foreign = "content".equals(uri.getScheme()) && !Shot.PLACE.getAuthority().equals(uri.getAuthority());
-                if (own || foreign) try { photo = reduced(uri); } catch (Exception | OutOfMemoryError bad) { /* said below */ }
-                tell("photo", photo);
+                if (own || foreign) try { sent = request == FILES ? whole(uri) : reduced(uri); } catch (Exception | OutOfMemoryError bad) { /* said below */ }
+                tell(request == FILES ? "file" : "photo", sent);
             }
             if (request == SHOOT) Shot.file(this).delete();
         });
+    }
+
+    private String whole(Uri uri) throws IOException {
+        String name = "";
+        try (Cursor about = getContentResolver().query(uri, new String[] { OpenableColumns.DISPLAY_NAME }, null, null, null)) {
+            if (about != null && about.moveToFirst() && about.getString(0) != null) name = about.getString(0).replace('\n', ' ');
+        }
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            if (in == null) throw new IOException();
+            byte[] part = new byte[65536];
+            for (int n; (n = in.read(part)) > 0; out.write(part, 0, n)) if (out.size() + n > BIGGEST) return "too_big";
+        }
+        return out.size() == 0 ? "empty" : name + "\n" + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP);
     }
 
     private String reduced(Uri uri) throws IOException {
@@ -373,6 +391,9 @@ public final class Main extends Activity {
         /** Takes the app from a computer and hands it to Android, which asks before installing it. */
         @JavascriptInterface public void update(int number, String id, double size) {
             answer(number, () -> Update.fetch(getApplicationContext(), id, (long) size, done -> tell("update", String.valueOf(done))));
+        }
+        @JavascriptInterface public void file() {
+            main.post(() -> outside(new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true), FILES));
         }
         /** Each photo comes back as an event, also after another unlock: the camera may take its time. */
         @JavascriptInterface public void photo(boolean camera) {

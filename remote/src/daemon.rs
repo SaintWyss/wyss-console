@@ -306,12 +306,12 @@ impl Daemon {
             "voice" => match params["id"].as_str() {
                 Some(id) => {
                     let Ok(_one) = self.hearing.try_lock() else { return error("hearing") };
-                    let dir = self.store.path("inbox");
+                    let (dir, handy) = (self.store.path("inbox"), inbox::handy());
                     // Without access it is stopped, as a launch is.
                     tokio::select! {
                         biased;
                         () = self.unwelcome(c) => error("not_linked"),
-                        said = inbox::words(&dir, id, "ffmpeg", "handy") => said.map_or_else(error, |text| json!({"ok": text})),
+                        said = inbox::words(&dir, id, &handy) => said.map_or_else(error, |text| json!({"ok": text})),
                     }
                 }
                 None => error("bad_request"),
@@ -409,7 +409,7 @@ impl Daemon {
             id => Some(id.as_str().ok_or("bad_request")?),
         };
         let data = base64::engine::general_purpose::STANDARD.decode(data).map_err(|_| "bad_request")?;
-        let (id, path) = inbox::add(&self.store.path("inbox"), kind, id, from, &data)?;
+        let (id, path) = inbox::add(&self.store.path("inbox"), kind, id, params["name"].as_str().unwrap_or_default(), from, &data)?;
         Ok(json!({"ok": {"id": id, "path": path}}))
     }
 

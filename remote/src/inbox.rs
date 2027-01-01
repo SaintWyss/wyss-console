@@ -1,4 +1,4 @@
-//! What a phone sends to the computer: photos for the agents and voice to turn into text.
+//! What a phone sends to the computer: photos and files for the agents, and voice to turn into text.
 use crate::store::private_dir;
 use nix::port::{fs::OpenOptionsExt, process::quiet};
 use serde_json::Value;
@@ -9,31 +9,47 @@ use std::{
     time::Duration,
 };
 
-/// A photo arrives already reduced; five minutes of voice weigh about one megabyte.
-const MAX_FILE: u64 = 8 * 1024 * 1024;
-/// An agent may read a photo again while its conversation goes on.
+/// The phone keeps to the same number: see `BIGGEST` in Main.java. Five minutes of voice weigh ten megabytes.
+const MAX_FILE: u64 = 20 * 1024 * 1024;
+/// An agent may read a photo or a file again while its conversation goes on.
 const KEEP: Duration = Duration::from_secs(7 * 24 * 3600);
 /// A voice goes as it is heard: this is for one the phone left half sent.
 const LEFT: Duration = Duration::from_secs(3600);
 const VOICE: Duration = Duration::from_secs(150);
 
-/// Only a name made here: what a phone says is never a path.
-fn file(dir: &Path, kind: &str, id: &str) -> Option<PathBuf> {
-    let extension = match kind { "photo" => "jpg", "voice" => "webm", _ => return None };
-    (id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit())).then(|| dir.join(format!("{id}.{extension}")))
+/// What is left of the name of a file: no separators, spaces, signs of a shell nor of Windows. The
+/// end stays, which is what says the kind of file.
+fn safe_name(name: &str) -> String {
+    let clean: Vec<char> = name.chars().map(|c| if c.is_alphanumeric() || "._-".contains(c) { c } else { '_' }).collect();
+    let end: String = clean[clean.len().saturating_sub(50)..].iter().collect();
+    let end = end.trim_matches('.');
+    if end.is_empty() { "archivo".to_owned() } else { end.to_owned() }
 }
 
-/// Adds one piece. The first has no name and gets one; the next continue exactly where the file ends,
+/// Only a name that begins with the one made here: what a phone says is never a path.
+fn file(dir: &Path, kind: &str, id: &str) -> Option<PathBuf> {
+    let (own, rest) = id.split_at_checked(16)?;
+    let name = match kind {
+        "photo" if rest.is_empty() => format!("{own}.jpg"),
+        "voice" if rest.is_empty() => format!("{own}.wav"),
+        "file" if rest.strip_prefix('-').is_some_and(|name| safe_name(name) == name) => id.to_owned(),
+        _ => return None,
+    };
+    own.bytes().all(|b| b.is_ascii_hexdigit()).then(|| dir.join(name))
+}
+
+/// Adds one piece. The first has no id and gets one, which carries the `name` of a file; the next continue exactly where the file ends,
 /// so a piece that was lost or came twice is refused instead of spoiling it.
-pub fn add(dir: &Path, kind: &str, id: Option<&str>, from: u64, data: &[u8]) -> Result<(String, PathBuf), &'static str> {
+pub fn add(dir: &Path, kind: &str, id: Option<&str>, name: &str, from: u64, data: &[u8]) -> Result<(String, PathBuf), &'static str> {
     let id = match id {
         Some(id) => id.to_owned(),
         None => {
             private_dir(dir).map_err(|_| "not_saved")?;
             clean(dir);
-            let mut name = [0; 8];
-            getrandom::fill(&mut name).map_err(|_| "not_saved")?;
-            crate::hex(&name)
+            let mut own = [0; 8];
+            getrandom::fill(&mut own).map_err(|_| "not_saved")?;
+            let own = crate::hex(&own);
+            if kind == "file" { format!("{own}-{}", safe_name(name)) } else { own }
         }
     };
     let path = file(dir, kind, &id).ok_or("bad_request")?;
@@ -56,7 +72,9 @@ pub fn add(dir: &Path, kind: &str, id: Option<&str>, from: u64, data: &[u8]) -> 
 
 fn clean(dir: &Path) {
     for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
-        let keep = if entry.path().extension().is_some_and(|e| e == "jpg") { KEEP } else { LEFT };
+        let name = entry.file_name();
+        // A voice is the only one named with nothing but its id and this ending.
+        let keep = if name.len() == 20 && name.to_string_lossy().ends_with(".wav") { LEFT } else { KEEP };
         if entry.metadata().and_then(|m| m.modified()).is_ok_and(|at| at.elapsed().is_ok_and(|age| age > keep)) {
             let _ = fs::remove_file(entry.path());
         }
@@ -71,6 +89,7 @@ impl Drop for Gone {
     }
 }
 
+#[cfg(unix)]
 const HANDY: &str = "com.pais.handy";
 
 /// Handy with the owner's model and language but without their word list: given one, Whisper leaves
@@ -116,32 +135,32 @@ fn data() -> PathBuf {
     absolute("XDG_DATA_HOME").unwrap_or_else(|| absolute("HOME").unwrap_or_default().join(".local/share"))
 }
 
-async fn run(program: &str, args: &[&std::ffi::OsStr], home: Option<PathBuf>, missing: &'static str) -> Result<Vec<u8>, &'static str> {
-    let mut command = tokio::process::Command::new(program);
-    quiet(command.as_std_mut());
-    if let Some(home) = home {
-        command.env("XDG_DATA_HOME", home);
+/// The speech program. On Windows its installer does not put it in PATH.
+pub fn handy() -> PathBuf {
+    #[cfg(windows)]
+    for base in ["LOCALAPPDATA", "ProgramFiles"] {
+        if let Some(path) = std::env::var_os(base).map(|base| PathBuf::from(base).join("Handy").join("handy.exe")).filter(|p| p.is_file()) {
+            return path;
+        }
     }
-    let out = command.args(args).current_dir("/").stdin(Stdio::null()).stderr(Stdio::null()).kill_on_drop(true).output().await;
-    match out {
-        Ok(out) if out.status.success() => Ok(out.stdout),
-        Ok(_) => Err("voice_failed"),
-        Err(e) if e.kind() == ErrorKind::NotFound => Err(missing),
-        Err(_) => Err("voice_failed"),
-    }
+    PathBuf::from("handy")
 }
 
 /// The words of a voice sent before, by the speech program of this computer: it does not leave it.
-pub async fn words(dir: &Path, id: &str, ffmpeg: &str, handy: &str) -> Result<String, &'static str> {
+pub async fn words(dir: &Path, id: &str, handy: &Path) -> Result<String, &'static str> {
     let voice = Gone(file(dir, "voice", id).filter(|p| p.is_file()).ok_or("bad_request")?);
-    let wav = Gone(voice.0.with_extension("wav"));
+    let mut command = tokio::process::Command::new(handy);
+    quiet(command.as_std_mut());
+    if let Some(home) = plain_handy(dir, &data()) {
+        command.env("XDG_DATA_HOME", home);
+    }
+    command.arg("--transcribe-file").arg(&voice.0).arg("--json").current_dir(dir).stdin(Stdio::null()).stderr(Stdio::null()).kill_on_drop(true);
     let work = async {
-        let o = std::ffi::OsStr::new;
-        // The format is fixed and it can only open files: what arrives cannot make it read anything else.
-        run(ffmpeg, &[o("-v"), o("error"), o("-y"), o("-protocol_whitelist"), o("file"), o("-f"), o("matroska"), o("-i"), voice.0.as_os_str(),
-            o("-vn"), o("-ac"), o("1"), o("-ar"), o("16000"), o("-c:a"), o("pcm_s16le"), o("-f"), o("wav"), wav.0.as_os_str()], None, "no_ffmpeg").await?;
-        let out = run(handy, &[o("--transcribe-file"), wav.0.as_os_str(), o("--json")], plain_handy(dir, &data()), "no_handy").await?;
-        let said: Value = serde_json::from_slice(&out).map_err(|_| "voice_failed")?;
+        let out = command.output().await.map_err(|e| if e.kind() == ErrorKind::NotFound { "no_handy" } else { "voice_failed" })?;
+        if !out.status.success() {
+            return Err("voice_failed");
+        }
+        let said: Value = serde_json::from_slice(&out.stdout).map_err(|_| "voice_failed")?;
         Ok(said["text"].as_str().ok_or("voice_failed")?.trim().to_owned())
     };
     tokio::time::timeout(VOICE, work).await.unwrap_or(Err("voice_failed"))
@@ -160,29 +179,49 @@ mod tests {
     #[test]
     fn pieces_join_in_order_and_nothing_else_is_written() {
         let dir = dir();
-        let (id, path) = add(&dir, "photo", None, 0, b"ab").unwrap();
-        assert_eq!(add(&dir, "photo", Some(&id), 2, b"cd").unwrap().1, path);
+        let (id, path) = add(&dir, "photo", None, "", 0, b"ab").unwrap();
+        assert_eq!(add(&dir, "photo", Some(&id), "", 2, b"cd").unwrap().1, path);
         // Repeated, with a gap, from the start again, of another kind or with a name of its own.
         for (kind, id, from) in [("photo", &*id, 2), ("photo", &id, 9), ("photo", &id, 0), ("voice", &id, 4), ("exe", &id, 4), ("photo", "../../../../x", 4), ("photo", "0123456789ABCDEF", 4)] {
-            assert_eq!(add(&dir, kind, Some(id), from, b"x").unwrap_err(), "bad_request", "{kind} {id} {from}");
+            assert_eq!(add(&dir, kind, Some(id), "", from, b"x").unwrap_err(), "bad_request", "{kind} {id} {from}");
         }
         assert_eq!(fs::read(&path).unwrap(), b"abcd");
-        assert_eq!(add(&dir, "photo", Some(&id), MAX_FILE, b"x").unwrap_err(), "too_big");
+        assert_eq!(add(&dir, "photo", Some(&id), "", MAX_FILE, b"x").unwrap_err(), "too_big");
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 0, "one that is too big does not stay");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_keeps_its_name_without_what_could_make_it_a_path_or_an_order() {
+        let dir = dir();
+        for (name, kept) in [
+            ("Lista de precios (1).xlsx", "Lista_de_precios__1_.xlsx"), ("../../.bashrc", "_.._.bashrc"), ("C:\\x\\año.pdf", "C__x_año.pdf"),
+            ("a\n$(rm);\"'.sh", "a___rm____.sh"), ("", "archivo"), ("...", "archivo"), (&format!("{}.pdf", "ñ".repeat(300)), &format!("{}.pdf", "ñ".repeat(46))),
+        ] {
+            let (id, path) = add(&dir, "file", None, name, 0, b"ab").unwrap();
+            assert_eq!(path.parent().unwrap(), dir);
+            assert_eq!(path.file_name().unwrap().to_str().unwrap()[17..], *kept, "{name}");
+            add(&dir, "file", Some(&id), "", 2, b"cd").unwrap();
+            assert_eq!(fs::read(&path).unwrap(), b"abcd");
+        }
+        for id in ["0123456789ABCDEF", "0123456789ABCDEF-", "0123456789ABCDEF-../x", "0123456789ABCDEF-a/b", "0123456789ABCDE/-a", "ñññññññññ-a"] {
+            assert_eq!(add(&dir, "file", Some(id), "", 0, b"x").unwrap_err(), "bad_request", "{id}");
+        }
         fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn old_ones_go_when_another_arrives() {
         let dir = dir();
-        let (_, old) = add(&dir, "photo", None, 0, b"x").unwrap();
-        let (_, recent) = add(&dir, "photo", None, 0, b"x").unwrap();
-        let (_, voice) = add(&dir, "voice", None, 0, b"x").unwrap();
-        for (path, age) in [(&old, KEEP * 2), (&recent, LEFT * 2), (&voice, LEFT * 2)] {
+        let (_, old) = add(&dir, "photo", None, "", 0, b"x").unwrap();
+        let (_, recent) = add(&dir, "photo", None, "", 0, b"x").unwrap();
+        let (_, voice) = add(&dir, "voice", None, "", 0, b"x").unwrap();
+        let (_, song) = add(&dir, "file", None, "a.wav", 0, b"x").unwrap();
+        for (path, age) in [(&old, KEEP * 2), (&recent, LEFT * 2), (&voice, LEFT * 2), (&song, LEFT * 2)] {
             fs::File::options().write(true).open(path).unwrap().set_modified(std::time::SystemTime::now() - age).unwrap();
         }
-        add(&dir, "photo", None, 0, b"x").unwrap();
-        assert!(!old.exists() && recent.exists() && !voice.exists());
+        add(&dir, "photo", None, "", 0, b"x").unwrap();
+        assert!(!old.exists() && recent.exists() && song.exists() && !voice.exists());
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -208,17 +247,17 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
 
-    /// With the real programs and a voice of one's own: `WYSS_VOICE=voice.webm cargo test real_voice -- --ignored --nocapture`.
+    /// With the real program and a voice of one's own: `WYSS_VOICE=voice.wav cargo test real_voice -- --ignored --nocapture`.
     #[tokio::test]
     #[ignore]
     async fn real_voice() {
         let dir = dir();
-        let (id, _) = add(&dir, "voice", None, 0, &fs::read(std::env::var("WYSS_VOICE").unwrap()).unwrap()).unwrap();
-        println!("{} palabras", words(&dir, &id, "ffmpeg", "handy").await.unwrap().split_whitespace().count());
+        let (id, _) = add(&dir, "voice", None, "", 0, &fs::read(std::env::var("WYSS_VOICE").unwrap()).unwrap()).unwrap();
+        println!("{} palabras", words(&dir, &id, &handy()).await.unwrap().split_whitespace().count());
         fs::remove_dir_all(dir).unwrap();
     }
 
-    #[cfg(unix)] // its programs are shell scripts
+    #[cfg(unix)] // its program is a shell script
     #[tokio::test]
     async fn a_voice_becomes_words_and_is_never_kept() {
         use std::os::unix::fs::PermissionsExt;
@@ -230,20 +269,16 @@ mod tests {
             fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
             path.to_str().unwrap().to_owned()
         };
-        // Copies its input to its output, and says what it was given.
-        let ffmpeg = script("ffmpeg", r#"while [ "$1" != -i ]; do shift; done; in=$2; for out; do :; done; cp "$in" "$out""#);
-        let handy = script("handy", r#"printf '{"text":" %s "}' "$(cat "$2")""#);
+        let good = script("handy", r#"printf '{"text":" %s "}' "$(cat "$2")""#);
         let broken = script("broken", "exit 1");
-        for (ffmpeg, handy, expected) in [
-            (&*ffmpeg, &*handy, Ok("hola".to_owned())), (&broken, &handy, Err("voice_failed")), (&ffmpeg, &broken, Err("voice_failed")),
-            ("/no/ffmpeg", &handy, Err("no_ffmpeg")), (&ffmpeg, "/no/handy", Err("no_handy")),
-        ] {
-            let (id, voice) = add(&dir, "voice", None, 0, b"hola").unwrap();
-            assert_eq!(words(&dir, &id, ffmpeg, handy).await, expected);
-            assert!(!voice.exists() && !voice.with_extension("wav").exists());
-            assert_eq!(words(&dir, &id, ffmpeg, handy).await, Err("bad_request"), "it serves once");
+        for (handy, expected) in [(&*good, Ok("hola".to_owned())), (&broken, Err("voice_failed")), ("/no/handy", Err("no_handy"))] {
+            let handy = Path::new(handy);
+            let (id, voice) = add(&dir, "voice", None, "", 0, b"hola").unwrap();
+            assert_eq!(words(&dir, &id, handy).await, expected);
+            assert!(!voice.exists());
+            assert_eq!(words(&dir, &id, handy).await, Err("bad_request"), "it serves once");
         }
-        assert_eq!(words(&dir, "../ffmpeg", &ffmpeg, &handy).await, Err("bad_request"));
+        assert_eq!(words(&dir, "../handy", Path::new(&good)).await, Err("bad_request"));
         fs::remove_dir_all(dir).unwrap();
     }
 }

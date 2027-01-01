@@ -1,5 +1,5 @@
 import { THEMES } from "./themes.js";
-import { KEYS, MORE, asks, choice, words, bytes, chunks, control, copied, failure, groups, joined, keyBytes, links, matching, newer, ofProject, pasted, pieces, rich, rows, usage, whole } from "./logic.js";
+import { KEYS, MORE, asks, choice, words, bytes, chunks, control, copied, failure, groups, joined, keyBytes, links, matching, newer, ofProject, pasted, pieces, rich, rows, usage, wav, whole } from "./logic.js";
 
 const $ = id => document.getElementById(id);
 const sleep = ms => new Promise(done => setTimeout(done, ms));
@@ -824,7 +824,9 @@ async function link(code) {
 }
 
 // Terminal
+let told = null; // what notice() says: coming back from another app connects again, and that does not take it away
 function status(text, wrong) {
+  if (text === "Conectado" && told) [text, wrong] = told;
   $("state").textContent = text;
   $("state").classList.toggle("quiet", text === "Conectado");
   $("state").classList.toggle("error", !!wrong);
@@ -833,10 +835,11 @@ function status(text, wrong) {
 }
 /** Something to know that does not stop the terminal: it goes away by itself. */
 function notice(text, wrong = true) {
+  const mine = told = [text, wrong];
   status(text, wrong);
-  setTimeout(() => { if (current?.live && $("state").textContent === text) status("Conectado"); }, 6000);
+  setTimeout(() => { if (told !== mine) return; told = null; if (current?.live && $("state").textContent === text) status("Conectado"); }, 6000);
 }
-const drafts = new Map(), known = new Map(), photos = new Map(); // terminal id → what was being written; its links; the photos to send
+const drafts = new Map(), known = new Map(), photos = new Map(); // terminal id → what was being written; its links; the photos and files to send
 
 let ctrl = false;
 function setCtrl(on) { ctrl = on; $("ctrl").setAttribute("aria-pressed", on); }
@@ -854,6 +857,7 @@ function enter(computer, row) {
   });
   current = { computer, row, term, fit, live: false, over: false, size: null, widths: new Set(), sending: Promise.resolve(), sent: 0 };
   if (row.fresh) answerFor(current);
+  told = null;
   closeCopy();
   $("text").value = drafts.get(row.id) ?? "";
   drawPhotos();
@@ -1015,38 +1019,39 @@ $("write").onsubmit = async event => {
 };
 
 // Photos and voice: they go to a folder of the computer.
-const upload = async (c, kind, base64) => {
+const upload = async (c, kind, base64, name) => {
   let kept = { id: null };
-  for (const [from, data] of pieces(base64)) kept = await call(c.id, "send", { kind, id: kept.id, from, data });
+  for (const [from, data] of pieces(base64)) kept = await call(c.id, "send", { kind, id: kept.id, name, from, data });
   return kept;
 };
 const MANY = 5;
-let shooting = null; // the terminal the photo is for
+let shooting = null; // the terminal the photo or the file is for
 $("photo").onclick = () => {
-  const id = current.row.id, from = camera => () => { $("choices").close(); shooting = id; Phone.photo(camera); };
-  if (photos.get(id)?.length >= MANY) return notice(`Van hasta ${MANY} fotos por mensaje.`);
-  $("choices-title").textContent = "Mandar una foto";
+  const id = current.row.id, from = act => () => { $("choices").close(); shooting = id; act(); };
+  if (photos.get(id)?.length >= MANY) return notice(`Van hasta ${MANY} por mensaje.`);
+  $("choices-title").textContent = "Mandar";
   $("choices-note").hidden = true;
-  $("options").replaceChildren(line("camera-shot", "Sacar una foto", "", "", from(true)), line("picture-file", "Elegir de la galería", "", "", from(false)));
+  $("options").replaceChildren(line("camera-shot", "Sacar una foto", "", "", from(() => Phone.photo(true))), line("picture-file", "Elegir de la galería", "", "", from(() => Phone.photo(false))), line("file", "Elegir un archivo", "", "", from(() => Phone.file())));
   $("choices").showModal();
 };
-const PHOTO = { refused: "Permitile la cámara a Wyss Console en los ajustes de Android.", none: "No hay una app para eso en el celular.", unreadable: "No se pudo leer esa foto." };
-function arrived(photo) {
+const PHOTO = { refused: "Permitile la cámara a Wyss Console en los ajustes de Android.", none: "No hay una app para eso en el celular.", unreadable: "No se pudo leer.", too_big: "Ese archivo es muy grande: van hasta 20 MB.", empty: "Ese archivo está vacío." };
+function arrived(photo, file) {
   const list = photos.get(shooting) ?? [];
   if (PHOTO[photo]) { if (current) notice(PHOTO[photo]); return; }
   if (!shooting || list.length >= MANY) return;
-  photos.set(shooting, [...list, { data: photo }]);
+  const cut = photo.indexOf("\n");
+  photos.set(shooting, [...list, file ? { name: photo.slice(0, cut) || "archivo", data: photo.slice(cut + 1) } : { data: photo }]);
   drawPhotos();
 }
 function drawPhotos() {
   const id = current?.row.id, list = photos.get(id) ?? [];
   $("photos").hidden = !list.length;
   $("photos").replaceChildren(...list.map((p, i) => {
-    const box = el("div"), image = el("img"), out = el("button", "icon");
-    image.src = `data:image/jpeg;base64,${p.data}`;
-    image.alt = `Foto ${i + 1}`;
+    const box = el("div", p.name && "file"), image = p.name ? el("span", "", p.name) : el("img"), out = el("button", "icon");
+    if (p.name) box.append(icon("file"));
+    else { image.src = `data:image/jpeg;base64,${p.data}`; image.alt = `Foto ${i + 1}`; }
     out.type = "button";
-    out.setAttribute("aria-label", `Quitar la foto ${i + 1}`);
+    out.setAttribute("aria-label", p.name ? `Quitar ${p.name}` : `Quitar la foto ${i + 1}`);
     out.append(icon("close"));
     out.onpointerdown = event => event.preventDefault();
     out.onclick = () => { if (current?.busy) return; photos.set(id, photos.get(id).filter(other => other !== p)); drawPhotos(); };
@@ -1060,14 +1065,16 @@ async function sendPhotos(t) {
   if (!list.length) return true;
   try {
     for (const [i, p] of list.entries()) {
-      if (current === t) status(list.length > 1 ? `Mandando la foto ${i + 1} de ${list.length}…` : "Mandando la foto…");
-      p.path ??= (await upload(t.computer, "photo", p.data)).path;
+      if (current === t) status(list.length > 1 ? `Mandando ${i + 1} de ${list.length}…` : p.name ? "Mandando el archivo…" : "Mandando la foto…");
+      p.path ??= (await upload(t.computer, p.name ? "file" : "photo", p.data, p.name)).path;
     }
-  } catch (e) { if (current === t) notice(`No se mandó la foto. ${failure(e.code)}`); return false; }
+  } catch (e) { if (current === t) notice(`No se mandó. ${failure(e.code)}`); return false; }
   if (current !== t || !t.live) return false;
   status("Conectado");
   while (list.length) {
-    if (!await send(t, pasted(list[0].path, t.term.modes.bracketedPasteMode, true)) || !await send(t, " ")) return false;
+    // A user of Windows may have a space in their name.
+    const path = list[0].path.includes(" ") ? `"${list[0].path}"` : list[0].path;
+    if (!await send(t, pasted(path, t.term.modes.bracketedPasteMode, true)) || !await send(t, " ")) return false;
     list.shift();
     drawPhotos();
     // Claude Code numbers them as it finishes reading each one: without a pause the second may be the third.
@@ -1078,7 +1085,7 @@ async function sendPhotos(t) {
 }
 
 const LONGEST = 5 * 60;
-let voice = null; // { row, computer, recorder, base64, since, trouble }
+let voice = null; // { row, computer, recorder, sound, base64, since, trouble }
 $("speak").onclick = async () => {
   if (voice) return notice(voice.trouble ? `El audio de ${voice.row.name} no se pasó a texto. Entrá ahí para probar de nuevo o descartarlo.` : "Todavía se está pasando a texto el audio anterior.");
   const mine = voice = { row: current.row, computer: current.computer };
@@ -1093,9 +1100,8 @@ $("speak").onclick = async () => {
     for (const track of stream.getTracks()) track.stop();
     clearInterval(mine.clock);
     if (voice !== mine) return;
-    const reader = new FileReader();
-    reader.onload = () => { mine.base64 = reader.result.split(",")[1]; hear(mine); };
-    reader.readAsDataURL(new Blob(parts));
+    mine.sound = new Blob(parts);
+    hear(mine);
   };
   recorder.start();
   mine.since = performance.now();
@@ -1104,6 +1110,16 @@ $("speak").onclick = async () => {
   if (!open || current?.row.id !== mine.row.id) hush();
   drawVoice();
 };
+/** What was recorded as the computer reads it, in base64. */
+async function plain(sound) {
+  const heard = await new OfflineAudioContext(1, 1, 16_000).decodeAudioData(await sound.arrayBuffer());
+  const reader = new FileReader();
+  return new Promise((done, failed) => {
+    reader.onload = () => done(reader.result.split(",")[1]);
+    reader.onerror = failed;
+    reader.readAsDataURL(new Blob([wav(heard.getChannelData(0))]));
+  });
+}
 /** Ends the recording and keeps it: what was said is not lost by leaving. */
 function hush() { if (voice?.recorder?.state === "recording") voice.recorder.stop(); }
 async function hear(mine) {
@@ -1111,6 +1127,8 @@ async function hear(mine) {
   drawVoice();
   while (!open && voice === mine) await sleep(200);
   try {
+    if (voice !== mine) return;
+    mine.base64 ??= await plain(mine.sound);
     if (voice !== mine) return;
     const { id } = await upload(mine.computer, "voice", mine.base64);
     if (voice !== mine) return;
@@ -1429,7 +1447,7 @@ window.app = {
   event(name, detail) {
     if (name === "text") { document.documentElement.style.fontSize = `${100 * detail}%`; return; }
     if (name === "update") { tellUpdate(`Descargando ${detail} %`); return; }
-    if (name === "photo") return arrived(detail);
+    if (name === "photo" || name === "file") return arrived(detail, name === "file");
     if (name === "open") {
       open = true;
       seen.clear();

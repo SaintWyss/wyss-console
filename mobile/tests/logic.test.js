@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { asks, choice, words, sameQuestion, shows, CHUNK, KEYS, MORE, copied, bytes, chunks, control, failure, groups, joined, pieces, keyBytes, links, newer, pasted, rows, usage, whole, matching, ofProject, rich } from "../web/logic.js";
+import { asks, choice, words, sameQuestion, shows, CHUNK, KEYS, MORE, copied, wav, bytes, chunks, control, failure, groups, joined, pieces, keyBytes, links, newer, pasted, rows, usage, whole, matching, ofProject, rich } from "../web/logic.js";
 
 test("keys", () => {
   assert.equal(keyBytes("A", false), "\x1b[A");
@@ -321,4 +321,12 @@ test("what a program copies reaches the phone, and nobody reads what it has", ()
   assert.equal(copied(`c;${data("línea 1\nlínea 2")}`), "línea 1\nlínea 2");
   assert.equal(copied(`;${data("a")}`), "a");
   for (const no of ["c;?", "c;", "", "c;a b", "c;a"]) assert.equal(copied(no), null);
+});
+
+test("a voice goes as the speech program reads it", () => {
+  const out = Buffer.from(wav(new Float32Array([0, 1, -1, 2])));
+  assert.equal(out.length, 44 + 8);
+  assert.equal(out.toString("latin1", 0, 4) + out.toString("latin1", 8, 16) + out.toString("latin1", 36, 40), "RIFFWAVEfmt data");
+  assert.deepEqual([out.readUInt32LE(4), out.readUInt16LE(20), out.readUInt16LE(22), out.readUInt32LE(24), out.readUInt16LE(34), out.readUInt32LE(40)], [44, 1, 1, 16000, 16, 8]);
+  assert.deepEqual([44, 46, 48, 50].map(at => out.readInt16LE(at)), [0, 32767, -32767, 32767]);
 });

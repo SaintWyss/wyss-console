@@ -13,6 +13,8 @@
   <symbol id="back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
   <symbol id="send" viewBox="0 0 24 24"><path d="M4 12L20 5l-4 15-4.500-6zM11.500 14L20 5"/></symbol>
   <symbol id="camera-shot" viewBox="0 0 24 24"><path d="M4 8h4l1.500-3h5L16 8h4v11H4zM12 10.500a3 3 0 1 0 0 6a3 3 0 0 0 0-6z"/></symbol>
+  <symbol id="clip" viewBox="0 0 24 24"><path d="M20 11.500l-8 8a5 5 0 0 1-7.100-7.100l8.300-8.300a3.400 3.400 0 0 1 4.800 4.800l-8.200 8.200a1.700 1.700 0 0 1-2.400-2.400L15 7.100"/></symbol>
+  <symbol id="file" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v4h4"/></symbol>
   <symbol id="picture-file" viewBox="0 0 24 24"><path d="M4 5h16v14H4zM4 16l5-5 4 4 2.500-2.500L20 17M15.500 8.500v.500"/></symbol>
   <symbol id="mic" viewBox="0 0 24 24"><path d="M12 4a3 3 0 0 0-3 3v4a3 3 0 0 0 6 0V7a3 3 0 0 0-3-3zM6 11a6 6 0 0 0 12 0M12 17v3"/></symbol>
   <symbol id="unfold" viewBox="0 0 24 24"><path d="M7 10l5 5 5-5"/></symbol>
@@ -82,10 +84,10 @@
 <section id="terminal" hidden>
   <header class="bar"><button class="icon burger"><svg aria-hidden="true"><use href="#lines"/></svg><i hidden></i></button><div id="title"><h1 id="name"></h1><p id="about"></p><p id="usage" class="meters" hidden></p></div><button id="launch" class="icon" aria-label="Abrir otra"><svg aria-hidden="true"><use href="#plus"/></svg></button><p id="state" role="status"></p></header>
   <div id="screen"></div>
-  <div class="above"><div id="photos" role="group" aria-label="Fotos para mandar" hidden></div></div>
+  <div class="above"><div id="photos" role="group" aria-label="Para mandar" hidden></div></div>
   <div id="more" class="keys" role="toolbar" aria-label="Más teclas" hidden><button id="take" type="button">Copiar</button></div>
   <div id="keys" class="keys" role="toolbar" aria-label="Teclas"><button id="rest" type="button" aria-controls="more" aria-expanded="false">Más</button></div>
-  <form id="write"><button id="photo" class="icon" type="button" aria-label="Mandar una foto"><svg aria-hidden="true"><use href="#camera-shot"/></svg></button><button id="speak" class="icon" type="button" aria-label="Grabar un audio"><svg aria-hidden="true"><use href="#mic"/></svg></button><textarea id="text" rows="1" aria-label="Texto para la terminal" placeholder="Escribir…" autocapitalize="off" autocomplete="off" spellcheck="false"></textarea><button class="primary icon" aria-label="Enviar"><svg aria-hidden="true"><use href="#send"/></svg></button>
+  <form id="write"><button id="photo" class="icon" type="button" aria-label="Mandar una foto o un archivo"><svg aria-hidden="true"><use href="#clip"/></svg></button><button id="speak" class="icon" type="button" aria-label="Grabar un audio"><svg aria-hidden="true"><use href="#mic"/></svg></button><textarea id="text" rows="1" aria-label="Texto para la terminal" placeholder="Escribir…" autocapitalize="off" autocomplete="off" spellcheck="false"></textarea><button class="primary icon" aria-label="Enviar"><svg aria-hidden="true"><use href="#send"/></svg></button>
     <div id="voice" hidden><button id="voice-cancel" class="icon" type="button" aria-label="Descartar el audio"><svg aria-hidden="true"><use href="#trash"/></svg></button><p id="voice-text" role="status"></p><output id="voice-time" aria-hidden="true"></output><button id="voice-done" class="primary icon" type="button"><svg aria-hidden="true"><use href="#done"/></svg></button></div></form>
   <div id="copying" role="dialog" aria-labelledby="copying-title" hidden>
     <header><button class="icon back" aria-label="Volver a la terminal"><svg><use href="#back"/></svg></button><h1 id="copying-title">Copiar</h1><button id="all" class="secondary">Copiar todo</button></header>

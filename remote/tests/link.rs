@@ -416,6 +416,8 @@ async fn a_photo_arrives_in_pieces_and_the_phone_never_says_where() {
     assert!(std::fs::read(&path).unwrap() == photo);
     #[cfg(unix)]
     assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&path).unwrap().permissions()) & 0o777, 0o600);
+    let sent = ask("send", json!({"kind": "file", "from": 0, "data": "eA==", "name": "../lista 1.csv"})).await;
+    assert!(sent["ok"]["path"].as_str().unwrap().ends_with("-_lista_1.csv"), "{sent}");
     for bad in [json!({}), json!({"kind": "photo", "id": 7, "from": 0, "data": "eA=="}), json!({"kind": "photo", "id": "../key", "from": 0, "data": "eA=="}), json!({"kind": "photo", "from": 0, "data": "?"}), json!({"kind": "photo", "from": -1, "data": "eA=="})] {
         assert_eq!(code_of(&ask("send", bad.clone()).await), "bad_request", "{bad}");
     }
