@@ -614,7 +614,12 @@ impl HostCore {
             }
             "native_sessions" => {
                 let request: Sample = params(value)?;
-                to_value(self.native()?.sessions(&self.terminals, request.sample))
+                let mut sessions = self.native()?.sessions(&self.terminals, request.sample);
+                // Up to 50 KB each, and no reader of the list uses it: enough of them would not fit in an answer.
+                for view in &mut sessions {
+                    view.session.arsenal = None;
+                }
+                to_value(sessions)
             }
             "native_activity" => {
                 let mut activity = self.native()?.activity(&self.terminals);

@@ -349,7 +349,15 @@ fn serve(mut stream: UnixStream, core: &Arc<HostCore>, stop: &AtomicBool, slot: 
             Err(error) => Answer::Err(error),
         }
     };
-    let _ = write_frame(&mut stream, &answer);
+    send(&mut stream, &answer);
+}
+
+/// An answer that does not fit in a frame is said, not dropped: the window would only see a closed connection.
+fn send(stream: &mut impl io::Write, answer: &Answer) {
+    // `InvalidData`: nothing was written yet.
+    if write_frame(stream, answer).is_err_and(|e| e.kind() == io::ErrorKind::InvalidData) {
+        let _ = write_frame(stream, &Answer::Err(HostError::new("answer_too_large")));
+    }
 }
 
 /// Serves until told to stop or idle for `idle_exit`. Returns when the host should exit.
@@ -468,6 +476,13 @@ mod tests {
         assert_eq!(conns.active.load(Ordering::Acquire), MAX_CONNECTIONS);
         drop((new, slots));
         assert_eq!(conns.active.load(Ordering::Acquire), 0);
+    }
+
+    #[test]
+    fn an_answer_over_the_frame_is_an_error_the_window_can_read() {
+        let mut out = Vec::new();
+        send(&mut out, &Answer::Ok(json!("a".repeat(crate::host::protocol::MAX_FRAME))));
+        assert!(matches!(read_frame::<Answer>(&mut &out[..]).unwrap(), Answer::Err(error) if error.code == "answer_too_large"));
     }
 
     #[test]

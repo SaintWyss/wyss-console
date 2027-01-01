@@ -63,7 +63,7 @@ pub enum Answer {
 pub fn write_frame(stream: &mut impl Write, value: &impl Serialize) -> io::Result<()> {
     let bytes = serde_json::to_vec(value).map_err(io::Error::other)?;
     if bytes.len() > MAX_FRAME {
-        return Err(io::Error::other("frame too large"));
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "frame too large"));
     }
     stream.write_all(&(bytes.len() as u32).to_be_bytes())?;
     stream.write_all(&bytes)?;

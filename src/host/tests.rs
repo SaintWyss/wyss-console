@@ -25,7 +25,9 @@ struct Host {
 
 impl Host {
     fn start(idle: Duration) -> Self {
-        let dirs = World::directories();
+        Self::start_in(World::directories(), idle)
+    }
+    fn start_in(dirs: (PathBuf, PathBuf, PathBuf), idle: Duration) -> Self {
         let socket = nix::port::fs::canonicalize(std::env::temp_dir())
             .unwrap()
             .join(format!("wyss-host-{}", uuid::Uuid::new_v4().simple()))
@@ -110,6 +112,32 @@ fn parser_of(client: &Remote, id: &str) -> Value {
         .and_then(|all| all.iter().find(|t| t["terminal"]["terminal_id"] == id))
         .map(|t| t["parser"].clone())
         .unwrap_or(Value::Null)
+}
+
+/// 130 finished sessions with their presets took the list over one frame: no tab showed its sign.
+#[test]
+fn a_long_history_of_presets_still_lists_the_sessions() {
+    let dirs = World::directories();
+    let skills: Vec<String> = (0..400).map(|n| format!("some-installed-skill-{n:04}")).collect();
+    let sessions: Vec<Value> = (0..130)
+        .map(|n| {
+            json!({
+                "id": format!("{n:032x}"), "agent_id": "claude_code", "agent_name": "Claude Code", "version": null,
+                "project": "/home/owner", "profile": null, "through_shell": true, "state": "stopped", "started_at": n,
+                "ended_at": n, "exit_code": null, "exit_signal": null, "error": null, "restart_of": null, "restarts": 0,
+                "arsenal": {"selection": "s", "selection_name": "S", "config_hash": "0", "skills_off": skills},
+            })
+        })
+        .collect();
+    let written = json!({"schema": 1, "sessions": sessions, "projects": []}).to_string();
+    assert!(written.len() > super::protocol::MAX_FRAME, "the fixture must not fit in a frame");
+    let registry = dirs.0.join("registry");
+    crate::native::store::private_dir(&dirs.0).unwrap();
+    crate::native::store::private_dir(&registry).unwrap();
+    fs::write(registry.join("registry.json"), written).unwrap();
+    let host = Host::start_in(dirs, Duration::from_secs(600));
+    let listed = host.client().call("native_sessions", json!({"sample": false})).unwrap();
+    assert_eq!(listed.as_array().unwrap().len(), 130);
 }
 
 /// Settings → General stops the host this way: its terminals' processes go with it.

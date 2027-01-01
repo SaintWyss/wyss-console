@@ -164,6 +164,8 @@ struct Ui {
     refreshing: Cell<bool>,
     /// Host terminals without a tab in the last reading: opened by a phone, or by this window right now.
     strangers: RefCell<Vec<String>>,
+    /// Readings in a row in which the host did not list the agents' sessions.
+    sessions_failed: Cell<u32>,
     activity_refreshing: Cell<bool>,
     activity_strip: activity::Strip,
     activity: RefCell<wyss_console::native::service::ActivityView>,
@@ -1214,11 +1216,10 @@ impl Ui {
         std::thread::spawn(move || {
             let results: Vec<Res> = jobs.into_iter().map(|j| probe(host.as_ref(), j)).collect();
             let list = host.as_ref().and_then(|h| h.list().ok()).unwrap_or_default();
-            let states: Vec<(String, String)> = match (&host, agents.is_empty()) {
+            let states: Result<Vec<(String, String)>, host::HostError> = match (&host, agents.is_empty()) {
                 (Some(h), false) => native::sessions(h)
-                    .map(|all| agents.iter().filter_map(|(key, sid)| all.iter().find(|s| &s.id == sid).map(|s| (key.clone(), s.state.clone()))).collect())
-                    .unwrap_or_default(),
-                _ => Vec::new(),
+                    .map(|all| agents.iter().filter_map(|(key, sid)| all.iter().find(|s| &s.id == sid).map(|s| (key.clone(), s.state.clone()))).collect()),
+                _ => Ok(Vec::new()),
             };
             glib::MainContext::default().invoke(move || {
                 UI.with(|u| {
@@ -1231,8 +1232,15 @@ impl Ui {
         });
     }
 
-    fn apply(self: &Rc<Self>, results: Vec<Res>, states: Vec<(String, String)>) {
+    fn apply(self: &Rc<Self>, results: Vec<Res>, states: Result<Vec<(String, String)>, host::HostError>) {
         self.refreshing.set(false);
+        self.sessions_failed.set(if states.is_err() { self.sessions_failed.get().saturating_add(1) } else { 0 });
+        // Without the list no tab can show its sign. Said once, and not for a single missed reading.
+        if let (Err(e), 3) = (&states, self.sessions_failed.get()) {
+            eprintln!("wyss-console: native_sessions: {e:?}");
+            self.banner(&tr(t!("The state of the agents could not be read: their tabs may not show who is working.")), true);
+        }
+        let states = states.unwrap_or_default();
         for r in results {
             let Some(p) = self.pane(&r.key) else { continue };
             *p.info.borrow_mut() = r.info;
@@ -1907,6 +1915,7 @@ pub fn build(
         home: std::env::var("HOME").ok(),
         refreshing: Cell::new(false),
         strangers: RefCell::default(),
+        sessions_failed: Cell::default(),
         activity_refreshing: Cell::new(false),
         activity_strip,
         activity: RefCell::new(Default::default()),

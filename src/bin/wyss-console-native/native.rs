@@ -93,7 +93,7 @@ pub struct Session {
     pub agent_id: Option<String>,
     pub profile_id: Option<String>,
     pub restart_bypass: Option<bool>,
-    /// The Arsenal exclusion the host started it with: a preview of its restart sends it again.
+    /// The Arsenal exclusion the host started it with. Only in the answer to a start, never in the list.
     pub arsenal: Option<Value>,
 }
 
@@ -256,6 +256,7 @@ pub fn failure_text(code: &str) -> String {
         "unavailable" => tr(t!("The Console has no private folder to keep native sessions in, so it cannot start agents.")),
         "request_invalid" => tr(t!("The request was not valid.")),
         "host_unavailable" => tr(t!("The terminal host is not answering. Nothing was sent; nothing changed.")),
+        "answer_too_large" => tr(t!("The terminal host had more to answer than it can send at once. Nothing changed.")),
         "host_lost" => tr(t!("The terminal host stopped answering and the terminals no longer update. Close Wyss Console and open it again.")),
         "host_outdated" => tr(t!("The terminal host is older than this window, so nothing was started. Use Settings → General → Close sessions and host, then open Wyss Console again.")),
         _ => trf(t!("The terminal host answered “{code}”. Nothing was started."), &[("code", code)]),

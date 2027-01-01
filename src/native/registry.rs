@@ -6,7 +6,9 @@ use super::{catalogue::AgentId, store};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-pub const MAX_SESSIONS: usize = 200;
+/// The window offers nothing on a finished session, and one may weigh 50 KB (its Arsenal launch):
+/// more of them would take the file over `MAX_FILE`, and then none could be read.
+pub const MAX_SESSIONS: usize = 20;
 pub const MAX_PROJECTS: usize = 100;
 const MAX_FILE: u64 = 2 * 1024 * 1024;
 
@@ -311,6 +313,25 @@ mod tests {
     { "path": "/home/owner/other", "default_agent": null, "default_profile": null, "last_used": 0 }
   ]
 }"#;
+
+    #[test]
+    fn past_the_bound_the_oldest_finished_sessions_go_and_the_running_ones_stay() {
+        let written: Data = serde_json::from_str(WRITTEN_WITH_PROFILES).unwrap();
+        let session = |n: usize, state| {
+            let mut session = written.sessions[0].clone();
+            session.id = n.to_string();
+            session.state = state;
+            session
+        };
+        let mut data = Data::default();
+        data.sessions.push(session(0, State::Running));
+        data.sessions.extend((1..200).map(|n| session(n, State::Stopped)));
+        let mut registry = Registry { path: PathBuf::new(), data };
+        registry.add(session(200, State::Requested));
+        assert_eq!(registry.data.sessions.len(), MAX_SESSIONS);
+        assert!(registry.session("0").is_some() && registry.session("200").is_some());
+        assert!(registry.session("1").is_none() && registry.session("199").is_some());
+    }
 
     #[test]
     fn a_registry_that_cannot_be_read_is_kept_aside_not_overwritten() {
