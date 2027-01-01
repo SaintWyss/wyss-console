@@ -561,6 +561,11 @@ mod tests {
         install(0o755);
         let mut child = Command::new(&exe).arg("60").spawn().unwrap();
         let seen = || std::fs::read_link(format!("/proc/{}/exe", child.id())).unwrap();
+        // `spawn` may return a moment before the system names the new program.
+        for _ in 0..200 {
+            if seen() == exe { break }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
         assert_eq!(on_disk(seen()), Some(exe.clone()));
         std::fs::remove_file(&exe).unwrap();
         let deleted = seen();
