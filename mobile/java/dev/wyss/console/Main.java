@@ -11,6 +11,9 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.ImageDecoder;
 import android.graphics.Insets;
 import android.os.Build;
 import android.os.Bundle;
@@ -19,8 +22,10 @@ import android.net.Uri;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
+import android.provider.MediaStore;
 import android.provider.Settings;
 import android.security.keystore.KeyPermanentlyInvalidatedException;
+import android.util.Base64;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowManager;
@@ -34,8 +39,12 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.security.UnrecoverableKeyException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.json.JSONObject;
@@ -43,7 +52,9 @@ import org.json.JSONObject;
 /** One page from the APK (web/) and the bridge it uses. Nothing here loads anything from the network. */
 public final class Main extends Activity {
     private static final String ORIGIN = "https://wyss.invalid/";
-    private static final int UNLOCK = 1, CAMERA = 2, NOTICES = 3;
+    private static final int UNLOCK = 1, MEDIA = 2, NOTICES = 3, SHOOT = 4, GALLERY = 5;
+    /** The longest side of a photo: what is written in a screenshot still reads. */
+    private static final int SIDE = 2000;
     private static final long KEEP_MS = 60_000;
 
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -64,7 +75,8 @@ public final class Main extends Activity {
     static volatile boolean visible;
     /** The terminal of the notification that was touched. */
     private String go;
-    private PermissionRequest camera;
+    /** The camera or the microphone, for the page. */
+    private PermissionRequest media;
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -73,6 +85,8 @@ public final class Main extends Activity {
         if (Build.VERSION.SDK_INT >= 29) getWindow().setNavigationBarContrastEnforced(false);
         vault = new Vault(this);
         store = getSharedPreferences("app", MODE_PRIVATE);
+        // One that was left half way.
+        if (saved == null) Shot.file(this).delete();
         web = new WebView(this);
         WebSettings settings = web.getSettings();
         settings.setJavaScriptEnabled(true);
@@ -83,10 +97,12 @@ public final class Main extends Activity {
         web.setWebViewClient(new Pages());
         web.setWebChromeClient(new WebChromeClient() {
             @Override public void onPermissionRequest(PermissionRequest request) {
-                boolean video = request.getResources().length == 1 && PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(request.getResources()[0]);
-                if (!video || !ORIGIN.equals(request.getOrigin().toString())) request.deny();
-                else if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) request.grant(request.getResources());
-                else { camera = request; requestPermissions(new String[] { Manifest.permission.CAMERA }, CAMERA); }
+                String what = request.getResources().length == 1 ? request.getResources()[0] : "";
+                String needed = PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(what) ? Manifest.permission.CAMERA
+                    : PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(what) ? Manifest.permission.RECORD_AUDIO : null;
+                if (needed == null || !ORIGIN.equals(request.getOrigin().toString())) request.deny();
+                else if (allowed(needed)) request.grant(request.getResources());
+                else { media = request; requestPermissions(new String[] { needed }, MEDIA); }
             }
         });
         web.addJavascriptInterface(new Bridge(), "Phone");
@@ -175,6 +191,7 @@ public final class Main extends Activity {
     }
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
+        if (request == SHOOT || request == GALLERY) { photos(request, result, data); return; }
         if (request != UNLOCK) return;
         asking = false;
         web.setVisibility(View.VISIBLE);
@@ -228,10 +245,67 @@ public final class Main extends Activity {
 
     @Override public void onRequestPermissionsResult(int request, String[] names, int[] results) {
         if (request == NOTICES) { notices(); return; }
-        if (request != CAMERA || camera == null) return;
-        if (results.length == 1 && results[0] == PackageManager.PERMISSION_GRANTED) camera.grant(camera.getResources());
-        else camera.deny();
-        camera = null;
+        boolean yes = results.length == 1 && results[0] == PackageManager.PERMISSION_GRANTED;
+        if (request == SHOOT) { if (yes) shoot(); else tell("photo", "refused"); return; }
+        if (request != MEDIA || media == null) return;
+        if (yes) media.grant(media.getResources()); else media.deny();
+        media = null;
+    }
+
+    private boolean allowed(String permission) { return checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED; }
+
+    private void shoot() {
+        // Android asks for it because the app declares the camera, which it uses to link.
+        if (!allowed(Manifest.permission.CAMERA)) { requestPermissions(new String[] { Manifest.permission.CAMERA }, SHOOT); return; }
+        Intent intent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT, Shot.PLACE)
+            .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        intent.setClipData(ClipData.newRawUri("", Shot.PLACE));
+        outside(intent, SHOOT);
+    }
+
+    private void outside(Intent intent, int request) {
+        try { startActivityForResult(intent, request); } catch (ActivityNotFoundException none) { tell("photo", "none"); }
+    }
+
+    /** What the camera or the gallery left, reduced, for the page. */
+    private void photos(int request, int result, Intent data) {
+        List<Uri> chosen = new ArrayList<>();
+        if (result == RESULT_OK && request == SHOOT) chosen.add(Shot.PLACE);
+        else if (result == RESULT_OK && data != null) {
+            ClipData several = data.getClipData();
+            for (int i = 0; several != null && i < several.getItemCount(); i++) chosen.add(several.getItemAt(i).getUri());
+            if (several == null && data.getData() != null) chosen.add(data.getData());
+        }
+        workers.execute(() -> {
+            for (Uri uri : chosen.subList(0, Math.min(chosen.size(), 5))) {
+                String photo = "unreadable";
+                // Another app answers here: it may only hand over what is its own, never a file of this one.
+                boolean own = request == SHOOT, foreign = "content".equals(uri.getScheme()) && !Shot.PLACE.getAuthority().equals(uri.getAuthority());
+                if (own || foreign) try { photo = reduced(uri); } catch (Exception | OutOfMemoryError bad) { /* said below */ }
+                tell("photo", photo);
+            }
+            if (request == SHOOT) Shot.file(this).delete();
+        });
+    }
+
+    private String reduced(Uri uri) throws IOException {
+        Bitmap photo;
+        if (Build.VERSION.SDK_INT >= 28) photo = ImageDecoder.decodeBitmap(ImageDecoder.createSource(getContentResolver(), uri), (decoder, info, source) -> {
+            double scale = Math.min(1, (double) SIDE / Math.max(info.getSize().getWidth(), info.getSize().getHeight()));
+            decoder.setTargetSize(Math.max(1, (int) (info.getSize().getWidth() * scale)), Math.max(1, (int) (info.getSize().getHeight() * scale)));
+            decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+        });
+        // ponytail: Android 8 alone, without turning it nor reducing it to the exact size.
+        else try (InputStream in = getContentResolver().openInputStream(uri)) {
+            BitmapFactory.Options half = new BitmapFactory.Options();
+            half.inSampleSize = 2;
+            photo = BitmapFactory.decodeStream(in, null, half);
+        }
+        if (photo == null) throw new IOException();
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        photo.compress(Bitmap.CompressFormat.JPEG, 85, out);
+        photo.recycle();
+        return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP);
     }
 
     /** Turns the news on when Android lets them through, asking first for what is missing. */
@@ -299,6 +373,13 @@ public final class Main extends Activity {
         /** Takes the app from a computer and hands it to Android, which asks before installing it. */
         @JavascriptInterface public void update(int number, String id, double size) {
             answer(number, () -> Update.fetch(getApplicationContext(), id, (long) size, done -> tell("update", String.valueOf(done))));
+        }
+        /** Each photo comes back as an event, also after another unlock: the camera may take its time. */
+        @JavascriptInterface public void photo(boolean camera) {
+            main.post(() -> {
+                if (camera) shoot();
+                else outside(new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true), GALLERY);
+            });
         }
         /** Back to what the owner was doing before answering a notification. */
         @JavascriptInterface public void leave() { main.post(() -> moveTaskToBack(true)); }

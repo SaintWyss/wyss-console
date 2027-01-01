@@ -6,6 +6,8 @@ pub mod client;
 #[cfg(feature = "server")]
 pub mod daemon;
 #[cfg(feature = "server")]
+mod inbox;
+#[cfg(feature = "server")]
 pub mod store;
 #[cfg(feature = "server")]
 pub mod update;

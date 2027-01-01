@@ -1,6 +1,6 @@
 //! The computer's side: lets linked phones make a closed list of requests to the terminal host.
 use crate::{
-    CODE_SECONDS, LINK, MAX_ANSWER, MAX_REQUEST, NOT_LINKED, PAIR, SECRET, clean_name, encode_code,
+    CODE_SECONDS, LINK, MAX_ANSWER, MAX_REQUEST, NOT_LINKED, PAIR, SECRET, clean_name, encode_code, inbox,
     store::{MAX_PHONES, Phone, State, Store, now},
     unhex,
 };
@@ -97,6 +97,8 @@ pub struct Daemon {
     /// The app for the phones that was installed with this program, and the number of its version.
     app: PathBuf,
     launching: tokio::sync::Mutex<()>,
+    /// One voice at a time: the speech program takes the whole card.
+    hearing: tokio::sync::Mutex<()>,
     /// Told each time a phone loses its access.
     revoked: watch::Sender<()>,
     leases: Mutex<HashMap<String, Lease>>,
@@ -139,6 +141,7 @@ impl Daemon {
             app: console.with_file_name("../app"),
             endpoint, store, host, console,
             launching: tokio::sync::Mutex::default(),
+            hearing: tokio::sync::Mutex::default(),
             revoked: watch::Sender::new(()),
             code: Mutex::default(),
             links: Mutex::default(),
@@ -299,6 +302,20 @@ impl Daemon {
             "watcher" => self.set_watcher(phone, &params),
             "app" => json!({"ok": self.app()}),
             "app_read" => self.app_read(&params).unwrap_or_else(|| error("bad_request")),
+            "send" => self.receive(&params).unwrap_or_else(error),
+            "voice" => match params["id"].as_str() {
+                Some(id) => {
+                    let Ok(_one) = self.hearing.try_lock() else { return error("hearing") };
+                    let dir = self.store.path("inbox");
+                    // Without access it is stopped, as a launch is.
+                    tokio::select! {
+                        biased;
+                        () = self.unwelcome(c) => error("not_linked"),
+                        said = inbox::words(&dir, id, "ffmpeg", "handy") => said.map_or_else(error, |text| json!({"ok": text})),
+                    }
+                }
+                None => error("bad_request"),
+            },
             "launches" => self.launches(&["launches"]).await,
             "launch" if !params["root"].is_null() && !params["root"].is_string() => error("bad_request"),
             "launch" => match params["id"].as_str() {
@@ -382,6 +399,18 @@ impl Daemon {
         file.seek(SeekFrom::Start(from)).ok()?;
         file.read_exact(&mut piece).ok()?;
         Some(json!({"ok": base64::engine::general_purpose::STANDARD.encode(piece)}))
+    }
+
+    /// One piece of a photo or a voice, and where it is being kept.
+    fn receive(&self, params: &Value) -> Result<Value, &'static str> {
+        let (Some(kind), Some(from), Some(data)) = (params["kind"].as_str(), params["from"].as_u64(), params["data"].as_str()) else { return Err("bad_request") };
+        let id = match &params["id"] {
+            Value::Null => None,
+            id => Some(id.as_str().ok_or("bad_request")?),
+        };
+        let data = base64::engine::general_purpose::STANDARD.decode(data).map_err(|_| "bad_request")?;
+        let (id, path) = inbox::add(&self.store.path("inbox"), kind, id, from, &data)?;
+        Ok(json!({"ok": {"id": id, "path": path}}))
     }
 
     /// Gives a phone's second key its place, or takes it away.

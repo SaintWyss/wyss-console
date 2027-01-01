@@ -35,6 +35,16 @@ export function chunks(text) {
   return parts;
 }
 
+/** A photo or a voice, already in base64, in pieces that fit in a request, each with the byte it starts at. */
+export function pieces(base64, size = 60_000) {
+  const all = [];
+  for (let i = 0; i < base64.length; i += size) all.push([i / 4 * 3, base64.slice(i, i + size)]);
+  return all;
+}
+
+/** What was being written and what was said after it. */
+export const joined = (before, said) => before && said ? `${before.trimEnd()} ${said}` : before || said;
+
 export function bytes(base64) {
   return Uint8Array.from(atob(base64), c => c.charCodeAt(0));
 }
@@ -233,6 +243,11 @@ export const FAILURES = {
   not_allowed: "La PC tiene una versión anterior de Wyss Console. Actualizala.",
   host_unavailable: "Wyss Console no está abierto en la PC.",
   too_big: "Es demasiado grande para verlo en el celular.",
+  hearing: "La PC está pasando otro audio a texto. Probá en un momento.",
+  no_handy: "Falta Handy en la PC: es el programa que pasa la voz a texto.",
+  no_ffmpeg: "Falta ffmpeg en la PC para leer el audio.",
+  voice_failed: "La PC no pudo pasar el audio a texto.",
+  not_saved: "La PC no pudo guardarlo. Mirá si tiene espacio.",
   moved: "En la PC ese lanzamiento ahora abre otro proyecto. Volvé a entrar a Proyectos.",
 };
 export const failure = code => FAILURES[code] ?? "No se pudo completar. Probá de nuevo.";

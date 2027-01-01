@@ -64,8 +64,8 @@ impl Client {
     /// One request. It is sent once: a write whose answer was lost is never repeated.
     pub async fn call(&self, to: impl Into<EndpointAddr>, op: &str, params: Value) -> Value {
         let to = to.into();
-        // These two answer when something happens at the computer.
-        let wait = Duration::from_secs(match op { "watch" => 270, "launch" => 330, _ => 15 });
+        // These answer when something happens at the computer, or is done there.
+        let wait = Duration::from_secs(match op { "watch" => 270, "launch" => 330, "voice" => 170, _ => 15 });
         let body = json!({"op": op, "params": params}).to_string();
         let link = {
             let slot = self.links.lock().await.entry(to.id).or_default().clone();

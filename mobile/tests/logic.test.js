@@ -1,6 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { asks, choice, words, sameQuestion, shows, CHUNK, KEYS, bytes, chunks, control, failure, groups, keyBytes, links, newer, pasted, rows, usage, whole, matching, ofProject, rich } from "../web/logic.js";
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { asks, choice, words, sameQuestion, shows, CHUNK, KEYS, bytes, chunks, control, failure, groups, joined, pieces, keyBytes, links, newer, pasted, rows, usage, whole, matching, ofProject, rich } from "../web/logic.js";
 
 test("keys", () => {
   assert.equal(keyBytes("A", false), "\x1b[A");
@@ -24,6 +27,25 @@ test("text is split without losing a byte", () => {
   assert.equal(new TextDecoder().decode(Uint8Array.from(parts.flat())), text);
   assert.deepEqual(chunks(""), []);
   assert.deepEqual([...bytes("AP8=")], [0, 255]);
+});
+
+test("a photo goes in pieces that fit in a request and join back", () => {
+  const base64 = Buffer.from(Uint8Array.from({ length: 100_001 }, (_, i) => i % 251)).toString("base64"), all = pieces(base64);
+  let at = 0;
+  for (const [from, data] of all) {
+    assert.equal(from, at);
+    at += Buffer.from(data, "base64").length;
+    assert.ok(JSON.stringify({ op: "send", params: { kind: "photo", id: "0".repeat(16), from, data } }).length < 64 * 1024);
+  }
+  assert.equal(all.length, 3);
+  assert.equal(at, 100_001);
+  assert.equal(all.map(p => p[1]).join(""), base64);
+});
+
+test("what was said goes after what was written", () => {
+  assert.equal(joined("mirá esto ", "y arreglalo"), "mirá esto y arreglalo");
+  assert.equal(joined("", "hola"), "hola");
+  assert.equal(joined("hola", ""), "hola");
 });
 
 test("rows: closed ones out, in the order of the computer", () => {
@@ -283,4 +305,13 @@ test("a text never answers a menu", async () => {
   p = await ask({ screen: ["❯ 1. a", "❯ 2. b"] });
   assert.match(await words(p, "1 hola"), /Cambió la pregunta/);
   assert.deepEqual(p.got, [], "a menu it cannot read gets nothing");
+});
+
+test("no two parts of the page share a name: a drawing once took that of the field for the code", () => {
+  const ids = [...readFileSync(new URL("../web/index.html", import.meta.url), "utf8").matchAll(/ id="([^"]+)"/g)].map(m => m[1]);
+  assert.deepEqual(ids.filter((id, i) => ids.indexOf(id) !== i), []);
+});
+
+test("the page can be read: a name declared twice leaves the app blank", () => {
+  execFileSync(process.execPath, ["--check", fileURLToPath(new URL("../web/app.js", import.meta.url))], { stdio: "pipe" });
 });

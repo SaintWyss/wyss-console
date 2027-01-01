@@ -1,5 +1,5 @@
 import { THEMES } from "./themes.js";
-import { KEYS, asks, choice, words, bytes, chunks, control, failure, groups, keyBytes, links, matching, newer, ofProject, pasted, rich, rows, usage, whole } from "./logic.js";
+import { KEYS, asks, choice, words, bytes, chunks, control, failure, groups, joined, keyBytes, links, matching, newer, ofProject, pasted, pieces, rich, rows, usage, whole } from "./logic.js";
 
 const $ = id => document.getElementById(id);
 const sleep = ms => new Promise(done => setTimeout(done, ms));
@@ -506,7 +506,7 @@ const PAGES = {
     return p ? [...p.description ? [remark(p.description)] : [], frame("Herramientas", skills(c, p.items))] : [remark("Ese preset ya no está.")];
   })],
 };
-const TABS = [["home", "home", "Inicio"], ["projects", "folder", "Proyectos"], ["arsenal", "tools", "Arsenal"], ["presets", "sliders", "Presets"], ["settings", "gear", "Ajustes"]];
+const TABS = [["projects", "folder", "Proyectos"], ["arsenal", "tools", "Arsenal"], ["home", "home", "Inicio"], ["presets", "sliders", "Presets"], ["settings", "gear", "Ajustes"]];
 $("tabs").append(...TABS.map(([page, drawing, name]) => {
   const b = el("button"), badge = el("em");
   badge.hidden = true;
@@ -806,14 +806,14 @@ $("scan").onclick = async () => {
     await sleep(120);
   }
 };
-$("paste").onsubmit = event => { event.preventDefault(); stopCamera(); link($("code").value.trim()); };
+$("paste").onsubmit = event => { event.preventDefault(); stopCamera(); link($("link-code").value.trim()); };
 async function link(code) {
   if (linking) return;
   linking = true;
   say(`Aceptá el celular en la PC solo si ahí dice ${Phone.check()}.`);
   const answer = await ask("pair", code);
   linking = false;
-  $("code").value = "";
+  $("link-code").value = "";
   if (answer.err) return say(failure(answer.err.code), true);
   const { id, name } = answer.ok;
   computers = [...computers.filter(c => c.id !== id), { id, name }];
@@ -829,9 +829,14 @@ function status(text, wrong) {
   $("state").classList.toggle("quiet", text === "Conectado");
   $("state").classList.toggle("error", !!wrong);
   const live = !!current?.live;
-  for (const e of document.querySelectorAll("#keys button:not(#take), #write button, #text")) e.disabled = !live;
+  for (const e of document.querySelectorAll("#keys button:not(#take), #write > button, #text")) e.disabled = !live;
 }
-const drafts = new Map(), known = new Map(); // terminal id → what was being written; its links
+/** Something to know that does not stop the terminal: it goes away by itself. */
+function notice(text) {
+  status(text, true);
+  setTimeout(() => { if (current?.live && $("state").textContent === text) status("Conectado"); }, 6000);
+}
+const drafts = new Map(), known = new Map(), photos = new Map(); // terminal id → what was being written; its links; the photos to send
 
 let ctrl = false;
 function setCtrl(on) { ctrl = on; $("ctrl").setAttribute("aria-pressed", on); }
@@ -844,6 +849,8 @@ function enter(computer, row) {
   if (row.fresh) answerFor(current);
   closeCopy();
   $("text").value = drafts.get(row.id) ?? "";
+  drawPhotos();
+  drawVoice();
   $("screen").replaceChildren();
   show("terminal");
   refresh();
@@ -980,18 +987,151 @@ $("text").addEventListener("beforeinput", event => {
   if (code && current) send(current, code);
 });
 $("text").addEventListener("input", () => { if (restore !== null) { $("text").value = restore; restore = null; } });
-$("write").querySelector("button").onpointerdown = event => event.preventDefault();
+for (const b of $("write").querySelectorAll("button")) b.onpointerdown = event => event.preventDefault();
 $("write").onsubmit = async event => {
   event.preventDefault();
-  const t = current, text = $("text").value;
-  if (!t?.live) return;
+  const t = current;
+  if (!t?.live || t.busy) return;
   t.term.scrollToBottom();
-  $("text").value = "";
-  // Enter goes apart: together, some programs take it as part of a paste.
-  const sent = !text || await send(t, pasted(text, t.term.modes.bracketedPasteMode));
-  if (sent) await send(t, "\r");
-  else if (!$("text").value) $("text").value = text;
+  t.busy = true;
+  try {
+    if (!await sendPhotos(t)) return;
+    const text = $("text").value;
+    $("text").value = "";
+    // Enter goes apart: together, some programs take it as part of a paste.
+    const sent = !text || await send(t, pasted(text, t.term.modes.bracketedPasteMode));
+    if (sent) await send(t, "\r");
+    else if (current === t && !$("text").value) $("text").value = text;
+  } finally { t.busy = false; }
 };
+
+// Photos and voice: they go to a folder of the computer.
+const upload = async (c, kind, base64) => {
+  let kept = { id: null };
+  for (const [from, data] of pieces(base64)) kept = await call(c.id, "send", { kind, id: kept.id, from, data });
+  return kept;
+};
+const MANY = 5;
+let shooting = null; // the terminal the photo is for
+$("photo").onclick = () => {
+  const id = current.row.id, from = camera => () => { $("choices").close(); shooting = id; Phone.photo(camera); };
+  if (photos.get(id)?.length >= MANY) return notice(`Van hasta ${MANY} fotos por mensaje.`);
+  $("choices-title").textContent = "Mandar una foto";
+  $("choices-note").hidden = true;
+  $("options").replaceChildren(line("camera-shot", "Sacar una foto", "", "", from(true)), line("picture-file", "Elegir de la galería", "", "", from(false)));
+  $("choices").showModal();
+};
+const PHOTO = { refused: "Permitile la cámara a Wyss Console en los ajustes de Android.", none: "No hay una app para eso en el celular.", unreadable: "No se pudo leer esa foto." };
+function arrived(photo) {
+  const list = photos.get(shooting) ?? [];
+  if (PHOTO[photo]) { if (current) notice(PHOTO[photo]); return; }
+  if (!shooting || list.length >= MANY) return;
+  photos.set(shooting, [...list, { data: photo }]);
+  drawPhotos();
+}
+function drawPhotos() {
+  const id = current?.row.id, list = photos.get(id) ?? [];
+  $("photos").hidden = !list.length;
+  $("photos").replaceChildren(...list.map((p, i) => {
+    const box = el("div"), image = el("img"), out = el("button", "icon");
+    image.src = `data:image/jpeg;base64,${p.data}`;
+    image.alt = `Foto ${i + 1}`;
+    out.type = "button";
+    out.setAttribute("aria-label", `Quitar la foto ${i + 1}`);
+    out.append(icon("close"));
+    out.onpointerdown = event => event.preventDefault();
+    out.onclick = () => { if (current?.busy) return; photos.set(id, photos.get(id).filter(other => other !== p)); drawPhotos(); };
+    box.append(image, out);
+    return box;
+  }));
+}
+/** First all of them to the computer and then where each one is, pasted alone: that is how an agent takes an image. */
+async function sendPhotos(t) {
+  const id = t.row.id, list = photos.get(id) ?? [];
+  if (!list.length) return true;
+  try {
+    for (const [i, p] of list.entries()) {
+      if (current === t) status(list.length > 1 ? `Mandando la foto ${i + 1} de ${list.length}…` : "Mandando la foto…");
+      p.path ??= (await upload(t.computer, "photo", p.data)).path;
+    }
+  } catch (e) { if (current === t) notice(`No se mandó la foto. ${failure(e.code)}`); return false; }
+  if (current !== t || !t.live) return false;
+  status("Conectado");
+  while (list.length) {
+    if (!await send(t, pasted(list[0].path, t.term.modes.bracketedPasteMode, true)) || !await send(t, " ")) return false;
+    list.shift();
+    drawPhotos();
+    // Claude Code numbers them as it finishes reading each one: without a pause the second may be the third.
+    // ponytail: nothing says when it finished; if a big one ever gets ahead, wait for the screen to change.
+    await sleep(600);
+  }
+  return current === t;
+}
+
+const LONGEST = 5 * 60;
+let voice = null; // { row, computer, recorder, base64, since, trouble }
+$("speak").onclick = async () => {
+  if (voice) return notice(voice.trouble ? `El audio de ${voice.row.name} no se pasó a texto. Entrá ahí para probar de nuevo o descartarlo.` : "Todavía se está pasando a texto el audio anterior.");
+  const mine = voice = { row: current.row, computer: current.computer };
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+  catch { if (voice === mine) voice = null; return notice("Permitile el micrófono a Wyss Console en los ajustes de Android."); }
+  // Its terminal was closed while Android asked.
+  if (voice !== mine) { for (const track of stream.getTracks()) track.stop(); return; }
+  const parts = [], recorder = mine.recorder = new MediaRecorder(stream, { mimeType: "audio/webm;codecs=opus", audioBitsPerSecond: 24_000 });
+  recorder.ondataavailable = event => parts.push(event.data);
+  recorder.onstop = () => {
+    for (const track of stream.getTracks()) track.stop();
+    clearInterval(mine.clock);
+    if (voice !== mine) return;
+    const reader = new FileReader();
+    reader.onload = () => { mine.base64 = reader.result.split(",")[1]; hear(mine); };
+    reader.readAsDataURL(new Blob(parts));
+  };
+  recorder.start();
+  mine.since = performance.now();
+  mine.clock = setInterval(() => { if (performance.now() - mine.since >= LONGEST * 1000) hush(); drawVoice(); }, 500);
+  // Gone to another terminal, or out of the app, while Android asked.
+  if (!open || current?.row.id !== mine.row.id) hush();
+  drawVoice();
+};
+/** Ends the recording and keeps it: what was said is not lost by leaving. */
+function hush() { if (voice?.recorder?.state === "recording") voice.recorder.stop(); }
+async function hear(mine) {
+  mine.trouble = null;
+  drawVoice();
+  while (!open && voice === mine) await sleep(200);
+  try {
+    if (voice !== mine) return;
+    const { id } = await upload(mine.computer, "voice", mine.base64);
+    if (voice !== mine) return;
+    const said = await call(mine.computer.id, "voice", { id });
+    if (voice !== mine) return;
+    voice = null;
+    const here = current?.row.id === mine.row.id;
+    if (here) { $("text").value = joined($("text").value, said); $("text").scrollTop = $("text").scrollHeight; }
+    else drafts.set(mine.row.id, joined(drafts.get(mine.row.id) ?? "", said));
+    if (here && !said) notice("No se escuchó nada en el audio.");
+  } catch (e) { if (voice === mine) mine.trouble = failure(e.code); }
+  drawVoice();
+}
+function drawVoice() {
+  const on = !!voice?.recorder && voice.row.id === current?.row.id, recording = on && voice.recorder.state === "recording", trouble = on && voice.trouble;
+  $("voice").hidden = !on;
+  if (!on) return;
+  const seconds = Math.floor((performance.now() - voice.since) / 1000);
+  $("voice-text").textContent = trouble || (recording ? "Grabando" : "Pasando a texto…");
+  $("voice-text").classList.toggle("error", !!trouble);
+  $("voice-time").hidden = !recording;
+  $("voice-time").textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+  $("voice-done").hidden = !recording && !trouble;
+  $("voice-done").setAttribute("aria-label", trouble ? "Probar de nuevo" : "Terminar y pasar a texto");
+  $("voice-done").querySelector("use").setAttribute("href", trouble ? "#refresh" : "#done");
+}
+$("voice-done").onclick = () => voice.trouble ? hear(voice) : hush();
+/** Throws the audio away. */
+function silence() { const { recorder } = voice; voice = null; if (recorder?.state === "recording") recorder.stop(); drawVoice(); }
+$("voice-cancel").onclick = silence;
 
 // Copy: what the terminal has right now, held still, as text that Android itself selects.
 function written(t) {
@@ -1210,14 +1350,20 @@ async function close(c, r) {
     const state = seen.get(c.id);
     if (state?.rows) state.rows = state.rows.filter(other => other.id !== r.id);
     if (current?.row.id === r.id) { current.over = true; closeMenu(); drop(); show("list"); }
-    for (const kept of [drafts, known]) kept.delete(r.id);
+    gone(r.id);
     draw();
   } catch (e) { trouble = { pc: c.id, id: r.id, text: e.code === "outcome_unknown" ? "La PC no confirmó el cierre." : failure(e.code) }; draw(); }
 }
 function go(computer, row) { moves++; if (current) drop(); enter(computer, row); }
+/** What was kept of a terminal that is no longer there. */
+function gone(id) {
+  for (const kept of [drafts, known, photos]) kept.delete(id);
+  if (voice?.row.id === id) silence();
+}
 function drop() {
   const t = current;
-  if (t.over) { drafts.delete(t.row.id); known.delete(t.row.id); }
+  hush();
+  if (t.over) gone(t.row.id);
   else { drafts.set(t.row.id, $("text").value); known.set(t.row.id, seenLinks(t, written(t)).slice(0, 50)); }
   current = null;
   closeCopy();
@@ -1274,6 +1420,7 @@ window.app = {
   event(name, detail) {
     if (name === "text") { document.documentElement.style.fontSize = `${100 * detail}%`; return; }
     if (name === "update") { tellUpdate(`Descargando ${detail} %`); return; }
+    if (name === "photo") return arrived(detail);
     if (name === "open") {
       open = true;
       seen.clear();
@@ -1290,6 +1437,7 @@ window.app = {
       return tellList(watcher ? "Avisos activados." : "Avisos apagados.");
     }
     open = false;
+    hush();
     if (current) { current.live = false; status("Reconectando…", true); }
     if (name === "closed") return stopCamera();
     if (name === "covered") return lockedScreen("", false);

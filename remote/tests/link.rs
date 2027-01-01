@@ -271,7 +271,7 @@ async fn the_second_key_only_hears_the_news_and_goes_with_its_phone() {
     let own = rig.status().await["phones"][0]["id"].clone();
     assert_eq!(code_of(&phone.call(rig.addr.clone(), "watcher", json!({"id": own})).await), "bad_request");
     assert_eq!(phone.call(rig.addr.clone(), "watcher", json!({"id": id})).await, json!({"ok": null}));
-    for op in ["term_list", "term_write", "term_create", "launch", "watcher", "hello", "native_activity", "projects", "chapter", "arsenal", "sheet", "presets", "settings", "setting"] {
+    for op in ["term_list", "term_write", "term_create", "launch", "watcher", "hello", "native_activity", "projects", "chapter", "arsenal", "sheet", "presets", "settings", "setting", "send", "voice"] {
         assert_eq!(code_of(&watcher.call(rig.addr.clone(), op, json!({"id": null})).await), "not_allowed", "{op}");
     }
     // Quiet until something happens; Claude's signal is in the turn and Codex's beside it.
@@ -395,6 +395,33 @@ async fn strangers_who_say_nothing_do_not_keep_a_phone_out() {
     assert_eq!(code_of(&other.call(rig.addr.clone(), "term_list", json!({})).await), "not_linked", "it is answered, not turned away");
     assert_eq!(phone.call(rig.addr.clone(), "term_list", json!({})).await["ok"], "term_list");
     tokio::time::timeout(Duration::from_secs(2), idle[0].closed()).await.expect("nobody waits for a code that is not there");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_photo_arrives_in_pieces_and_the_phone_never_says_where() {
+    let rig = rig().await;
+    let phone = rig.linked().await;
+    let ask = async |op: &str, params: Value| phone.call(rig.addr.clone(), op, params).await;
+    let photo: Vec<u8> = (0..100_000u32).map(|n| (n % 251) as u8).collect();
+    let (mut id, mut path, mut from) = (Value::Null, String::new(), 0);
+    // The size of the pieces of the app: they have to fit in a request.
+    for piece in photo.chunks(45_000) {
+        let data = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, piece);
+        let sent = ask("send", json!({"kind": "photo", "id": id, "from": from, "data": data, "path": "/tmp/x", "name": "x.sh"})).await;
+        id = sent["ok"]["id"].clone();
+        path = sent["ok"]["path"].as_str().unwrap().to_owned();
+        from += piece.len();
+    }
+    assert!(path.starts_with(rig.dir.join("inbox").to_str().unwrap()) && path.ends_with(".jpg"));
+    assert!(std::fs::read(&path).unwrap() == photo);
+    #[cfg(unix)]
+    assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&path).unwrap().permissions()) & 0o777, 0o600);
+    for bad in [json!({}), json!({"kind": "photo", "id": 7, "from": 0, "data": "eA=="}), json!({"kind": "photo", "id": "../key", "from": 0, "data": "eA=="}), json!({"kind": "photo", "from": 0, "data": "?"}), json!({"kind": "photo", "from": -1, "data": "eA=="})] {
+        assert_eq!(code_of(&ask("send", bad.clone()).await), "bad_request", "{bad}");
+    }
+    for bad in [json!({}), json!({"id": "../key"}), json!({"id": id})] {
+        assert_eq!(code_of(&ask("voice", bad.clone()).await), "bad_request", "{bad}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
