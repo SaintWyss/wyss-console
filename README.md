@@ -24,7 +24,7 @@ Cada pestaña muestra en qué anda su agente: gira mientras trabaja, **!** verde
 
 ## Arsenal: todas tus skills, ordenadas
 
-Cada skill con su grupo y su ficha: qué hace, dónde está instalada y cómo se pide. En **Por tarea** ves qué herramienta sirve para cada cosa y, si hay varias, elegís cuál usa el agente. Cuando instalás una skill propia, Claude Code escribe su ficha.
+Cada skill con su grupo y su ficha: qué hace, dónde está instalada y cómo se pide. En **Por tarea** ves qué herramienta sirve para cada cosa y, si hay varias, elegís cuál usa el agente. Cuando instalás una skill propia, Claude Code escribe su ficha. Y en **Por uso**, nuevo en la 0.5.0, ves cuáles hace más de 30 días que no usás y las sacás de ahí; **Deshacer** las devuelve.
 
 <div align="center">
 <img src="docs/portada/arsenal.gif" width="100%" alt="Se abre un grupo de skills, la ficha de una y la tabla por tarea, donde se elige qué herramienta usar.">
@@ -66,8 +66,15 @@ Guardá cómo arranca cada agente, en qué carpeta y con qué permisos. Después
 
 La misma terminal en tu Android: ves qué agente terminó, cuál trabaja y cuál te espera, y le contestás desde ahí.
 
+Nuevo en la 0.5.0:
+
+- **Fotos y archivos.** Sacá una foto, elegila de la galería o mandá un archivo, y el agente lo recibe con tu mensaje. Hasta cinco cosas y 20 MB por vez.
+- **Audio.** Hablá y tu PC lo pasa a texto con [Handy](https://github.com/cjpais/Handy), sin mandarlo a internet. Lo leés y lo enviás vos.
+- **Responder desde el aviso.** Cuando un agente te espera, tocá **Responder** y elegí una de sus opciones.
+- **Copiar.** Lo que copia un programa, como `/copy` de Claude Code, queda en el portapapeles del celular.
+
 <div align="center">
-<img src="docs/portada/celular.png" width="100%" alt="Una terminal en la PC y la misma en el celular, con el menú que muestra el estado de cada agente.">
+<img src="docs/portada/celular.png" width="100%" alt="La ventana de la PC y dos pantallas del celular: la lista de terminales con el estado de cada agente, y una terminal con una foto y un archivo listos para mandar.">
 </div>
 
 ## Con tus colores
@@ -92,7 +99,7 @@ Queda en el menú como **Wyss Console**. `./install.sh uninstall` la quita.
 
 **Windows (de prueba).** Tiene las funciones de la de Linux. Lo que se sumó desde la 0.3.0, como el acceso desde el celular, Handy y el botón para actualizar, todavía no se probó en una PC con Windows, y falta una revisión de seguridad externa. Abrí `WyssConsole-setup.exe`. No pide administrador. El programa no tiene firma digital, así que Windows avisa «editor desconocido»: **Más información → Ejecutar de todas formas**. Queda en Inicio y se quita desde Aplicaciones. Desde la 0.5.0 ofrece instalar [Handy](https://github.com/cjpais/Handy), que pasa a texto los audios del celular. [Qué cambia en Windows](docs/WINDOWS.md).
 
-**Android.** Android 8 o posterior, de 64 bits (ARM). Abrí el archivo en el celular y permití instalar aplicaciones de ese origen. La app maneja las terminales de tu PC, con Linux o con Windows: se vincula desde Ajustes → Celulares.
+**Android.** Android 8 o posterior, de 64 bits (ARM). Abrí el archivo en el celular y permití instalar aplicaciones de ese origen. La app maneja las terminales de tu PC, con Linux o con Windows: se vincula desde Ajustes → Celulares. La PC y el celular tienen que tener la misma versión. Para mandar audios, la PC necesita [Handy](https://github.com/cjpais/Handy) con un modelo de voz elegido; en Windows lo ofrece el instalador.
 
 **Actualizar.** En la PC, **Ajustes → Acerca de → Buscar actualizaciones**: si hay una versión nueva, el mismo botón la descarga, comprueba que llegó entera y la instala. Los celulares vinculados reciben la app desde la PC. Las versiones 0.2.0 y 0.3.0 no tienen ese botón: la siguiente se instala a mano, encima.
 
@@ -108,6 +115,7 @@ Consola abre terminales en pestañas y paneles. Workspace organiza proyectos y l
 | --- | --- |
 | Consola | Terminales en pestañas y paneles divididos, con búsqueda en el historial. El host las mantiene vivas al cerrar la ventana y la Consola se vuelve a enganchar al abrirla. |
 | Workspace | Lista los lanzamientos de Sistema (comandos por distribución, como Actualizar sistema) y de Agentes. El editor tiene General, Instrucciones, Skills, Plugins, MCP, Hooks y Resumen, y guarda en `~/.config/wyss-console/launch/*.toml`. Si un lanzamiento que ejecuta algo (comandos, `before` o acceso total) cambió fuera del editor, al abrirlo muestra la carpeta y los comandos exactos y pide aprobación. Claude Global y Codex Global (`claude-global.toml`, `codex-global.toml`) son fijos: Workspace los muestra y los abre, pero no los edita ni los borra. |
+| Explorador | El proyecto de la terminal en uso como un mapa: cada funcionalidad es una caja que se abre en sus archivos, con lo que cambió desde la fecha que elijas. Sale de leer el código, sin agentes. |
 | Personalización → Distribuidores | Las carpetas donde cada proveedor lee sus instrucciones y skills. |
 | Personalización → Arsenal | La biblioteca lista skills por grupo y, aparte, hooks, servidores MCP y agentes; cada entrada abre su ficha técnica (`arsenal-sheets.json` en español y `arsenal-sheets-en.json` en inglés, escritas por un agente, solo se muestran; en inglés, una entrada sin ficha propia muestra la española). **Modelo** filtra por Claude Code o Codex. El botón **Arsenal** muestra los casos de uso (`arsenal-cases.json`) con las skills que cubren cada uno, su comando y su entrega; donde varias se superponen elegís cuál usar (`arsenal-choices.json`) y cada lanzamiento nuevo le pasa esas elecciones al agente (Claude Code por `--append-system-prompt-file`, Codex por `-c developer_instructions` salvo que su configuración ya lo defina). Un agente tipeado a mano en una terminal no las recibe. **Por uso** dice cuándo usó cada skill tuya Claude Code (`~/.claude.json`) y Codex (la última sesión que nombró su `SKILL.md` en un comando), por categoría o por fecha; en amarillo, las que ninguno usó en más de 30 días. Las que marques se sacan de `~/.claude/skills`, `~/.agents/skills` y `~/.codex/skills`: van enteras a `removed-skills/` en la carpeta de Arsenal y **Deshacer** devuelve las últimas que sacaste, mientras la aplicación siga abierta. La copia de la biblioteca queda. Las de un plugin no aparecen. Una skill propia recién instalada entra sola mientras la aplicación está abierta: se copia a la biblioteca y Claude Code, sin herramientas y con el texto de la skill como dato, escribe una vez su grupo, sus casos de uso y su ficha en los dos idiomas; lo ya escrito y tus elecciones no se tocan. Hace hasta 10 por sesión; si una falla o sobra, Arsenal la nombra y ofrece escribirla. Las de un plugin no entran solas. `WYSS_ARSENAL_ENROLL=off` lo apaga. Sin ficha ni grupo, el orden de `arsenal-order.json` agrupa; el botón de ordenamiento puede generarlo con Claude Code sin herramientas habilitadas. Qué carga cada lanzamiento se elige en Workspace. Se sincroniza con tus otras PC por una carpeta de Syncthing; lo que llega de otra PC se aplica solo. El estado de la sincronización está en Ajustes → Synchronization. |
 | Personalización → Credenciales | Claves por proveedor. La clave se pide en un diálogo propio y nunca se muestra; la lista enseña nombre y huella. Borrar pide escribir el nombre. |
